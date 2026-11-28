@@ -22,6 +22,14 @@ final class ListedRouteHints implements BeanFactoryInitializationAotProcessor {
     }
 
     static void register(RuntimeHints hints, TopologyResolver.Resolution resolution, ClassLoader loader) {
+        if (resolution.topology() != null) {
+            resolution.topology().graph().modules().stream()
+                .filter(module -> resolution.topology().internal().contains(module.id()))
+                .forEach(module -> AudienceClasses.classes(module, resolution, loader).stream()
+                        .filter(type -> type.getName().endsWith(".package-info"))
+                        .filter(type -> type.isAnnotationPresent(io.github.rey5137.topolith.contract.Audience.class))
+                        .forEach(type -> hints.reflection().registerType(type)));
+        }
         BindingReflectionHintsRegistrar binding = new BindingReflectionHintsRegistrar();
         for (String id : resolution.exposed()) {
             for (String name : resolution.listed().getOrDefault(id, Set.of())) {

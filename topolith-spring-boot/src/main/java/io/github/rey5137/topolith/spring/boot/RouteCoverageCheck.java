@@ -15,6 +15,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.BridgeMethodResolver;
 import org.springframework.util.ClassUtils;
@@ -33,24 +34,34 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 final class RouteCoverageCheck implements SmartInitializingSingleton {
     private final ListableBeanFactory beanFactory;
     private final ListedContractRoutes registered;
+    private final boolean servlet;
+    private final List<HandlerMethod> unexposed = new ArrayList<>();
 
+    @Autowired
     RouteCoverageCheck(ListableBeanFactory beanFactory, ListedContractRoutes registered) {
+        this(beanFactory, registered, true);
+    }
+
+    RouteCoverageCheck(ListableBeanFactory beanFactory, ListedContractRoutes registered, boolean servlet) {
         this.beanFactory = beanFactory;
         this.registered = registered;
+        this.servlet = servlet;
+    }
+
+    void unexposed(HandlerMethod handler) {
+        unexposed.add(handler);
     }
 
     @Override
     public void afterSingletonsInstantiated() {
         TopologyResolver.Resolution resolution = beanFactory.getBean(TopologyResolver.RESOLUTION_BEAN,
                 TopologyResolver.Resolution.class);
-        if (resolution.exposed().isEmpty()) {
-            return;
-        }
-        if (beanFactory instanceof ConfigurableListableBeanFactory factory
+        if (servlet && !resolution.exposed().isEmpty()
+                && beanFactory instanceof ConfigurableListableBeanFactory factory
                 && beanFactory.containsBean("requestMappingHandlerMapping")) {
             registered.register(factory, resolution, beanFactory.getBean("requestMappingHandlerMapping",
                     RequestMappingHandlerMapping.class));
-        } else {
+        } else if (servlet && !resolution.exposed().isEmpty()) {
             List<Diagnostic> missing = new ArrayList<>();
             for (String id : new TreeSet<>(resolution.exposed())) {
                 Set<String> listed = resolution.listed().getOrDefault(id, Set.of());
@@ -67,8 +78,10 @@ final class RouteCoverageCheck implements SmartInitializingSingleton {
         List<HandlerMethod> handlers = new ArrayList<>();
         beanFactory.getBeansOfType(RequestMappingHandlerMapping.class, false, false).values()
                 .forEach(mapping -> handlers.addAll(mapping.getHandlerMethods().values()));
+        handlers.addAll(unexposed);
         List<Diagnostic> found = new ArrayList<>();
-        for (String id : resolution.exposed()) {
+        AudienceCheck.check(beanFactory, resolution, handlers, this::owned, found);
+        for (String id : servlet ? resolution.exposed() : Set.<String>of()) {
             ClassLoader loader = beanFactory instanceof ConfigurableListableBeanFactory configurable
                     ? configurable.getBeanClassLoader() : ClassUtils.getDefaultClassLoader();
             List<HandlerMethod> routes = handlers.stream().filter(handler -> owned(handler, id, resolution)).toList();

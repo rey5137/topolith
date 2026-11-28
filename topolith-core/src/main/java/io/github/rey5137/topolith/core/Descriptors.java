@@ -98,6 +98,9 @@ public final class Descriptors {
     /** Writes the module descriptor as ASCII with every key, in a fixed order and without a timestamp. */
     public static void write(ModuleDescriptor module, Writer out) throws IOException {
         writeCommon(module.api(), out, module.packageName());
+        if (!module.audiences().isEmpty()) {
+            entry(out, "audiences", String.join(",", module.audiences()));
+        }
         entry(out, "requires", String.join(",", module.requires()));
         entry(out, "optional", String.join(",", module.optional()));
     }

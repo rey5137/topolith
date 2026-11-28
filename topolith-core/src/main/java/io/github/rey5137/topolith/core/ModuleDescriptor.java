@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * A module's identity, API metadata and dependency edges ({@code META-INF/topolith/modules/<id>.properties}).
@@ -17,12 +18,14 @@ public final class ModuleDescriptor {
     private final String packageName;
     private final Set<String> requires;
     private final Set<String> optional;
+    private final Set<String> audiences;
 
     ModuleDescriptor(DescriptorData data) {
         this.api = new ApiDescriptor(data);
         this.packageName = data.packageName;
         this.requires = Collections.unmodifiableSet(new LinkedHashSet<>(data.requires));
         this.optional = Collections.unmodifiableSet(new LinkedHashSet<>(data.optional));
+        this.audiences = Collections.unmodifiableSet(new TreeSet<>(data.audiences));
     }
 
     public static Builder builder(String id) {
@@ -56,6 +59,12 @@ public final class ModuleDescriptor {
         return api.idempotent();
     }
 
+    /** The audience names declared by this module's handler methods, in sorted order. */
+    @Incubating
+    public Set<String> audiences() {
+        return audiences;
+    }
+
     public String apiVersion() {
         return api.apiVersion();
     }
@@ -77,12 +86,12 @@ public final class ModuleDescriptor {
     @Override
     public boolean equals(Object other) {
         return other instanceof ModuleDescriptor that && api.equals(that.api) && packageName.equals(that.packageName)
-                && requires.equals(that.requires) && optional.equals(that.optional);
+                && requires.equals(that.requires) && optional.equals(that.optional) && audiences.equals(that.audiences);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(api, packageName, requires, optional);
+        return Objects.hash(api, packageName, requires, optional, audiences);
     }
 
     @Override
@@ -119,6 +128,13 @@ public final class ModuleDescriptor {
         /** Entries {@code <contract>#<method>}; each contract must be in {@link #provides}. */
         public Builder idempotent(Collection<String> methods) {
             data.idempotent.addAll(methods);
+            return this;
+        }
+
+        /** Audience names declared by this module's handler methods. */
+        @Incubating
+        public Builder audiences(Collection<String> names) {
+            data.audiences.addAll(names);
             return this;
         }
 

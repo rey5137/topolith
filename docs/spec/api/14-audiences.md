@@ -11,8 +11,13 @@ Descriptor, external exposure and actuator amendments are specified in `api/10-d
 `@Audience` in `io.github.rey5137.topolith.contract` is `@Incubating`, retained at runtime and allowed on a handler
 method, controller class or controller package's `package-info.java`. Names are lowercase runs of letters, digits and
 `-`. A method declaration replaces a class declaration, which replaces a package declaration; `@Audience({})` opts
-out. Invalid `@Audience` names fail startup with TL0050 (D-148). A method may name several audiences, and reads the
-selected name from `Audience.REQUEST_ATTRIBUTE`.
+out. An interface method declaration applies to an implementing handler unless that method declares its own audience.
+Startup compares descriptors and validates class-based declarations against all concrete controllers in internal module
+packages in the directory or JAR containing the module descriptor, regardless of active profiles, conditions, web
+environment or proxies (D-150). Other classpath roots, anonymous classes and local classes are skipped. The unowned
+handler bean check, including host controllers, runs only when a `RequestMappingHandlerMapping` exists. Invalid
+`@Audience` names fail startup with TL0050 (D-148). A method may name several audiences, and reads the
+selected name from `Audience.REQUEST_ATTRIBUTE` (`io.github.rey5137.topolith.contract.Audience.name`).
 
 A controller may mix contract and audience methods. An audience on a contract method, including one inherited from
 the class or package, fails with TL0049. `@Audience` on a non-handler method, a class not owned by the module (D-129)

@@ -23,6 +23,7 @@ final class DescriptorData {
     final List<String> apiPackages = new ArrayList<>();
     final List<String> provides = new ArrayList<>();
     final List<String> idempotent = new ArrayList<>();
+    final List<String> audiences = new ArrayList<>();
     final List<String> requires = new ArrayList<>();
     final List<String> optional = new ArrayList<>();
 
@@ -105,6 +106,7 @@ final class DescriptorData {
         }
         if (module) {
             checkPackage(found, where);
+            checkList(found, where, "audiences", audiences, DescriptorData::validId, "an audience name (a module id)");
             checkList(found, where, "requires", requires, DescriptorData::validId, "a module id");
             checkList(found, where, "optional", optional, DescriptorData::validId, "a module id");
             if (id != null && (requires.contains(id) || optional.contains(id))) {

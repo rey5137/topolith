@@ -87,23 +87,30 @@ the client prefix with the resolved source prefix. `gateway.path` defaults to th
 HTTP with R-EXT-10 faults for `loopback`, and the module's fixed URL or LoadBalancer service-id endpoint with
 R-EXT-03 timeouts for `external`. A `none` module has no route and is logged and listed by the actuator as not served.
 Topolith builds the target handlers; it does not use SCG's `http()` or `forward()` targets. Contract client retries and
-breakers do not apply unless gateway filters add SCG `Retry` or `CircuitBreaker`.
+breakers do not apply unless gateway filters add SCG `Retry` or `CircuitBreaker`. An HTTP target follows no redirects;
+its transport failure is answered 504 after a timeout, 502 otherwise and 503 without a service instance (D-152).
 
-A blank or non-`/`-prefixed `gateway.path` or `gateway.modules.<id>.path` fails with TL0053. Client prefixes must not
-overlap each other, an audience source path or a `/<id>` contract prefix (TL0053).
+A blank, non-`/`-prefixed or pattern-containing `gateway.path` or `gateway.modules.<id>.path` fails with TL0053.
+Served client prefixes must not overlap each other, a source prefix this host maps or a `/<id>` contract prefix
+(TL0053, D-151). Keys of a gateway that is not enabled are not read; an invalid `gateway.enabled` fails with TL0052
+(D-153).
 `gateway.modules.<id>.*` for a `none`, unknown or non-declaring module fails with TL0055. Enabling a gateway without
-SCG Server MVC or without `topolith-spring-cloud-gateway` fails with TL0056 naming the dependency; a reactive
-gateway host fails with TL0028. Each audience's routes, prefixes, filters and security chains are separate; server port,
+SCG Server MVC, `topolith-spring-cloud-gateway` or Boot's HTTP client support fails with TL0056 naming the
+dependency, as does a non-web host (naming Spring MVC) or SCG Server MVC switched off by
+`spring.cloud.gateway.server.webmvc.enabled=false`; a reactive gateway host fails with TL0028 instead, whatever its
+classpath (D-154). Each audience's routes, prefixes, filters and security chains are separate; server port,
 forwarded-header strategy, SCG Server MVC settings and rate-limiter backing store are process-wide. Per-audience ports
-are out of scope. Implements INV-3, INV-4, INV-7 and D-140.
+are out of scope. Implements INV-3, INV-4, INV-7, D-140 and D-151 to D-154.
 
 - AC-AUD-11 (M9.5): Internal, loopback and external routes use their specified targets, prefix rewriting, endpoint,
   timeouts and loopback faults; `none` is logged and reported as not served and contributes no gateway route (INV-2).
+  The internal target is tested with M9.7, which builds it.
 - AC-AUD-12 (M9.5): Invalid gateway paths and client prefixes overlapping each other, a source path or a contract
   prefix fail with TL0053; configuration for a `none`, unknown or non-declaring module fails with TL0055.
-- AC-AUD-13 (M9.5): A missing SCG Server MVC or gateway module dependency, tested separately, fails with TL0056
-  naming it; a reactive gateway host fails with TL0028. Gateway HTTP targets do not inherit contract retry or breaker
-  settings.
+- AC-AUD-13 (M9.5): A missing SCG Server MVC, gateway module or Boot HTTP client dependency, tested separately, fails
+  with TL0056 naming it, as do a non-web host (naming Spring MVC) and SCG Server MVC switched off; a reactive gateway
+  host fails with TL0028, also without SCG Server MVC (D-154). Gateway HTTP targets do not inherit contract retry or
+  breaker settings.
 - AC-AUD-14 (M9.8): Two gateways in one host keep routes, client prefixes, filters and security chains separate while
   sharing the process-wide port, forwarded-header and SCG settings and rate-limiter store.
 - AC-AUD-25 (M9.9): The actuator reports each audience's source path and gateway module client prefix, resolved source

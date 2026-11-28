@@ -65,6 +65,11 @@
             </dependency>
             <dependency>
                 <groupId>io.github.rey5137</groupId>
+                <artifactId>topolith-spring-cloud-gateway</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.rey5137</groupId>
                 <artifactId>topolith-processor</artifactId>
                 <version>${project.version}</version>
             </dependency>

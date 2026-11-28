@@ -70,6 +70,21 @@ final class LoopbackEndpoints implements FaultSequences {
         }
     }
 
+    /**
+     * Module {@code id}'s latency and fault injection for its gateway target's client, drawing from the same fault
+     * sequence as its contract client (R-EXT-10, R-AUD-03); null when the module injects nothing.
+     */
+    synchronized ClientHttpRequestInterceptor injection(String id, LoopbackFaults.Settings settings,
+            Duration readTimeout) {
+        LoopbackFaults module = faults.computeIfAbsent(id, key -> new LoopbackFaults(settings));
+        return settings.latency().isPositive() || settings.rate() > 0 ? new Injection(module, readTimeout) : null;
+    }
+
+    /** {@code http://<host>:<port><context-path><servlet-path>} of the started server, or null before it listens. */
+    String root() {
+        return root;
+    }
+
     @Override
     public void restart() {
         faults.values().forEach(LoopbackFaults::restart);

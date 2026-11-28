@@ -38,8 +38,7 @@ final class AudienceSettings {
                         Map<?, ?> settings = value instanceof Map<?, ?> map ? map : Map.of();
                         Object pathValue = settings.get("path");
                         String path = pathValue instanceof String string ? string : "";
-                        if (path.isBlank() || !path.startsWith("/") || path.indexOf('*') >= 0
-                                || path.indexOf('?') >= 0 || path.indexOf('{') >= 0 || path.indexOf('}') >= 0) {
+                        if (!validPath(path)) {
                             problem(problems, TopolithCode.TL0053, "invalid path for audience '" + name + "'");
                         } else {
                             result.put(name, path);
@@ -72,10 +71,17 @@ final class AudienceSettings {
         return Map.copyOf(result);
     }
 
-    private static boolean overlaps(String left, String right) {
+    /** Whether two prefixes are equal or nested, segment-wise; an empty one (from {@code /}) overlaps everything. */
+    static boolean overlaps(String left, String right) {
         String a = stripSlash(left);
         String b = stripSlash(right);
         return a.equals(b) || a.isEmpty() || b.isEmpty() || a.startsWith(b + "/") || b.startsWith(a + "/");
+    }
+
+    /** A non-blank, {@code /}-prefixed path of literal segments (TL0053 otherwise). */
+    static boolean validPath(String path) {
+        return !path.isBlank() && path.startsWith("/") && path.indexOf('*') < 0 && path.indexOf('?') < 0
+                && path.indexOf('{') < 0 && path.indexOf('}') < 0;
     }
 
     static String stripSlash(String path) {

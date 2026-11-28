@@ -33,6 +33,11 @@ class LayeringTest {
             .allowEmptyShould(true);
     private static final ArchRule OPTIONAL_ONLY = noClasses().that().resideOutsideOfPackages(OPTIONAL)
             .should().dependOnClassesThat().resideInAPackage("org.springframework.cloud..").allowEmptyShould(true);
+    // R-BUILD-02, D-147: SCG Server MVC only in the gateway module's base package and its subpackages
+    private static final ArchRule SCG_CONFINED = noClasses().that()
+            .resideOutsideOfPackage(BASE + ".spring.cloud.gateway..")
+            .should().dependOnClassesThat().resideInAPackage("org.springframework.cloud.gateway..")
+            .allowEmptyShould(true);
     private static final ArchRule NO_MODULITH = noClasses().should().dependOnClassesThat()
             .resideInAPackage("org.springframework.modulith..").allowEmptyShould(true);
     // D-109: the internal seam is shared by the three Spring artifacts only
@@ -102,6 +107,18 @@ class LayeringTest {
         OBSERVATION_CONFINED.check(production());
         SERVLET_CONFINED.check(production());
     }
+    @Test void ac_build_19_gateway_stays_in_gateway_package() { SCG_CONFINED.check(production()); }
+    @Test void ac_build_19_fails_on_gateway_import_elsewhere() {
+        assertViolation(SCG_CONFINED, BASE + ".spring.cloud.badgateway", "BadGateway");
+        assertViolation(SCG_CONFINED, BASE + ".other.badgateway", "BadGateway");
+    }
+    @Test void ac_build_19_permits_gateway_subpackages() {
+        JavaClasses good = fixture(BASE + ".spring.cloud.gateway.goodfixture");
+        assertTrue(good.get(BASE + ".spring.cloud.gateway.goodfixture.nested.GoodGateway")
+                .getDirectDependenciesFromSelf().stream().anyMatch(dependency -> dependency.getTargetClass()
+                        .getPackageName().startsWith("org.springframework.cloud.gateway.")));
+        assertFalse(SCG_CONFINED.evaluate(good).hasViolation());
+    }
     @Test void ac_build_17_internal_seam_stays_in_spring_artifacts() { INTERNAL_SEAM.check(production()); }
     @Test void ac_build_17_fails_on_bad_internal_fixture() {
         assertViolation(INTERNAL_SEAM, BASE + ".other.badinternal", "BadInternal");
@@ -138,7 +155,8 @@ class LayeringTest {
 
     @Test void ac_build_03_production_import_covers_every_module() {
         JavaClasses classes = production();
-        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.test"}) {
+        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.cloud.gateway",
+                "spring.test"}) {
             assertTrue(classes.contain(BASE + "." + module + ".package-info"), module);
         }
     }
@@ -160,7 +178,8 @@ class LayeringTest {
         for (String name : new String[] {"core.bad.BadCore", "annotation.bad.BadAnnotation",
                 "processor.bad.BadProcessor", "spring.boot.badcloud.BadCloud", "spring.boot.badmodulith.BadModulith",
                 "spring.cloud.bad.BadConfiguration", "spring.cloud.good.GoodConfiguration", "other.bad.BadOther",
-                "other.badinternal.BadInternal",
+                "other.badinternal.BadInternal", "spring.cloud.badgateway.BadGateway", "other.badgateway.BadGateway",
+                "spring.cloud.gateway.goodfixture.nested.GoodGateway",
                 "spring.cloud.composed.ComposedConfiguration",
                 "spring.cloud.nested.GuardedOuter$NestedConfiguration"}) {
             assertFalse(classes.contain(BASE + "." + name), name);

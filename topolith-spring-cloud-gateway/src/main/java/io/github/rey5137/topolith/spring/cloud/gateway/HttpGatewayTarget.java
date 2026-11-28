@@ -1,0 +1,119 @@
+package io.github.rey5137.topolith.spring.cloud.gateway;
+
+import java.net.ConnectException;
+import java.net.URI;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
+import io.github.rey5137.topolith.spring.boot.internal.GatewayTargets;
+import io.github.rey5137.topolith.spring.boot.internal.Outcomes;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.client.loadbalancer.LoadBalancerClient;
+import org.springframework.cloud.gateway.server.mvc.config.GatewayMvcProperties;
+import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
+import org.springframework.cloud.gateway.server.mvc.handler.ProxyExchangeHandlerFunction;
+import org.springframework.cloud.gateway.server.mvc.handler.RestClientProxyExchange;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.http.server.PathContainer;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.servlet.function.HandlerFunction;
+import org.springframework.web.servlet.function.ServerRequest;
+import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.util.UriComponentsBuilder;
+
+/**
+ * The loopback and external target (R-AUD-03, D-152): SCG Server MVC's proxy handler over the module's own client
+ * from {@link GatewayTargets}, so the module's endpoint, timeouts and loopback faults apply and SCG's header filters
+ * and response attributes stay as for its own proxy. A service id is resolved per request through Spring Cloud
+ * LoadBalancer. SCG's {@code http()} handler is not used: it shares one client across routes.
+ */
+final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<ContextRefreshedEvent> {
+    private static final String ENDPOINT = HttpGatewayTarget.class.getName() + ".endpoint";
+
+    private final GatewayTargets targets;
+    private final ObjectProvider<HttpHeadersFilter.RequestHttpHeadersFilter> requestFilters;
+    private final ObjectProvider<HttpHeadersFilter.ResponseHttpHeadersFilter> responseFilters;
+    private final GatewayMvcProperties properties;
+    private final ObjectProvider<LoadBalancerClient> balancer;
+    private final List<ProxyExchangeHandlerFunction> proxies = new CopyOnWriteArrayList<>();
+
+    HttpGatewayTarget(GatewayTargets targets,
+            ObjectProvider<HttpHeadersFilter.RequestHttpHeadersFilter> requestFilters,
+            ObjectProvider<HttpHeadersFilter.ResponseHttpHeadersFilter> responseFilters,
+            GatewayMvcProperties properties, ObjectProvider<LoadBalancerClient> balancer) {
+        this.targets = targets;
+        this.requestFilters = requestFilters;
+        this.responseFilters = responseFilters;
+        this.properties = properties;
+        this.balancer = balancer;
+    }
+
+    @Override
+    public HandlerFunction<ServerResponse> handler(GatewayRoute route) {
+        GatewayTargets.HttpTarget target = targets.http(route);
+        ProxyExchangeHandlerFunction proxy = new ProxyExchangeHandlerFunction(
+                new RestClientProxyExchange(target.client(), properties), requestFilters, responseFilters,
+                request -> (URI) request.attribute(ENDPOINT).orElseThrow());
+        proxies.add(proxy);
+        PathContainer prefix = PathContainer.parsePath(route.clientPrefix());
+        return request -> {
+            URI base = target.base().get();
+            if (base == null) {
+                throw new ResourceAccessException("loopback module '" + route.module() + "' was called before the "
+                        + "server listens", new ConnectException("the server does not listen yet"));
+            }
+            String rest = rest(request.requestPath().pathWithinApplication(), prefix);
+            String basePath = base.getRawPath() == null ? "" : base.getRawPath().replaceAll("/+$", "");
+            URI uri = UriComponentsBuilder.fromUri(request.uri()).replacePath(basePath + route.sourcePrefix() + rest)
+                    .build(true).toUri();
+            ServerRequest rewritten = ServerRequest.from(request).uri(uri).build();
+            rewritten.attributes().put(ENDPOINT, "lb".equalsIgnoreCase(base.getScheme())
+                    ? instance(base.getAuthority()) : base);
+            return proxy.handle(rewritten);
+        };
+    }
+
+    /**
+     * The raw rest of {@code path} after {@code prefix}, matched as the route's pattern matches: segment by segment,
+     * decoded and without {@code ;} parameters, so {@code /api/m%6Fbile;v=1/order/x} loses {@code /api/mobile/order}.
+     * A path whose leading segments no longer match (a filter rewrote it) is kept whole.
+     */
+    static String rest(PathContainer path, PathContainer prefix) {
+        List<PathContainer.Element> elements = path.elements();
+        List<PathContainer.Element> expected = prefix.elements();
+        if (elements.size() < expected.size()) {
+            return path.value();
+        }
+        for (int i = 0; i < expected.size(); i++) {
+            PathContainer.Element element = elements.get(i);
+            PathContainer.Element want = expected.get(i);
+            boolean same = element instanceof PathContainer.PathSegment segment
+                    ? want instanceof PathContainer.PathSegment wanted
+                            && segment.valueToMatch().equals(wanted.valueToMatch())
+                    : want instanceof PathContainer.Separator;
+            if (!same) {
+                return path.value();
+            }
+        }
+        return path.subPath(expected.size()).value();
+    }
+
+    /** One instance of {@code serviceId}, as Spring Cloud LoadBalancer chooses it (R-EXT-02). */
+    private URI instance(String serviceId) {
+        LoadBalancerClient client = balancer.getIfAvailable();
+        ServiceInstance instance = client == null ? null : client.choose(serviceId);
+        if (instance == null) {
+            throw new IllegalStateException(Outcomes.NO_INSTANCES + " " + serviceId);
+        }
+        return instance.getUri();
+    }
+
+    /** SCG's proxy handler reads its header filters on refresh, as when it is a bean. */
+    @Override
+    public void onApplicationEvent(ContextRefreshedEvent event) {
+        proxies.forEach(proxy -> proxy.onApplicationEvent(event));
+    }
+}

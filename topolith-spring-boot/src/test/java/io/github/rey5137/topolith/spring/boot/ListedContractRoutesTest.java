@@ -311,7 +311,7 @@ class ListedContractRoutesTest {
         var resolution = new TopologyResolver.Resolution(null, Map.of(), Map.of(), List.of(), Map.of(),
                 Set.of("listed"), Map.of(), Map.of(), Map.of(), Map.of(),
                 Map.of("listed", Set.of(HintContract.class.getName()),
-                        "hidden", Set.of(ListedContract.class.getName())), Map.of());
+                        "hidden", Set.of(ListedContract.class.getName())), Map.of(), List.of());
         var factory = new DefaultListableBeanFactory();
         factory.registerSingleton(TopologyResolver.RESOLUTION_BEAN, resolution);
         RuntimeHints hints = new RuntimeHints();

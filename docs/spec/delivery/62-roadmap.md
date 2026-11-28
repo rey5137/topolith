@@ -13,8 +13,8 @@ service-id endpoints, timeouts, startup validation, ProblemDetail errors, ArchUn
 status. It also carries RFC 0001 §10's "0.2: Parity and loopback" row (the §6 parity rules, loopback mode, the by-value
 proxy, latency and fault injection, the mode matrix and Observation tags) and the retry, circuit-breaker and
 idempotency work D-16 deferred (D-74), and the answers RFC 0002 gives to the questions still open before 0.1.0
-(D-110 through D-126, built in M8.2 through M8.8). It implements INV-1 through INV-10 and D-1 through D-25 to the
-extent not deferred below.
+(D-110 through D-126, built in M8.2 through M8.8), and RFC 0003's gateway audiences on servlet hosts (D-138 through
+D-146, built in M9). It implements INV-1 through INV-10 and D-1 through D-25 to the extent not deferred below.
 
 Release criteria include AC-BUILD-01, AC-EXT-09, AC-TEST-05, AC-TEST-06, AC-TEST-14 and AC-TEST-15; refresh is covered
 by AC-MODE-13 and AC-EXT-18 through AC-EXT-24.
@@ -22,8 +22,9 @@ by AC-MODE-13 and AC-EXT-18 through AC-EXT-24.
 ### R-ROAD-02 — Milestone exits
 
 The 0.1.0 milestones are M0 spec and bootstrap, M1 modules and activation, M2 external mode, M3 boundaries, M4
-reference adopter and release tooling, M5 parity and loopback, M6 call context and observability, M7 resilience and M8
-hardening and documentation (D-74, D-133); the tag and publication await a later decision. Implements P-3 and P-4.
+reference adopter and release tooling, M5 parity and loopback, M6 call context and observability, M7 resilience, M8
+hardening and documentation and M9 gateway audiences (D-74, D-133, D-146); the tag and publication await a later
+decision. Implements P-3 and P-4.
 
 - AC-ROAD-01 (M1.5): A two-module host covers internal and none combinations without non-internal contributions.
 - AC-ROAD-02 (M2.5): A hybrid host passes the same contract tests as the monolith.
@@ -111,6 +112,9 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
   R-DESC-05, R-EXT-14 and R-EXT-15 (M7.1, D-100 through D-105).
 - RFC §8 and §10: the Modulith bridge, graph docs, Backstage export, API compatibility gate, hybrid local development
   and Consul registrar SPI are later. D-11 requires the topology actuator status in 0.1 despite the RFC's later row.
+- RFC 0003 §9 (D-146): a per-module audience source path override, a gateway audience on its own port, OpenAPI groups
+  per audience, WebSocket and SSE through the gateway, reactive gateways hosting modules and generated configuration
+  for other gateways are later.
 - RFC §9 and D-5: native images and the AOT topology-drift guard are outside 0.1.
 - RFC §10: runtime topology changes, in-JVM isolation of unmodified services and a built-in saga engine are not
   planned.

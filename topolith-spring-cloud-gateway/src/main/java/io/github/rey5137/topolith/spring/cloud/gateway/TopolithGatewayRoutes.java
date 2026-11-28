@@ -42,11 +42,11 @@ final class TopolithGatewayRoutes implements RouterFunction<ServerResponse> {
                         route.audience(), route.module(), route.clientPrefix());
                 continue;
             }
+            List<HandlerFilterFunction<ServerResponse, ServerResponse>> chain = filters.apply(route);
             if (target == null) {
                 continue;
             }
             HandlerFunction<ServerResponse> handler = target.handler(route);
-            List<HandlerFilterFunction<ServerResponse, ServerResponse>> chain = filters.apply(route);
             for (int i = chain.size() - 1; i >= 0; i--) {
                 handler = chain.get(i).apply(handler);
             }

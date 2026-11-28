@@ -73,16 +73,24 @@ final class GatewaySettings {
             String gatewayPath = path(gateway.get("path"), source, name + ".gateway.path", problems);
             Set<String> ids = declaring.getOrDefault(name, Set.of());
             Map<String, String> overrides = overrides(name, gateway.get("modules"), topology, ids, problems);
+            String key = PREFIX + "." + name + ".gateway";
+            List<String> audienceFilters = filters(binder, key + ".filters");
             for (String id : ids) {
                 String client = overrides.getOrDefault(id, AudienceSettings.stripSlash(gatewayPath) + "/" + id);
+                boolean active = topology.mode(id) != Mode.NONE;
                 routes.add(new GatewayRoute(name, id, topology.mode(id), client,
-                        AudienceSettings.stripSlash(source) + "/" + id));
+                        AudienceSettings.stripSlash(source) + "/" + id, active ? audienceFilters : List.of(),
+                        active ? filters(binder, key + ".modules." + id + ".filters") : List.of()));
             }
         }
         if (enabled) {
             clashes(routes, topology, audiences, declaring, problems);
         }
         return List.copyOf(routes);
+    }
+
+    private static List<String> filters(Binder binder, String key) {
+        return binder.bind(key, Bindable.listOf(String.class)).orElse(List.of());
     }
 
     private static boolean enabled(Binder binder, String name, List<Diagnostic> problems) {

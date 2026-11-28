@@ -124,6 +124,8 @@ MVC shortcut names, including adopter filters supplied through `SimpleFilterSupp
 they run in list order: the audience list, then the module list. An unresolved name fails with TL0057. Resolution
 uses SCG's public `FilterDiscoverer`, `FilterProperties` and operation invokers, with its private binding
 reimplemented and pinned by a test. Body filters take functions and are exposed through an adopter's named filter.
+Matching operations from an adopter that collide with another matching operation fail with TL0057 (D-155).
+Adopter multi-argument shortcuts must be compiled with `-parameters` for SCG binding.
 Implements INV-1, INV-4 and D-141.
 
 - AC-AUD-15 (M9.6): Built-in and adopter shortcut filters resolve and run in audience-then-module order, including a

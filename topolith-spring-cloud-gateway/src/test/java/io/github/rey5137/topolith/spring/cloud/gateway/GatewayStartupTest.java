@@ -2,6 +2,11 @@ package io.github.rey5137.topolith.spring.cloud.gateway;
 
 import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import javax.tools.ToolProvider;
 import java.util.List;
 
 import io.github.rey5137.topolith.core.Mode;
@@ -18,10 +23,17 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
+import org.springframework.cloud.gateway.server.mvc.config.NormalizedOperationMethod;
+import org.springframework.cloud.gateway.server.mvc.filter.FilterBeanFactoryDiscoverer;
+import org.springframework.cloud.gateway.server.mvc.filter.FilterDiscoverer;
+import org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier;
+import org.springframework.cloud.gateway.server.mvc.invoke.reflect.OperationMethod;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** M9.5: gateway keys, their startup failures and what an enabled gateway registers (R-AUD-03). */
 class GatewayStartupTest {
@@ -42,6 +54,156 @@ class GatewayStartupTest {
     @BeforeEach
     void descriptors() throws Exception {
         GatewayFixtures.descriptors(root);
+    }
+
+    @Test
+    void ac_aud_16_unknown_and_wrong_arity_filters_fail_even_for_internal_routes() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            GATEWAY + "modules.order.filters[0]=Missing=one", "topolith.modules.order.mode=internal")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "audience 'mobile'", "module 'order'", GATEWAY + "modules.order.filters", "Missing=one"));
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            GATEWAY + "filters[0]=StripPrefix=1, 2")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "audience 'mobile'", GATEWAY + "filters", "StripPrefix=1, 2", "-parameters"));
+        }
+    }
+
+    @Test
+    void ac_aud_16_builtin_operation_groups_follow_scg_precedence() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile")
+                    .run(context -> {
+                        assertNull(context.getStartupFailure());
+                        var discoverer = context.getBean(FilterBeanFactoryDiscoverer.class);
+                        discoverer.discover();
+                        var defaults = new FilterDiscoverer();
+                        defaults.discover();
+                        Map<String, Map<java.lang.reflect.Method, OperationMethod>> groups = new LinkedHashMap<>();
+                        for (var source : List.of(discoverer.getOperations(), defaults.getOperations())) {
+                            source.forEach((name, operations) -> operations.forEach(op -> {
+                                var method = op.getMethod();
+                                if (method.getDeclaringClass().getProtectionDomain().getCodeSource().getLocation()
+                                        .equals(FilterDiscoverer.class.getProtectionDomain()
+                                                .getCodeSource().getLocation())) {
+                                    String key = name + "/" + method.getParameterCount();
+                                    groups.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).put(method, op);
+                                }
+                            }));
+                        }
+                        assertTrue(groups.size() > 10, "built-in discovery must not be empty");
+                        var duplicates = new ArrayList<String>();
+                        groups.forEach((key, methods) -> {
+                            var candidates = methods.values().stream()
+                                    .map(op -> new NormalizedOperationMethod(op, Map.of()))
+                                    .sorted(java.util.Comparator.comparing(NormalizedOperationMethod::isConfigurable))
+                                    .toList();
+                            assertSame(candidates.get(0), ShortcutFilters.select(candidates), key);
+                            if (candidates.size() > 1) {
+                                duplicates.add(key + "=" + methods.keySet());
+                            }
+                        });
+                        assertTrue(duplicates.stream().anyMatch(group -> group.startsWith("retry/1=")),
+                                "the known Retry overloads must exercise built-in precedence");
+                    });
+        }
+    }
+
+    @Test
+    void ac_aud_16_missing_parameter_names_reports_compiler_hint() throws Exception {
+        Path source = root.resolve("NoParameterNames.java");
+        Files.writeString(source, """
+                import org.springframework.cloud.gateway.server.mvc.common.Shortcut;
+                import org.springframework.web.servlet.function.HandlerFilterFunction;
+                import org.springframework.web.servlet.function.ServerResponse;
+                public class NoParameterNames {
+                    @Shortcut
+                    public static HandlerFilterFunction<ServerResponse, ServerResponse> nameless(String a, String b) {
+                        return (request, next) -> next.handle(request);
+                    }
+                }
+                """);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-classpath",
+                System.getProperty("java.class.path"), "-d", root.toString(), source.toString()));
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            Class<?> fixture = loader.loadClass("NoParameterNames");
+            assertFalse(fixture.getDeclaredMethod("nameless", String.class, String.class)
+                    .getParameters()[0].isNamePresent());
+            server().withClassLoader(loader)
+                    .withInitializer(context -> ((AnnotationConfigServletWebServerApplicationContext) context)
+                            .registerBean("namelessFilters", SimpleFilterSupplier.class,
+                                    () -> new SimpleFilterSupplier(fixture)))
+                    .withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            GATEWAY + "filters[0]=Nameless=a, b")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "Nameless=a, b", "Compile multi-argument adopter filters with -parameters"));
+        }
+    }
+
+    @Test
+    void ac_aud_16_regex_with_literal_comma_is_split_by_scg() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            GATEWAY + "filters[0]=RewritePath=/items/[0-9]{2,3}, /items/7")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "RewritePath=/items/[0-9]{2,3}, /items/7"));
+        }
+    }
+
+    @Test
+    void ac_aud_16_null_result_and_invocation_failure_report_tl0057() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            for (String name : List.of("MissingResult", "Broken")) {
+                server().withClassLoader(loader)
+                        .withUserConfiguration(GatewayHost.class, GatewayRoutesTest.FilterConfiguration.class)
+                        .withPropertyValues(TOPOLOGY).withPropertyValues(GATEWAY + "enabled=true",
+                                GATEWAY + "path=/api/mobile", GATEWAY + "filters[0]=" + name)
+                        .run(context -> {
+                            if (name.equals("Broken")) {
+                                GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                                        name, "filter construction failed");
+                            } else {
+                                GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057, name,
+                                        "Operation method returned null", "filters[0]", "YAML list");
+                            }
+                        });
+            }
+        }
+    }
+
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    static class CollisionConfiguration {
+        @org.springframework.context.annotation.Bean
+        org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier collision() {
+            return new org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier(Collision.class);
+        }
+    }
+
+    public static class Collision {
+        @org.springframework.cloud.gateway.server.mvc.common.Shortcut
+        public static org.springframework.web.servlet.function.HandlerFilterFunction<
+                org.springframework.web.servlet.function.ServerResponse,
+                org.springframework.web.servlet.function.ServerResponse> mark(String value) {
+            return (request, next) -> next.handle(request);
+        }
+    }
+
+    @Test
+    void ac_aud_16_ambiguous_adopter_shortcuts_fail_with_candidates() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class,
+                    GatewayRoutesTest.FilterConfiguration.class, CollisionConfiguration.class)
+                    .withPropertyValues(TOPOLOGY).withPropertyValues(GATEWAY + "enabled=true",
+                            GATEWAY + "path=/api/mobile", GATEWAY + "filters[0]=Mark=one")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "Mark=one", "GatewayRoutesTest$TestFilters", "GatewayStartupTest$Collision"));
+        }
     }
 
     @Test
@@ -177,7 +339,8 @@ class GatewayStartupTest {
 
     private static void reactiveFails(ClassLoader loader) {
         new ReactiveWebApplicationContextRunner().withClassLoader(loader).withUserConfiguration(GatewayHost.class)
-                .withPropertyValues(EXTERNAL_ONLY).withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile")
+                .withPropertyValues(EXTERNAL_ONLY)
+                .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile")
                 .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0028,
                         "the gateway is enabled for audience(s) [mobile]"));
     }

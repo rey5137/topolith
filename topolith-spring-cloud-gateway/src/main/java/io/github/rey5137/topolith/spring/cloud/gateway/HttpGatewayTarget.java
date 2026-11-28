@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.spring.cloud.gateway;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.ConnectException;
 import java.net.URI;
 import java.util.List;
@@ -65,11 +67,31 @@ final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<Cont
                 throw new ResourceAccessException("loopback module '" + route.module() + "' was called before the "
                         + "server listens", new ConnectException("the server does not listen yet"));
             }
-            String rest = rest(request.requestPath().pathWithinApplication(), prefix);
+            String original = request.servletRequest().getRequestURI();
+            String contextPath = request.servletRequest().getContextPath();
+            String rawPath = request.uri().getRawPath();
+            String withinApplication = !contextPath.isEmpty() && rawPath.startsWith(contextPath + "/")
+                    ? rawPath.substring(contextPath.length()) : rawPath;
+            PathContainer path = PathContainer.parsePath(withinApplication);
+            String rest = rawPath.equals(original) ? rest(path, prefix) : withinApplication;
             String basePath = base.getRawPath() == null ? "" : base.getRawPath().replaceAll("/+$", "");
             URI uri = UriComponentsBuilder.fromUri(request.uri()).replacePath(basePath + route.sourcePrefix() + rest)
                     .build(true).toUri();
-            ServerRequest rewritten = ServerRequest.from(request).uri(uri).build();
+            ServerRequest copy = ServerRequest.from(request).uri(uri).build();
+            ServerRequest rewritten = (ServerRequest) Proxy.newProxyInstance(ServerRequest.class.getClassLoader(),
+                    new Class<?>[] {ServerRequest.class}, (ignored, method, args) -> {
+                        if (method.getName().equals("attributes")) {
+                            return request.attributes();
+                        }
+                        if (method.getName().equals("attribute")) {
+                            return request.attribute((String) args[0]);
+                        }
+                        try {
+                            return method.invoke(copy, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
             rewritten.attributes().put(ENDPOINT, "lb".equalsIgnoreCase(base.getScheme())
                     ? instance(base.getAuthority()) : base);
             return proxy.handle(rewritten);

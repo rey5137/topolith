@@ -1,6 +1,5 @@
 package io.github.rey5137.topolith.spring.cloud.gateway;
 
-import java.util.List;
 import java.util.Map;
 
 import io.github.rey5137.topolith.core.Incubating;
@@ -16,6 +15,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.cloud.client.loadbalancer.LoadBalancerClient;
 import org.springframework.cloud.gateway.server.mvc.config.GatewayMvcProperties;
 import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
+import org.springframework.cloud.gateway.server.mvc.filter.FilterBeanFactoryDiscoverer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
@@ -41,9 +41,11 @@ public class TopolithGatewayAutoConfiguration {
     }
 
     @Bean
-    RouterFunction<ServerResponse> topolithGatewayRoutes(GatewayTargets targets, HttpGatewayTarget http) {
+    RouterFunction<ServerResponse> topolithGatewayRoutes(GatewayTargets targets, HttpGatewayTarget http,
+            FilterBeanFactoryDiscoverer discoverer) {
+        ShortcutFilters filters = new ShortcutFilters(discoverer);
         // one target per mode; an internal module's in-process target has no entry, so its route is not registered
         return new TopolithGatewayRoutes(targets.routes(), Map.of(Mode.LOOPBACK, http, Mode.EXTERNAL, http),
-                route -> List.of());
+                filters::resolve);
     }
 }

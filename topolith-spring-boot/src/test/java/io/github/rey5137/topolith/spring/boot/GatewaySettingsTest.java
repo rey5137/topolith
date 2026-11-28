@@ -5,10 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
 import java.util.Set;
 
 import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.fixture.host.Hosts.Host;
@@ -16,6 +20,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -37,6 +43,31 @@ class GatewaySettingsTest {
             Descriptors.write(ModuleDescriptor.builder("sample").packageName("example.sample")
                     .apiVersion("1.0.0").audiences(Set.of("mobile")).build(), out);
         }
+    }
+
+    @Test
+    void ac_aud_15_indexed_filter_lists_keep_shortcut_arguments_and_none_has_no_filters() {
+        var module = ModuleDescriptor.builder("sample").packageName("example.sample").apiVersion("1.0.0")
+                .audiences(Set.of("mobile")).build();
+        var binder = new Binder(new MapConfigurationPropertySource(Map.of(
+                "topolith.audiences.mobile.gateway.enabled", "true",
+                "topolith.audiences.mobile.gateway.path", "/api/mobile",
+                "topolith.audiences.mobile.gateway.filters[0]", "AddRequestHeader=X-Audience, mobile",
+                "topolith.audiences.mobile.gateway.modules.sample.filters[0]", "StripPrefix=1")));
+        var problems = new ArrayList<Diagnostic>();
+        var topology = Topology.resolve(List.of(module), List.of(), Map.of("sample", "internal"), null);
+        var route = GatewaySettings.bind(binder, topology, List.of(module), Map.of("mobile", "/mobile"), problems)
+                .get(0);
+        assertEquals(List.of("AddRequestHeader=X-Audience, mobile"), route.audienceFilters());
+        assertEquals(List.of("StripPrefix=1"), route.moduleFilters());
+        assertTrue(problems.isEmpty());
+
+        topology = Topology.resolve(List.of(module), List.of(), Map.of("sample", "none"), null);
+        problems.clear();
+        route = GatewaySettings.bind(binder, topology, List.of(module), Map.of("mobile", "/mobile"), problems).get(0);
+        assertTrue(route.audienceFilters().isEmpty());
+        assertTrue(route.moduleFilters().isEmpty());
+        assertEquals(TopolithCode.TL0055, problems.get(0).code());
     }
 
     @Test

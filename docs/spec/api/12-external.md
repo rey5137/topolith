@@ -71,8 +71,8 @@ failures raise `ModuleUnavailableException`. Implements INV-2 (AC-EXT-31), INV-6
   package or else its nearest non-abstract superclass there, which is the named class or a subclass of it, so the
   method can throw it (D-116). It crosses and is rebuilt like an unchecked one. An exception's other fields and its
   cause chain never cross.
-- **Provider.** On a handler whose bean type lies in an internal or loopback module's `package`, a declared exception answers
-  `application/problem+json` with `type` `urn:topolith:problem:contract-exception`, the status of its
+- **Provider.** On an internal or loopback module route that is not an audience route (R-AUD-01), a declared exception
+  answers `application/problem+json` with `type` `urn:topolith:problem:contract-exception`, the status of its
   `@ResponseStatus` (default 500; 503 for `ModuleUnavailableException`), `detail` set to the message (for
   `ModuleUnavailableException` the fixed message below), and the
   properties `exception` (the declared class name) and `module`. Before such a handler runs, once R-EXT-12's tenant
@@ -147,11 +147,17 @@ failures raise `ModuleUnavailableException`. Implements INV-2 (AC-EXT-31), INV-6
 ### R-EXT-05 — Exposure
 
 Each module's exposed endpoints use the fixed `/<id>` prefix. `topolith.modules.<id>.expose.enabled` controls exposure of
-all an internal module's routes and is `false` in every topology, so a monolith serves none; a loopback module's routes
-are always mapped (R-MODE-06, D-76). A module that is neither internal nor loopback, or a reactive host, cannot be
+an internal module's non-audience routes and is `false` in every topology; a loopback module's non-audience routes
+are always mapped (R-MODE-06, D-76). Audience routes are mapped separately regardless of exposure (R-AUD-02, D-138,
+D-139). A module that is neither internal nor loopback, or a reactive host, cannot be
 exposed (TL0003, TL0028; D-44). Exposed endpoints have a security hook: the public
 `ExposedEndpoints` and `ExposedRequestMatcher` beans, for the host's own `SecurityFilterChain` (D-46). One application
 has one discovery registration. Implements INV-8, P-2, D-125 and D-126.
+
+D-44's post-processor unregisters each detected audience mapping and remaps it per listed audience with
+`RequestMappingInfo.mutate().paths(...)`, preserving its conditions, CORS and API version strategy. A clash fails with
+TL0048; contract methods in the same controller retain their exposure behaviour. No `WebMvcRegistrations` bean or
+`getMappingForMethod` override is used for audience remapping (R-AUD-02, RFC 0003 §2; AC-AUD-07 and AC-AUD-09).
 
 - **Route coverage (D-126).** At startup, for each module that is internal and exposed, or loopback, every abstract
   method of every contract it provides must be served by a module route: a handler method of a bean the module owns
@@ -181,7 +187,7 @@ has one discovery registration. Implements INV-8, P-2, D-125 and D-126.
   unexposed internal module no route, so neither gets anything (INV-2).
 
 - AC-EXT-11 (M2.4): An exposed module's endpoint uses its fixed id prefix in each topology.
-- AC-EXT-12 (M2.4): A monolith defaults exposure off, and disabling exposure removes that module's routes.
+- AC-EXT-12 (M2.4): A monolith defaults exposure off, and disabling exposure removes that module's non-audience routes.
 - AC-EXT-13 (M2.4): A host can supply security through the exposed-endpoint hook: a matcher over every exposed prefix
   for its own `SecurityFilterChain`, and no chain registered by Topolith.
 - AC-EXT-14 (M2.4): An application exposing multiple modules registers once with discovery.
@@ -326,10 +332,11 @@ or Boot's `management.observations.enable.topolith=false`); Topolith has no prop
   faults and ends after R-EXT-04's translation. Internal: an advice on the provider bean, in front of R-EXT-07's
   boundary and present without a transaction manager; a `final` handler provider fails with TL0029 whatever beans
   exist (D-89). A loopback module's provider gets no such advice.
-  An exposed internal module's route handler is the advised provider, so Topolith marks each request to a module
-  route with its handler when its route handling starts, and the advice, before any stack walk, does not observe the
-  invocation of that handler method on that bean; calls the handler then makes are observed as usual. A loopback or
-  external call is therefore counted once, by its caller. The call runs in the observation's scope: Spring's
+  An exposed internal module's contract route handler is the advised provider, so Topolith marks each request to a
+  non-audience module route (R-AUD-01) with its handler when its route handling starts, and the advice, before any stack
+  walk, does not observe the invocation of that handler method on that bean; calls the handler then makes are observed
+  as usual. A loopback or external call is therefore counted once, by its caller. The call runs in the observation's
+  scope: Spring's
   `http.client.requests` observation, and in internal mode the provider's own observations, are its children. That holds when
   the HTTP exchange runs on another thread, as a Spring Cloud CircuitBreaker's time limiter does: the caller's thread
   captures the current observation on the request and the innermost exchange adapter decorator reopens it on the thread
@@ -399,8 +406,9 @@ Implements INV-2, INV-4, INV-6, D-86 through D-89 and D-123.
 ### R-EXT-12 — Context propagation
 
 A loopback or external contract call carries the caller's MDC values for the keys listed in `topolith.context.mdc-keys`
-(a list, empty by default) and the caller's tenant, and the provider's module route makes them current for the call
-(D-90, D-91). An internal call needs nothing: its provider runs on the caller's thread.
+(a list, empty by default) and the caller's tenant, and the provider's non-audience module route
+(R-AUD-01) makes them current for the call (D-90, D-91). An internal call needs nothing: its provider runs on the
+caller's thread.
 
 - **Caller.** On the calling thread, for each listed key with an MDC value, the group's client sends the header
   `Topolith-Mdc-<key>`, and with a `TenantContext` bean whose `current()` returns a tenant it sends `Topolith-Tenant`.
@@ -410,24 +418,28 @@ A loopback or external contract call carries the caller's MDC values for the key
   it is sent with a `TopolithException` carrying TL0038 (so R-EXT-11's `exception` is `undeclared`). A provider that
   receives a tenant therefore has it or refuses the call (see Provider), and a caller whose tenant cannot be sent
   never calls it (D-98, D-99).
-- **Provider.** On a handler of an internal or loopback module's route, Topolith reads the headers of its own listed
-  keys only (header names match case-insensitively; the value is stored under the listed spelling) and
+- **Provider.** On a handler of an internal or loopback module's non-audience route, Topolith reads the headers
+  of its own listed keys only (header names match case-insensitively; the value is stored under the listed spelling) and
   `Topolith-Tenant`. The interceptor is registered at the highest precedence among those registered through
   `WebMvcConfigurer`/`InterceptorRegistry`, so the values are current from the first of those on, a host's own included
-  (a `MappedInterceptor` bean runs before the registry's interceptors). Before the handler runs it puts each sent MDC value and removes every listed key the request does
-  not carry, even one a server filter put, and with a `TenantContext` bean it calls
+  (a `MappedInterceptor` bean runs before the registry's interceptors). Before the handler runs it puts each sent MDC
+  value and removes every listed key the request does not carry, even one a server filter put, and with a
+  `TenantContext` bean it calls
   `TenantContext.open(request)` with a `TenantContext.Request` holding the sent tenant, or null when none was sent, so
-  the provider sees no tenant then, the request's principal and the id of the module whose route is called. Once the request completes, normally or not, it restores each listed key's previous MDC value
+  the provider sees no tenant then, the request's principal and the id of the module whose route is called. Once the
+  request completes, normally or not, it restores each listed key's previous MDC value
   (removing a key that was absent) and closes the tenant scope, so nothing leaks to the next request on a pooled
   thread. A header that does not decode, is over the limit, or decodes to a value with an ISO control character
   answers 400 without calling the provider, so a client cannot forge a log line through an MDC value. A request
   carrying `Topolith-Tenant` to a host with no `TenantContext` bean answers 500 without calling the provider and logs
   TL0039, and the caller receives R-EXT-04's unspecified exception (`exception` is `undeclared`); MDC headers need no
-  bean and are ignorable when no key is listed. The same decisions apply to a forward to a module route. The values are current on the request's dispatch threads only; work the handler hands to another thread
+  bean and are ignorable when no key is listed. The same decisions apply to a forward to a non-audience module route.
+  The values are current on the request's dispatch threads only; work the handler hands to another thread
   does not see them, as in internal mode. No other route reads these headers.
-- **Trust.** Any client that reaches a module route can send these headers, and a loopback module's routes are on the
-  host's own port (D-76), so a module route trusts `Topolith-Tenant` only through `TenantContext.open`'s check: its
-  request carries the principal (`HttpServletRequest.getUserPrincipal()`, which under Spring Security is the
+- **Trust.** Any client that reaches a non-audience module route can send these headers, and a loopback module's routes
+  are on the host's own port (D-76), so a non-audience module route trusts `Topolith-Tenant` only through
+  `TenantContext.open`'s
+  check: its request carries the principal (`HttpServletRequest.getUserPrincipal()`, which under Spring Security is the
   request's `Authentication`, null when anonymous or unauthenticated) and must reject a tenant that principal may not
   act for by throwing. A rejection answers 403 without calling the provider and without sending the exception's
   message, and the caller receives R-EXT-04's `ModuleUnavailableException` with kind `status 403` (D-117, from M8.5;
@@ -438,10 +450,12 @@ A loopback or external contract call carries the caller's MDC values for the key
   the scope's `close()` restores the previous state. `Request` is a public final nested class that only Topolith
   constructs (plus `Request.of(tenant, principal, moduleId)` for host tests) with accessors `String tenant()`,
   `java.security.Principal principal()` and `String moduleId()` (the module whose route is called, never null), and
-  `equals`, `hashCode` and a `toString` that prints the principal's name only; a later field adds an accessor. It uses JDK types only but is not in `topolith-core`: only
+  `equals`, `hashCode` and a `toString` that prints the principal's name only; a later field adds an accessor. It uses
+  JDK types only but is not in `topolith-core`: only
   the HTTP path uses it, and business code needs no Topolith type (INV-1). With no bean no tenant crosses; two beans
   fail startup with TL0034.
-- **Parity.** For each listed key, for the tenant and for each `ContextCarrier` value the provider observes the caller's value in every mode, and none
+- **Parity.** For each listed key, for the tenant and for each `ContextCarrier` value the provider observes the
+  caller's value in every mode, and none
   when the caller has none, whatever the provider's server thread held (INV-6). Unlisted MDC keys reach the provider in
   internal mode only. A stated exception: an MDC value or tenant with a control character is refused or dropped on the
   caller and answers 400 on the provider, whereas an internal provider sees the raw value (D-99). A carrier's
@@ -455,8 +469,8 @@ A loopback or external contract call carries the caller's MDC values for the key
 - **Activation.** The client side exists only on external and loopback groups, and only when a key is listed or a
   `TenantContext` bean exists. The provider side is installed on every host that exposes an internal module or serves
   a loopback one, whether or not a key is listed or a `TenantContext` bean exists, so that a tenant is never ignored
-  (D-98); it costs one pass over the request's header names on a module route and nothing elsewhere. A host that
-  exposes no module, and a `none` module, get nothing (INV-2).
+  (D-98); it costs one pass over the request's header names on a non-audience module route and nothing elsewhere.
+  A host that exposes no module, and a `none` module, get nothing (INV-2).
 
 - **Context carriers (D-122).** A host bean of the public `@Incubating` interface `ContextCarrier`
   (`io.github.rey5137.topolith.spring.boot`; host beans only, as `TenantContext`, so INV-1 holds) carries one more
@@ -464,8 +478,9 @@ A loopback or external contract call carries the caller's MDC values for the key
   `ContextCarrier.Scope open(String value)` (makes the value current until the scope is closed; null makes none
   current). The caller sends `Topolith-Context-<name>` under the MDC rules above (encoding, 1024-character limit,
   control characters), and an oversize value or one with a control character is not sent and logs TL0035 naming the
-  carrier, never the value. The provider opens every carrier for each module-route request, with the sent value or
-  null, before the handler, and closes it when the request completes, as for MDC keys. A name follows the MDC key
+  carrier, never the value. The provider opens every carrier for each non-audience module-route request, with the sent
+  value or null, before the handler, and closes it when the request completes, as for MDC keys. A name follows the
+  MDC key
   pattern; an invalid name, two carriers with names equal ignoring case, or more than 16 MDC keys and carriers together
   fail startup with TL0034. A carrier adds the client side only to external and loopback groups and nothing for a
   `none` module (INV-2). Values that a Micrometer `ThreadLocalAccessor` holds are not carried; W3C baggage with a
@@ -477,12 +492,14 @@ Implements INV-1, INV-2, INV-4, INV-6, INV-7, D-90, D-91 and D-122.
   the tenant to the provider, which sees the values the provider sees in internal mode; a key with no caller value
   sends no header and the provider sees no value for it, even when a server filter put one in MDC, and a caller with
   no tenant leaves the provider with none.
-- AC-EXT-49 (M6.3): After a module route's request completes, normally or by exception, the provider thread's listed
-  MDC keys and tenant are back to their previous values, so the next request on that thread sees none of the call's.
-- AC-EXT-50 (M6.3): A route outside every module ignores `Topolith-Mdc-*` and `Topolith-Tenant`, a module route ignores
-  the header of an unlisted key, and a header that does not decode or is over the limit answers 400 without calling
-  the provider; a header that decodes to a value with an ISO control character (CR, LF, tab) in a listed key or in the
-  tenant answers 400 too (D-99), including on a forward from a route outside every module to a module route.
+- AC-EXT-49 (M6.3): After a non-audience module route's request completes, normally or by exception, the provider
+  thread's listed MDC keys and tenant are back to their previous values, so the next request on that thread sees none
+  of the call's.
+- AC-EXT-50 (M6.3): A route outside every module ignores `Topolith-Mdc-*` and `Topolith-Tenant`, a non-audience
+  module route ignores the header of an unlisted key, and a header that does not decode or is over the limit answers
+  400 without calling the provider; a header that decodes to a value with an ISO control character (CR, LF, tab) in a
+  listed key or in the tenant answers 400 too (D-99), including on a forward from a route outside every module to a
+  non-audience module route.
 - AC-EXT-51 (M6.3): An MDC value over the limit or with a control character is not sent and logs TL0035 naming the
   key but not the value; a tenant over the limit or with a control character fails the call with a
   `TopolithException` carrying TL0038 without sending it, and R-EXT-11's `exception` is `undeclared`. A request
@@ -493,10 +510,12 @@ Implements INV-1, INV-2, INV-4, INV-6, INV-7, D-90, D-91 and D-122.
   classpath, and two `TenantContext` beans fail startup with TL0034; with no key listed and no `TenantContext` bean,
   and for a `none` module, the client side installs nothing; the provider side is installed only on a host that
   exposes a module, and a host that exposes none, or has only `none` modules, installs none (INV-2). A host
-  interceptor registered through `InterceptorRegistry` ahead of the default order sees the sent MDC and tenant, because Topolith's interceptor has the highest
+  interceptor registered through `InterceptorRegistry` ahead of the default order sees the sent MDC and tenant, because
+  Topolith's interceptor has the highest
   precedence.
 - AC-EXT-58 (M6.3): `TenantContext.open` receives a `Request` whose `principal()` is the `Authentication` under Spring
-  Security and null for an anonymous request, and whose `moduleId()` is the module whose route is called; when it rejects the tenant, the module route answers 403 without calling the
+  Security and null for an anonymous request, and whose `moduleId()` is the module whose route is called; when it
+  rejects the tenant, the non-audience module route answers 403 without calling the
   provider or sending the exception's message, and the loopback or external caller receives an exception that is
   neither declared nor `ModuleUnavailableException` (until M8.5; AC-EXT-74 then replaces this clause, D-117).
 - AC-EXT-77 (M8.8): With a `ContextCarrier` bean, a loopback and an external call carry its `current()` value as
@@ -535,7 +554,8 @@ Each external or loopback module's client authenticates its calls through at mos
   When no client resolves or a refresh fails it sends no `Authorization` and nothing fails (D-121, D-131). The relay
   hook is then installed with either classpath.
 - **Unauthenticated relay warning (D-121).** On a host with Spring Security, a request to an internal or loopback
-  module's route that carries `Authorization: Bearer` but reaches the handler with no `Authentication`, an
+  module's non-audience route (R-AUD-01) that carries `Authorization: Bearer` but reaches the handler with no
+  `Authentication`, an
   unauthenticated one or an `AnonymousAuthenticationToken` logs warning TL0046 (new, M8.8) once per module, naming the
   module and the fix (configure the host as a resource server for the caller's tokens), never the token. The call
   still runs.
@@ -617,7 +637,7 @@ Implements INV-2, INV-4, INV-6, INV-7, D-92 through D-97 and D-121.
   unauthenticated logs TL0046 (new, M8.8) once per module, naming the module and never the token, and the call runs; an
   authenticated relayed call and a call without `Authorization` log nothing; a host without Spring Security, and a
   host that exposes no internal module and serves no loopback one (only `none` or `external` modules), installs no
-  check (INV-2).
+  check (INV-2); an audience route does not log TL0046 (R-AUD-01).
 - AC-EXT-54 (M6.4): An unset `auth.type` relays, `none` sends no `Authorization`, and `client-credentials` sends the
   access token Spring Security's OAuth2 client obtains for `auth.registration-id`, also from a thread outside any
   servlet request and with a host `OAuth2AuthorizedClientManager` bean present; calls by two different users obtain

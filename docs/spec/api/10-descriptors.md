@@ -59,6 +59,11 @@ cleared by a clean build.
 When every api package is in the compilation it emits both descriptors after the same comparison. Implements INV-4,
 INV-5, P-6, D-9 and D-29.
 
+The processor records the module's audience names in an optional, `@Incubating` `audiences` list in its module
+descriptor, absent when there are none; paths are not recorded. Older readers ignore the new field (D-27). At startup
+an internal module's descriptor is checked against its classes; a mismatch fails with TL0060 (R-AUD-01, D-143).
+AC-AUD-24 covers this field and check.
+
 An interface annotated `@ConsumerImplemented` (`io.github.rey5137.topolith.contract`, `@Incubating`, RUNTIME, TYPE) is a
 consumer-implemented SPI (D-110): it is not a contract candidate on either side, so neither the API's nor the module's
 `provides` lists it, and a class implementing it is not its provider. Both sides first drop the marked interfaces from

@@ -7,27 +7,34 @@ It routes build, layering, documentation and publishing work.
 
 ### R-BUILD-01 — Reactor and platform
 
-The 0.1 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`, processor,
-`topolith-spring-test`, a BOM and samples. Use Java 21, Spring Boot 4.2 and Spring Framework 7; Spring Cloud 2026.0
-is used only for discovery and refresh in the optional Cloud module. Implements INV-7, D-10, D-18 and D-20.
+The 0.1 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud` and
+`topolith-spring-cloud-gateway`, processor, `topolith-spring-test`, a BOM and samples. Use Java 21, Spring Boot 4.2
+and Spring Framework 7; Spring Cloud 2026.0 supplies discovery and refresh in the optional Cloud module and SCG Server
+MVC in the optional gateway module. Implements INV-7, D-10, D-18, D-20 and D-140.
 
 - AC-BUILD-01 (M0.2): A clean checkout builds core, Spring Boot, optional Cloud, processor, Spring test and samples;
   the BOM includes the Cloud integration.
 - AC-BUILD-02 (M0.2): The platform selects the Java and Spring baseline and supplies Topolith BOM entries. The BOM
   also imports `spring-boot-dependencies` and `spring-cloud-dependencies`, so a host importing only it gets Boot,
   Cloud and Topolith versions (D-68).
+- AC-BUILD-18 (M9.5): The reactor builds the optional gateway module and the BOM supplies its version.
 
 ### R-BUILD-02 — Dependency boundaries
 
 `topolith-core` imports only the JDK; Spring imports live only in `topolith-spring-*` modules. Spring Cloud and
 Spring Modulith live only in optional modules, behind `@ConditionalOnClass`. Modules depend on other business modules
-only through `*-api`. Implements INV-5 and INV-7.
+only through `*-api`. Spring Cloud Gateway Server MVC dependencies and imports live only in the optional
+`topolith-spring-cloud-gateway` module, whose base package is
+`io.github.rey5137.topolith.spring.cloud.gateway`; the SCG import rule is scoped to that package and its
+subpackages. The gateway module may use the `spring.boot.internal` seam (D-109, D-147). Implements INV-5 and INV-7.
 
 - AC-BUILD-03 (M0.3): A deliberately bad fixture proves a non-JDK core dependency fails the ArchUnit layering rule.
 - AC-BUILD-04 (M0.3): A deliberately bad fixture proves Spring outside `topolith-spring-*` fails the layering rule.
 - AC-BUILD-05 (M0.3): Bad fixtures prove Cloud and Modulith dependencies outside optional modules fail layering.
 - AC-BUILD-06 (M0.3): Optional Cloud and Modulith integrations are guarded by `@ConditionalOnClass`.
 - AC-BUILD-07 (M3.1): A module depending on another module's implementation instead of its API fails boundary checks.
+- AC-BUILD-19 (M9.5): The package-scoped layering rule permits SCG Server MVC imports in the gateway base package
+  and its subpackages; a fixture importing it elsewhere, including `spring.cloud`, fails the rule (D-147).
 
 ### R-BUILD-03 — Reference adopter
 
@@ -66,8 +73,9 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-13 (M4.4): A release dry run produces signed artifacts with the specified coordinates and license.
 - AC-BUILD-14 (M4.4): The release workflow targets Maven Central and includes the `0.1.0` changelog.
 - AC-BUILD-15 (M4.4): Public types carry `@Incubating` before 1.0.
-- AC-BUILD-17 (M7 gate): No class outside `topolith-spring-boot`, `topolith-spring-test` and `topolith-spring-cloud` depends
-  on `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109).
+- AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
+  `topolith-spring-cloud` and `topolith-spring-cloud-gateway` depends on
+  `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).
 
 ### R-BUILD-07 — Invariant changes
 

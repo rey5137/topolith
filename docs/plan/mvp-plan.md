@@ -4,8 +4,8 @@ The working plan: how each milestone breaks into slices. `docs/spec/delivery/62-
 definitions and exit criteria once M0.1 writes it; until then, RFC 0001 §10 does. This file holds what to build, never
 progress: status is read from git (`mN-<name>` branches, slice commits, `mN-verified` tags).
 
-Milestones M0–M8 make up release **0.1.0**: M0–M4 cover RFC 0001 §10's "0.1 (MVP)"; M5–M7 add its "0.2: Parity and
-loopback" row and the resilience deferred by D-16; M8 hardens and releases. Later releases are planned as milestones
+Milestones M0–M9 make up release **0.1.0**: M0–M4 cover RFC 0001 §10's "0.1 (MVP)"; M5–M7 add its "0.2: Parity and
+loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003's gateway audiences (D-146). Later releases are planned as milestones
 only when 0.1.0 ships.
 
 ---
@@ -169,3 +169,26 @@ The RFC's "mutation proxy" (§6) is the by-value proxy of M5.2.
 **Model:** `opus` / `high` for M8.1, M8.3, M8.5, M8.6 and M8.7 (public annotation and descriptor shape, wire format, parity).
 
 **Exit:** every open Q answered, docs cover M5–M8; 0.1.0 not yet published (D-133).
+
+## 10. M9 — Gateway audiences
+
+Builds RFC 0003 (D-138 to D-146) on servlet hosts. Scope and exclusions are D-146's.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M9.1 | Spec: new child file `api/14-audiences.md` (R-AUD-01 to R-AUD-06 and their ACs); R-DESC `audiences` field, R-EXT-04, R-EXT-05 and D-44 amended; TL0049 onward in `reference/90` with their `TopolithCode` constants, TL0028 and TL0048 widened; `topolith-spring-cloud-gateway` in R-BUILD-01 and the layering rules | M9 rules, ACs and TL rows written |
+| M9.2 | `@Audience` and `Audience.REQUEST_ATTRIBUTE` in the contract package; processor records `audiences` in the module descriptor; startup checks for a misplaced `@Audience` and a descriptor that disagrees with the classes (G-1, G-6) | M9.2-owned ACs |
+| M9.3 | One per-`HandlerMethod` classification registry (contract, audience, plain module, host route), consulted by context handling, problem translation, the `Topolith-Module` header, the call observation, route marking and D-126/D-129 coverage; audience on a contract method fails; warnings for `@ExceptionHandler` in a mixed class and an unhandled `ModuleUnavailableException` on an audience route (G-1, G-7) | M9.3-owned ACs; existing contract-wire tests unchanged |
+| M9.4 | Audience routes in a host: `topolith.audiences.*`, D-44's post-processor remaps audience methods per listed audience; unknown audience, path clash and reserved source-path key fail; `AudienceRequestMatcher` beans; AOT hint for package-level `@Audience` (G-2) | M9.4-owned ACs, INV-2 test for `none` and `external` modules |
+| M9.5 | New optional module `topolith-spring-cloud-gateway`: one gateway `RouterFunction` per (audience, module), HTTP targets for `external` (endpoint, timeouts, LoadBalancer) and `loopback` (R-EXT-10 faults); `none` listed as not served; gateway enabled without SCG Server MVC, client-prefix clash and stray gateway module config fail; reactive gateway host fails (TL0028) (G-3) | M9.5-owned ACs |
+| M9.6 | Filters: SCG shortcut resolution on public SCG classes, audience list then module list, unresolved filter name fails; a test pinning the reimplemented binding (G-4) | M9.6-owned ACs |
+| M9.7 | In-process target: servlet request wrapper from the final `ServerRequest`, buffered response, client-response stream attribute, `GatewayServerResponse`; `gateway.max-body-size` (413/502); a built-in filter unsupported on an internal target fails; security dispatcher types without `FORWARD` fail; one `http.server.requests` observation for the target hop (G-5) | M9.7-owned ACs |
+| M9.8 | Bypass: 404 to direct requests on a gatewayed audience's source paths, per-start loopback key stripped from client requests (G-8); `topolith-spring-test` helper running one test class with the module `internal` and `loopback`; parity ACs per built-in filter family, security and observation in both placements; two gateways in one host | M9.8-owned ACs |
+| M9.9 | Actuator `audiences` section (G-6); sample host gatewaying two audiences with token pass-through, docs-site page, CHANGELOG | M9.9-owned ACs; docs site and CHANGELOG cover M9 |
+
+**Model:** `opus` / `high` for M9.1, M9.2, M9.3, M9.4, M9.5, M9.7 and M9.8 (public annotation and descriptor shape,
+contract-wire classification, activation, module boundary, placement parity, bypass).
+
+**Exit:** a module's audience routes behave the same through the gateway whether the module is internal, loopback or
+external, a `none` module leaves no audience or gateway route, and every RFC 0003 TL code is raised by a test; 0.1.0
+not yet published (D-133).

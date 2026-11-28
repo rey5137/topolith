@@ -11,6 +11,10 @@
     <artifactId>topolith-spring-cloud-gateway</artifactId>
     <name>Topolith Spring Cloud Gateway</name>
     <description>Topolith gateway audiences on Spring Cloud Gateway Server MVC</description>
+    <properties>
+        <!-- SCG requires parameter names for multi-argument shortcut operations. -->
+        <maven.compiler.parameters>true</maven.compiler.parameters>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>io.github.rey5137</groupId>

@@ -25,11 +25,19 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
+import org.springframework.cloud.gateway.server.mvc.common.Shortcut;
+import org.springframework.cloud.gateway.server.mvc.common.Configurable;
+import org.springframework.cloud.gateway.server.mvc.filter.BodyFilterFunctions;
+import org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.http.server.PathContainer;
+import org.springframework.web.servlet.function.HandlerFilterFunction;
 import org.springframework.web.servlet.function.HandlerFunction;
 import org.springframework.web.servlet.function.RequestPredicate;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.servlet.function.ServerRequest;
 
 import static io.github.rey5137.topolith.spring.cloud.gateway.GatewayFixtures.at;
 import static io.github.rey5137.topolith.spring.cloud.gateway.GatewayFixtures.port;
@@ -54,6 +62,201 @@ class GatewayRoutesTest {
     @BeforeEach
     void descriptors() throws Exception {
         GatewayFixtures.descriptors(root);
+    }
+
+    @Test
+    void ac_aud_16_shortcuts_bind_zero_one_and_multiple_arguments_and_rewrite_path() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/items/7").header("X-Allow", "yes"));
+            assertEquals(200, response.statusCode());
+            assertEquals("order 7 q= at /mobile/order/items/7", response.body());
+            assertEquals("bound,one", response.headers().firstValue("X-Order").orElse(null));
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.modules.order.filters[0]=AddRequestHeader=X-Stage, bound",
+                "topolith.audiences.mobile.gateway.modules.order.filters[1]=Guard",
+                "topolith.audiences.mobile.gateway.modules.order.filters[2]=Mark=one",
+                "topolith.audiences.mobile.gateway.modules.order.filters[3]="
+                        + "RewritePath=/api/mobile/order/(?<rest>.*), /$\\{rest}");
+    }
+
+    @Test
+    void ac_aud_16_scg_route_properties_and_topolith_bind_shortcuts_equally() throws Exception {
+        try (Stub stub = new Stub(exchange -> 200)) {
+            String[] filters = {"AddRequestHeader=X-Stage, bound", "Guard", "Mark=one",
+                    "Configure=configured", "RewritePath=/(api/mobile/user|scg)/(?<rest>.*), /$\\{rest}"};
+            List<String> properties = new ArrayList<>(List.of(USER + "remote.url=" + stub.url(),
+                    "spring.cloud.gateway.server.webmvc.routes[0].id=parity",
+                    "spring.cloud.gateway.server.webmvc.routes[0].uri=" + stub.url(),
+                    "spring.cloud.gateway.server.webmvc.routes[0].predicates[0]=Path=/scg/**"));
+            for (int i = 0; i < filters.length; i++) {
+                properties.add("topolith.audiences.mobile.gateway.modules.user.filters[" + i + "]=" + filters[i]);
+                properties.add("spring.cloud.gateway.server.webmvc.routes[0].filters[" + i + "]=" + filters[i]);
+            }
+            serve(context -> {
+                int port = port(context);
+                var topolith = send(port, at(port, "/api/mobile/user/item").header("X-Allow", "yes"));
+                var scg = send(port, at(port, "/scg/item").header("X-Allow", "yes"));
+                assertEquals(200, topolith.statusCode());
+                assertEquals(topolith.statusCode(), scg.statusCode());
+                assertEquals("stub /mobile/user/item", topolith.body());
+                assertEquals("stub /item", scg.body());
+                assertEquals(topolith.headers().firstValue("X-Order"), scg.headers().firstValue("X-Order"));
+                assertEquals(topolith.headers().firstValue("X-Config"), scg.headers().firstValue("X-Config"));
+                assertEquals("configured", scg.headers().firstValue("X-Config").orElse(null));
+            }, properties.toArray(String[]::new));
+        }
+    }
+
+    @Test
+    void ac_aud_16_retry_and_circuit_breaker_filters_are_applied() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        try (Stub stub = new Stub(exchange -> attempts.incrementAndGet() < 4 ? 503 : 200)) {
+            serve(context -> {
+                int port = port(context);
+                assertEquals(200, send(port, at(port, "/api/mobile/user/item")).statusCode());
+                assertEquals(4, stub.received.size());
+                var registry = context.getBean(io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry.class);
+                assertEquals(4, registry.circuitBreaker("gateway-test").getMetrics().getNumberOfBufferedCalls());
+            }, USER + "remote.url=" + stub.url(),
+                    "topolith.audiences.mobile.gateway.modules.user.filters[0]=Retry=3",
+                    "topolith.audiences.mobile.gateway.modules.user.filters[1]=CircuitBreaker=gateway-test");
+        }
+    }
+
+    @Test
+    void ac_aud_15_filters_run_in_order_reject_rewrite_and_decorate() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var rejected = send(port, at(port, "/api/mobile/order/items/7"));
+            assertEquals(403, rejected.statusCode());
+            var accepted = send(port, at(port, "/api/mobile/order/items/7").header("X-Allow", "yes"));
+            assertEquals(200, accepted.statusCode());
+            assertEquals("audience,module", accepted.headers().firstValue("X-Order").orElse(null));
+            assertEquals("order 7 q= at /mobile/order/items/7", accepted.body());
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.filters[0]=AddRequestHeader=X-Stage, audience",
+                "topolith.audiences.mobile.gateway.filters[1]=Guard",
+                "topolith.audiences.mobile.gateway.modules.order.filters[0]=Mark=module");
+    }
+
+    @Test
+    void ac_aud_15_named_body_wrapper_modifies_the_request() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/echo").header("X-Trace", "t")
+                    .header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString("hello")));
+            assertEquals(201, response.statusCode());
+            assertEquals("HELLO WRAPPED", response.body());
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.modules.order.filters[0]=UppercaseBody");
+    }
+
+    @Test
+    void ac_aud_15_named_response_body_wrapper_changes_the_body() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/items/7"));
+            assertEquals(200, response.statusCode());
+            assertEquals("[order 7 q= at /mobile/order/items/7]", response.body());
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.filters[0]=Envelope");
+    }
+
+    @Test
+    void ac_aud_15_rewrite_that_retains_the_client_prefix_is_not_stripped() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/items/7"));
+            assertEquals(404, response.statusCode());
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.filters[0]="
+                        + "RewritePath=/api/mobile/order/items/(?<rest>.*), /api/mobile/order/items/8");
+    }
+
+    @Test
+    void ac_aud_16_configurable_shortcut_binds_its_configuration() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/items/7"));
+            assertEquals("configured", response.headers().firstValue("X-Config").orElse(null));
+        }, "topolith.modules.user.remote.url=http://127.0.0.1:1",
+                "topolith.audiences.mobile.gateway.filters[0]=Configure=configured");
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class FilterConfiguration {
+        @Bean
+        SimpleFilterSupplier testFilters() {
+            return new SimpleFilterSupplier(TestFilters.class);
+        }
+    }
+
+    public static class Config {
+        private String value;
+
+        public String getValue() {
+            return value;
+        }
+
+        public void setValue(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class TestFilters {
+        @Configurable
+        @Shortcut(fieldOrder = "value")
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> configure(Config config) {
+            return (request, next) -> {
+                var response = next.handle(request);
+                response.headers().add("X-Config", config.getValue());
+                return response;
+            };
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> missingResult() {
+            return null;
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> broken() {
+            throw new IllegalStateException("filter construction failed");
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> guard() {
+            return (request, next) -> {
+                if (!"yes".equals(request.headers().firstHeader("X-Allow"))) {
+                    return ServerResponse.status(403).build();
+                }
+                return next.handle(ServerRequest.from(request).header("X-Stage", "guard").build());
+            };
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> mark(String value) {
+            return (request, next) -> {
+                var response = next.handle(request);
+                response.headers().add("X-Order", request.headers().firstHeader("X-Stage") + "," + value);
+                return response;
+            };
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> envelope() {
+            var after = BodyFilterFunctions.modifyResponseBody(String.class, String.class, "text/plain",
+                    (request, response, body) -> "[" + body + "]");
+            return (request, next) -> after.apply(request, next.handle(request));
+        }
+
+        @Shortcut
+        public static HandlerFilterFunction<ServerResponse, ServerResponse> uppercaseBody() {
+            var before = BodyFilterFunctions.modifyRequestBody(String.class, String.class, "text/plain",
+                    (request, body) -> body + " wrapped");
+            return (request, next) -> next.handle(before.apply(request));
+        }
     }
 
     @Test
@@ -271,7 +474,7 @@ class GatewayRoutesTest {
             throws Exception {
         try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
             new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
-                    .withClassLoader(loader).withUserConfiguration(GatewayHost.class)
+                    .withClassLoader(loader).withUserConfiguration(GatewayHost.class, FilterConfiguration.class)
                     .withPropertyValues("server.port=0", "spring.liquibase.enabled=false",
                             "topolith.modules.order.mode=loopback", "topolith.modules.user.mode=external",
                             "topolith.modules.stock.mode=none", "topolith.modules.ledger.mode=none",

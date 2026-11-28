@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.spring.boot.internal;
 
+import java.util.List;
+
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.Mode;
 
@@ -10,9 +12,20 @@ import io.github.rey5137.topolith.core.Mode;
  *
  * @param clientPrefix the client-facing prefix, {@code gateway.modules.<id>.path} or {@code <gateway path>/<id>}
  * @param sourcePrefix the resolved source prefix the target sends to, {@code <audience path>/<id>}
+ * @param audienceFilters shortcut entries configured for the audience
+ * @param moduleFilters shortcut entries configured for the module
  */
 @Incubating
-public record GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix) {
+public record GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix,
+        List<String> audienceFilters, List<String> moduleFilters) {
+    public GatewayRoute {
+        audienceFilters = List.copyOf(audienceFilters);
+        moduleFilters = List.copyOf(moduleFilters);
+    }
+
+    public GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix) {
+        this(audience, module, mode, clientPrefix, sourcePrefix, List.of(), List.of());
+    }
     /** Whether the module has a target: every mode but {@code none}. */
     public boolean served() {
         return mode != Mode.NONE;

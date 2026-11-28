@@ -67,16 +67,9 @@ final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<Cont
                 throw new ResourceAccessException("loopback module '" + route.module() + "' was called before the "
                         + "server listens", new ConnectException("the server does not listen yet"));
             }
-            String original = request.servletRequest().getRequestURI();
-            String contextPath = request.servletRequest().getContextPath();
-            String rawPath = request.uri().getRawPath();
-            String withinApplication = !contextPath.isEmpty() && rawPath.startsWith(contextPath + "/")
-                    ? rawPath.substring(contextPath.length()) : rawPath;
-            PathContainer path = PathContainer.parsePath(withinApplication);
-            String rest = rawPath.equals(original) ? rest(path, prefix) : withinApplication;
             String basePath = base.getRawPath() == null ? "" : base.getRawPath().replaceAll("/+$", "");
-            URI uri = UriComponentsBuilder.fromUri(request.uri()).replacePath(basePath + route.sourcePrefix() + rest)
-                    .build(true).toUri();
+            URI uri = UriComponentsBuilder.fromUri(request.uri())
+                    .replacePath(basePath + sourcePath(request, route, prefix)).build(true).toUri();
             ServerRequest copy = ServerRequest.from(request).uri(uri).build();
             ServerRequest rewritten = (ServerRequest) Proxy.newProxyInstance(ServerRequest.class.getClassLoader(),
                     new Class<?>[] {ServerRequest.class}, (ignored, method, args) -> {
@@ -96,6 +89,20 @@ final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<Cont
                     ? instance(base.getAuthority()) : base);
             return proxy.handle(rewritten);
         };
+    }
+
+    /**
+     * The raw path within the application that {@code request} reaches at the target: the route's source prefix and
+     * the rest after the client prefix. A path a filter rewrote is kept whole.
+     */
+    static String sourcePath(ServerRequest request, GatewayRoute route, PathContainer prefix) {
+        String original = request.servletRequest().getRequestURI();
+        String contextPath = request.servletRequest().getContextPath();
+        String rawPath = request.uri().getRawPath();
+        String withinApplication = !contextPath.isEmpty() && rawPath.startsWith(contextPath + "/")
+                ? rawPath.substring(contextPath.length()) : rawPath;
+        PathContainer path = PathContainer.parsePath(withinApplication);
+        return route.sourcePrefix() + (rawPath.equals(original) ? rest(path, prefix) : withinApplication);
     }
 
     /**

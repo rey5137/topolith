@@ -22,7 +22,8 @@ import org.springframework.web.servlet.function.ServerResponse;
 /**
  * Every gateway route of the host, one SCG Server MVC {@link RouterFunction} per served (audience, module) at
  * {@code <client prefix>/**} (R-AUD-03). A route's handler is its placement's target inside the route's filters,
- * audience's then module's, inside {@link TargetFailures}. A {@code none} module has no route and is logged.
+ * audience's then module's, inside the audience's {@link BodyLimit}, inside {@link TargetFailures}. A {@code none}
+ * module has no route and is logged.
  */
 final class TopolithGatewayRoutes implements RouterFunction<ServerResponse> {
     private static final Logger LOG = LoggerFactory.getLogger(TopolithGatewayRoutes.class);
@@ -30,26 +31,24 @@ final class TopolithGatewayRoutes implements RouterFunction<ServerResponse> {
     private final List<RouterFunction<ServerResponse>> routes = new ArrayList<>();
 
     /**
-     * @param targets the target of each mode that has one
+     * @param targets the target of each served mode
      * @param filters a route's filters, first to run first
      */
     TopolithGatewayRoutes(List<GatewayRoute> all, Map<Mode, GatewayTarget> targets,
             Function<GatewayRoute, List<HandlerFilterFunction<ServerResponse, ServerResponse>>> filters) {
         for (GatewayRoute route : all) {
-            GatewayTarget target = targets.get(route.mode());
             if (!route.served()) {
                 LOG.info("Gateway audience '{}' does not serve module '{}' at {}: the module's mode is none.",
                         route.audience(), route.module(), route.clientPrefix());
                 continue;
             }
             List<HandlerFilterFunction<ServerResponse, ServerResponse>> chain = filters.apply(route);
-            if (target == null) {
-                continue;
-            }
-            HandlerFunction<ServerResponse> handler = target.handler(route);
+            HandlerFunction<ServerResponse> handler =
+                    BodyLimit.target().apply(targets.get(route.mode()).handler(route));
             for (int i = chain.size() - 1; i >= 0; i--) {
                 handler = chain.get(i).apply(handler);
             }
+            handler = BodyLimit.filters(route.maxBodySize()).apply(handler);
             routes.add(GatewayRouterFunctions.route("topolith." + route.audience() + "." + route.module())
                     .route(RequestPredicates.path(route.clientPrefix() + "/**"), TargetFailures.INSTANCE.apply(handler))
                     .build());

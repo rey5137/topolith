@@ -137,30 +137,48 @@ Implements INV-1, INV-4 and D-141.
 ### R-AUD-05 — Placement parity
 
 Filters see HTTP `ServerRequest` and `ServerResponse` in every placement. Every internal target dispatches a servlet
-request wrapper built from the final request's method, URI, query, headers and body, and buffers the response for
-response-side filters. It reads the body from the servlet request, forwards into a buffering response over a stub,
-publishes the buffered body as SCG's client-response stream attribute and returns `GatewayServerResponse` with
-mutable response headers. No filter silently stops working in one placement: an unsupported built-in filter on an
-internal target fails with TL0058.
+request wrapper built from the final request's method, URI, query, headers and body, the headers passed through
+SCG's request header filters as for an HTTP target, and buffers the response for response-side filters. It reads
+the body from the servlet request, forwards into a buffering response over a stub, publishes the buffered body as
+SCG's client-response stream attribute and returns `GatewayServerResponse` with mutable response headers. No filter
+silently stops working in one placement: a built-in filter that picks the URL the request is sent to (`Uri`,
+`RequestHeaderToRequestUri`) fails with TL0058 on an internal target (D-159).
 
-Bodies buffered by filters, including chunked bodies, are limited by the audience's `gateway.max-body-size` (default
-256 KiB): an oversized request returns 413 and an oversized response 502 before the filter sees it. Routes whose
-filters buffer nothing keep streaming. The audience security chain runs once on the internal forward as on the HTTP
-target hop; excluding `FORWARD` from `spring.security.filter.dispatcher-types` with an internal gateway target fails
-with TL0059. The internal target records one `http.server.requests` observation for the target hop, matching the
-gateway and target observations over HTTP. `topolith-spring-test` supplies a helper running one test class with a
-module `internal` and `loopback`. Implements D-142.
+Bodies buffered by filters, including chunked bodies, are limited by the audience's `gateway.max-body-size`
+(default 256 KiB) in every placement: an oversized request returns 413 and an oversized response 502 before the
+filter sees it. A request body no filter buffers streams to the target in every placement. A response no filter
+buffers streams from a loopback or external target; an internal target holds the target's whole response in memory
+outside that limit, so it answers the same status, headers and body as over HTTP (D-156). The internal target's
+parameters are those the HTTP target hop sees: the query only while SCG's form filter is present, otherwise the query
+and the urlencoded fields of a `POST` body up to `server.tomcat.max-http-form-post-size` (oversized: 413); a
+multipart request to an internal target answers 415 (D-158). A target that sends an error or fails before committing
+gets the host's error page (`server.error.path`) by an `ERROR` dispatch, as from the HTTP target's container, when the
+host registers error pages. An audience handler returning an asynchronous result on an internal gateway route fails
+with TL0062; at runtime an internal target that starts asynchronous processing answers 502 (D-157). The audience
+security chain runs once on the internal forward as on the HTTP target hop; excluding `FORWARD` from
+`spring.security.filter.dispatcher-types` with an internal gateway target fails with TL0059. The internal target
+records one `http.server.requests` observation for the target hop, matching the gateway and target observations over
+HTTP. `topolith-spring-test` supplies a helper running one test class with a module `internal` and `loopback`.
+Implements D-142 and D-156 to D-159.
 
-- AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers and body, and response body
-  and headers through request and response filters and records exactly one `http.server.requests` observation for the
-  target hop; an unsupported built-in filter fails with TL0058.
-- AC-AUD-18 (M9.7): Buffered request and response bodies, including chunked bodies, respect the default and configured
-  limits and return 413 and 502 respectively; unbuffered routes stream.
+- AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers (through SCG's request
+  header filters, as over HTTP) and body, and response body and headers through request and response filters and
+  records exactly one `http.server.requests` observation for the target hop; a target failure or error gets the error
+  page with the same status and body as over HTTP, and without an error page the same status; an unsupported
+  built-in filter fails with TL0058.
+- AC-AUD-18 (M9.7): Request and response bodies buffered by filters, including chunked bodies, respect the default and
+  configured limits and return 413 and 502 respectively, with internal and loopback targets; without a body filter, a
+  request and a response larger than the limit pass unchanged in both, and the internal target reads no request byte
+  before the dispatch.
 - AC-AUD-19 (M9.7): Excluding `FORWARD` with an internal gateway target fails with TL0059.
 - AC-AUD-20 (M9.8): Each built-in filter family has the same observable behaviour with internal and loopback targets,
   using the two-placement test helper.
 - AC-AUD-21 (M9.8): Security decisions and gateway and target server observations match across internal and loopback
   placements, with one security decision on each target hop.
+- AC-AUD-27 (M9.7): An internal gateway route to an async-returning audience handler fails startup with TL0062; a
+  non-gatewayed or loopback module with the same handler does not.
+- AC-AUD-28 (M9.7): Urlencoded form fields, rewritten by filters or not, reach the handler the same with internal and
+  loopback targets, with and without SCG's form filter; a multipart request to an internal target answers 415.
 
 ### R-AUD-06 — Bypass and trust
 

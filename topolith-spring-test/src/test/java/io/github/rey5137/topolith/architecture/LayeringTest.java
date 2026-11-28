@@ -56,12 +56,15 @@ class LayeringTest {
             SPRING_BOOT + "ModuleCallObserver", SPRING_BOOT + "observation.ModuleCallContext",
             SPRING_BOOT + "observation.ModuleCallObservationConvention",
             SPRING_BOOT + "observation.DefaultModuleCallObservationConvention",
-            BASE + ".spring.test.RestClientSerializer");
+            BASE + ".spring.test.RestClientSerializer", BASE + ".spring.cloud.gateway.InternalGatewayTarget",
+            BASE + ".spring.cloud.gateway.TopolithGatewayAutoConfiguration");
     private static final ArchRule SERVLET_CONFINED = confined("jakarta.servlet..",
             SPRING_BOOT + "AudienceRequestMatcher", SPRING_BOOT + "ContextRoute", SPRING_BOOT + "ExposedRequestMatcher",
             SPRING_BOOT + "ExposureConfiguration",
             SPRING_BOOT + "ModuleExceptionResolver", SPRING_BOOT + "RouteMark", SPRING_BOOT + "SessionRelay",
-            SPRING_BOOT + "UnauthenticatedRelay", BASE + ".spring.cloud.gateway.HttpGatewayTarget");
+            SPRING_BOOT + "UnauthenticatedRelay", BASE + ".spring.cloud.gateway.HttpGatewayTarget",
+            BASE + ".spring.cloud.gateway.InternalGatewayTarget", BASE + ".spring.cloud.gateway.TargetRequest",
+            BASE + ".spring.cloud.gateway.CapturedResponse", BASE + ".spring.cloud.gateway.BodyLimit");
     private static final ArchRule GUARDED = classes().that().resideInAnyPackage(OPTIONAL)
             .and(new com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>(
                     "depend on an integration and are Spring configurations") {

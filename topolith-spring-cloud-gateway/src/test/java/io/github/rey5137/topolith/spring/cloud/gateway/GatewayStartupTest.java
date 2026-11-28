@@ -357,6 +357,64 @@ class GatewayStartupTest {
         }
     }
 
+    @Test
+    void ac_aud_17_a_built_in_filter_that_picks_the_target_url_fails_on_an_internal_route() throws Exception {
+        for (String filter : List.of("Uri=http://example.org", "RequestHeaderToRequestUri=X-Url")) {
+            try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                        .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                                GATEWAY + "modules.order.filters[0]=" + filter, "topolith.modules.order.mode=internal")
+                        .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0058,
+                                GATEWAY + "modules.order.filters", filter, "internal module 'order'"));
+                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                        .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                                GATEWAY + "modules.order.filters[0]=" + filter)
+                        .run(context -> assertNull(context.getStartupFailure(), filter));
+            }
+        }
+    }
+
+    @Test
+    void ac_aud_19_security_dispatcher_types_without_forward_fail_with_an_internal_route() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            "topolith.modules.order.mode=internal",
+                            "spring.security.filter.dispatcher-types=request,error")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0059,
+                            "spring.security.filter.dispatcher-types", "excludes FORWARD", "mobile/order"));
+            for (String passing : List.of("topolith.modules.order.mode=internal",
+                    "spring.security.filter.dispatcher-types=request, FORWARD")) {
+                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                        .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile", passing,
+                                "topolith.modules.order.mode=internal")
+                        .run(context -> assertNull(context.getStartupFailure(), passing));
+            }
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            "spring.security.filter.dispatcher-types=request,error")
+                    .run(context -> assertNull(context.getStartupFailure()));
+        }
+    }
+
+    @Test
+    void ac_aud_27_an_internal_gateway_route_to_an_async_audience_handler_fails() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            "topolith.modules.stock.mode=internal")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0062,
+                            "StockController#later()", "DeferredResult", "/api/mobile/stock", "stock"));
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            "topolith.modules.stock.mode=loopback")
+                    .run(context -> assertNull(context.getStartupFailure()));
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues("topolith.modules.stock.mode=internal")
+                    .run(context -> assertNull(context.getStartupFailure()));
+        }
+    }
+
     private static WebApplicationContextRunner server() {
         return new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
                 .withPropertyValues("server.port=0");

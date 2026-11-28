@@ -14,17 +14,21 @@ import io.github.rey5137.topolith.core.Mode;
  * @param sourcePrefix the resolved source prefix the target sends to, {@code <audience path>/<id>}
  * @param audienceFilters shortcut entries configured for the audience
  * @param moduleFilters shortcut entries configured for the module
+ * @param maxBodySize the audience's {@code gateway.max-body-size} in bytes: the largest body a filter buffers (D-156)
  */
 @Incubating
 public record GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix,
-        List<String> audienceFilters, List<String> moduleFilters) {
+        List<String> audienceFilters, List<String> moduleFilters, long maxBodySize) {
+    /** The default {@code gateway.max-body-size}, 256 KiB, as Spring WebFlux's codecs. */
+    public static final long DEFAULT_MAX_BODY_SIZE = 256 * 1024;
+
     public GatewayRoute {
         audienceFilters = List.copyOf(audienceFilters);
         moduleFilters = List.copyOf(moduleFilters);
     }
 
     public GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix) {
-        this(audience, module, mode, clientPrefix, sourcePrefix, List.of(), List.of());
+        this(audience, module, mode, clientPrefix, sourcePrefix, List.of(), List.of(), DEFAULT_MAX_BODY_SIZE);
     }
     /** Whether the module has a target: every mode but {@code none}. */
     public boolean served() {

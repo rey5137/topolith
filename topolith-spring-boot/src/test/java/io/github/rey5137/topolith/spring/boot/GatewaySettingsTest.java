@@ -106,6 +106,36 @@ class GatewaySettingsTest {
         }
     }
 
+    @Test
+    void ac_aud_18_max_body_size_defaults_to_256_kib_binds_a_data_size_and_fails_when_invalid() {
+        var module = ModuleDescriptor.builder("sample").packageName("example.sample").apiVersion("1.0.0")
+                .audiences(Set.of("mobile")).build();
+        var topology = Topology.resolve(List.of(module), List.of(), Map.of("sample", "internal"), null);
+        Map<String, Long> expected = new java.util.LinkedHashMap<>();
+        expected.put("", 256L * 1024);
+        expected.put("1MB", 1024L * 1024);
+        expected.put("0", 0L);
+        expected.put("lots", null);
+        expected.put("-1", null);
+        expected.forEach((value, size) -> {
+            Map<String, String> keys = new java.util.HashMap<>(Map.of("topolith.audiences.mobile.gateway.enabled",
+                    "true", "topolith.audiences.mobile.gateway.path", "/api/mobile"));
+            if (!value.isEmpty()) {
+                keys.put("topolith.audiences.mobile.gateway.max-body-size", value);
+            }
+            var problems = new ArrayList<Diagnostic>();
+            var route = GatewaySettings.bind(new Binder(new MapConfigurationPropertySource(keys)), topology,
+                    List.of(module), Map.of("mobile", "/mobile"), problems).get(0);
+            if (size == null) {
+                assertEquals(TopolithCode.TL0052, problems.get(0).code(), value);
+                assertTrue(problems.get(0).toString().contains("gateway.max-body-size"), problems.toString());
+            } else {
+                assertTrue(problems.isEmpty(), problems.toString());
+                assertEquals(size, route.maxBodySize(), value);
+            }
+        });
+    }
+
     private ApplicationContextRunner runner(ClassLoader loader) {
         return new ApplicationContextRunner().withClassLoader(loader).withUserConfiguration(Host.class)
                 .withPropertyValues("spring.liquibase.enabled=false", "topolith.modules.sample.mode=none",

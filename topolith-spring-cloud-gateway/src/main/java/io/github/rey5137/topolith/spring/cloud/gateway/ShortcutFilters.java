@@ -6,9 +6,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
@@ -33,8 +35,17 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.function.HandlerFilterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
-/** Resolves SCG MVC shortcuts using its public operation discovery and invocation classes (R-AUD-04). */
+/**
+ * Resolves SCG MVC shortcuts using its public operation discovery and invocation classes (R-AUD-04), and rejects on an
+ * internal route a built-in filter that cannot work in-process (TL0058, R-AUD-05).
+ */
 final class ShortcutFilters {
+    /**
+     * The built-in filters an internal route rejects with TL0058 (D-159): each sets the URL SCG sends the request to,
+     * which an in-process target does not have. Every other built-in family behaves the same in-process.
+     */
+    static final Set<String> NOT_IN_PROCESS = Set.of("uri", "requestHeaderToRequestUri");
+
     private final MultiValueMap<String, OperationMethod> operations = new LinkedMultiValueMap<>();
     private final FilterBeanFactoryDiscoverer discoverer;
     private boolean discovered;
@@ -67,11 +78,13 @@ final class ShortcutFilters {
             String key, List<String> entries, boolean module) {
         for (String entry : entries) {
             try {
-                var filter = resolve(entry);
+                var filter = resolve(entry, route, key);
                 if (filter == null) {
                     throw new IllegalArgumentException("filter returned null");
                 }
                 result.add(filter);
+            } catch (TopolithException e) {
+                throw e;
             } catch (RuntimeException e) {
                 Throwable cause = e;
                 while (cause.getCause() != null && cause.getCause() != cause) {
@@ -106,7 +119,8 @@ final class ShortcutFilters {
         return matches.get(0);
     }
 
-    private HandlerFilterFunction<ServerResponse, ServerResponse> resolve(String entry) {
+    private HandlerFilterFunction<ServerResponse, ServerResponse> resolve(String entry, GatewayRoute route,
+            String key) {
         discover();
         FilterProperties properties = new FilterProperties(entry);
         Map<String, Object> args = new LinkedHashMap<>(properties.getArgs());
@@ -125,6 +139,14 @@ final class ShortcutFilters {
                                         .containsKey(candidate.getParameters().get(i).getName())))
                 .toList();
         NormalizedOperationMethod operation = select(matches);
+        if (route.mode() == Mode.INTERNAL && isBuiltIn(operation)
+                && NOT_IN_PROCESS.contains(operation.getMethod().getName())) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0058, key + " entry '" + entry + "' of "
+                    + "audience '" + route.audience() + "' cannot work on the in-process target of internal module '"
+                    + route.module() + "': it chooses the URL the request is sent to, and an in-process target "
+                    + "sends none.", "Remove the filter from this route, or run module '" + route.module()
+                    + "' as loopback or external."));
+        }
         Map<String, Object> invocationArgs = new LinkedHashMap<>(operation.getNormalizedArgs());
 
         if (operation.isConfigurable()) {

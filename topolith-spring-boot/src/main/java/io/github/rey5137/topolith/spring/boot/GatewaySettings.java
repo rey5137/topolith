@@ -19,11 +19,13 @@ import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.unit.DataSize;
 
 /**
  * A host's gateway keys, {@code topolith.audiences.<a>.gateway.*}, fixed with the topology at refresh (R-AUD-03): the
  * routes of every enabled audience and their startup checks (TL0052, TL0053, TL0055, D-153), and the TL0056 checks of
- * what a gateway host needs (D-154). Keys of a gateway that is not enabled are not read.
+ * what a gateway host needs (D-154) with TL0059 for an internal route a narrowed security filter would miss (D-142).
+ * Keys of a gateway that is not enabled are not read.
  */
 final class GatewaySettings {
     /** Present with Spring Cloud Gateway Server MVC. */
@@ -37,6 +39,8 @@ final class GatewaySettings {
     /** SCG Server MVC's switch; with it false SCG backs off and its header filters are missing. */
     static final String SCG_ENABLED = "spring.cloud.gateway.server.webmvc.enabled";
     private static final String PREFIX = "topolith.audiences";
+    /** Spring Security's filter registration; Boot 4.2 registers it for every dispatcher type when unset. */
+    static final String DISPATCHER_TYPES = "spring.security.filter.dispatcher-types";
 
     private GatewaySettings() {
     }
@@ -75,12 +79,13 @@ final class GatewaySettings {
             Map<String, String> overrides = overrides(name, gateway.get("modules"), topology, ids, problems);
             String key = PREFIX + "." + name + ".gateway";
             List<String> audienceFilters = filters(binder, key + ".filters");
+            long maxBodySize = maxBodySize(binder, key + ".max-body-size", problems);
             for (String id : ids) {
                 String client = overrides.getOrDefault(id, AudienceSettings.stripSlash(gatewayPath) + "/" + id);
                 boolean active = topology.mode(id) != Mode.NONE;
                 routes.add(new GatewayRoute(name, id, topology.mode(id), client,
                         AudienceSettings.stripSlash(source) + "/" + id, active ? audienceFilters : List.of(),
-                        active ? filters(binder, key + ".modules." + id + ".filters") : List.of()));
+                        active ? filters(binder, key + ".modules." + id + ".filters") : List.of(), maxBodySize));
             }
         }
         if (enabled) {
@@ -91,6 +96,21 @@ final class GatewaySettings {
 
     private static List<String> filters(Binder binder, String key) {
         return binder.bind(key, Bindable.listOf(String.class)).orElse(List.of());
+    }
+
+    /** {@code gateway.max-body-size} (D-156): a data size such as {@code 1MB}, at least zero. */
+    private static long maxBodySize(Binder binder, String key, List<Diagnostic> problems) {
+        try {
+            long size = binder.bind(key, DataSize.class).map(DataSize::toBytes)
+                    .orElse(GatewayRoute.DEFAULT_MAX_BODY_SIZE);
+            if (size >= 0) {
+                return size;
+            }
+        } catch (BindException e) {
+            // reported below
+        }
+        problem(problems, TopolithCode.TL0052, "invalid value for " + key);
+        return GatewayRoute.DEFAULT_MAX_BODY_SIZE;
     }
 
     private static boolean enabled(Binder binder, String name, List<Diagnostic> problems) {
@@ -198,12 +218,38 @@ final class GatewaySettings {
         missing(loader, GATEWAY_MODULE, "topolith-spring-cloud-gateway", enabled, problems);
         missing(loader, HTTP_CLIENT_SETTINGS, "spring-boot-http-client (spring-boot-starter-restclient brings it)",
                 enabled, problems);
+        forwardExcluded(routes, environment, problems);
         if ("false".equalsIgnoreCase(environment.getProperty(SCG_ENABLED, "true").trim())) {
             problems.add(new Diagnostic(TopolithCode.TL0056, enabled + ", but Spring Cloud Gateway Server MVC is "
                     + "disabled by " + SCG_ENABLED + "=false.", "Remove " + SCG_ENABLED + "=false, or remove "
                     + PREFIX + ".<audience>.gateway.enabled."));
         }
         return problems;
+    }
+
+    /**
+     * TL0059 (D-142): the internal target forwards, so a host that narrows Spring Security's filter to dispatcher
+     * types without {@code FORWARD} would skip the audience chain in-process. Unset, Boot registers it for all types.
+     */
+    private static void forwardExcluded(List<GatewayRoute> routes, Environment environment,
+            List<Diagnostic> problems) {
+        List<String> internal = routes.stream().filter(route -> route.mode() == Mode.INTERNAL)
+                .map(route -> route.audience() + "/" + route.module()).toList();
+        if (internal.isEmpty()) {
+            return;
+        }
+        Set<String> types;
+        try {
+            types = Binder.get(environment).bind(DISPATCHER_TYPES, Bindable.setOf(String.class)).orElse(null);
+        } catch (BindException e) {
+            return; // Spring Security's own binding reports it
+        }
+        if (types != null && types.stream().noneMatch(type -> type.trim().equalsIgnoreCase("forward"))) {
+            problems.add(new Diagnostic(TopolithCode.TL0059, DISPATCHER_TYPES + "=" + new TreeSet<>(types)
+                    + " excludes FORWARD, but gateway route(s) " + internal + " reach their internal module by a "
+                    + "forward, which the audience security chain would then not see.", "Add forward to "
+                    + DISPATCHER_TYPES + ", remove the setting, or run the module(s) loopback."));
+        }
     }
 
     private static void missing(ClassLoader loader, String type, String artifact, String enabled,

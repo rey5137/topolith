@@ -39,8 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Descriptors for four modules: {@code order} (audience mobile, with the {@link OrderController} classes beside its
- * descriptor), {@code user} and {@code stock} (mobile) and {@code ledger} (partner), plus a stub HTTP provider.
+ * Descriptors for four modules: {@code order} and {@code stock} (audience mobile, each with its fixture classes
+ * beside its descriptor), {@code user} (mobile) and {@code ledger} (partner), plus a stub HTTP provider.
  */
 final class GatewayFixtures {
     static final String FIXTURE = "io.github.rey5137.topolith.spring.cloud.gateway.fixture";
@@ -54,12 +54,14 @@ final class GatewayFixtures {
         module(root, "stock", Set.of("mobile"));
         module(root, "ledger", Set.of("partner"));
         Path source = Path.of(OrderController.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        Path relative = Path.of((FIXTURE + ".order").replace('.', '/'));
-        try (var files = Files.walk(source.resolve(relative))) {
-            for (Path entry : files.filter(Files::isRegularFile).toList()) {
-                Path target = root.resolve(source.relativize(entry));
-                Files.createDirectories(target.getParent());
-                Files.copy(entry, target);
+        for (String id : List.of("order", "stock")) {
+            Path relative = Path.of((FIXTURE + "." + id).replace('.', '/'));
+            try (var files = Files.walk(source.resolve(relative))) {
+                for (Path entry : files.filter(Files::isRegularFile).toList()) {
+                    Path target = root.resolve(source.relativize(entry));
+                    Files.createDirectories(target.getParent());
+                    Files.copy(entry, target);
+                }
             }
         }
     }

@@ -81,6 +81,12 @@
             <artifactId>spring-boot-micrometer-observation</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- a Kotlin suspend handler for TL0062 (D-157) -->
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>

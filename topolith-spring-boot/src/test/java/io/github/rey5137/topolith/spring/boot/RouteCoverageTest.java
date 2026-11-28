@@ -126,7 +126,7 @@ class RouteCoverageTest {
     void ac_ext_80_a_missing_handler_mapping_reports_the_listed_contract_and_module() {
         var resolution = new TopologyResolver.Resolution(null, Map.of(), Map.of(), List.of(), Map.of(),
                 Set.of("clock"), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of("clock", Set.of(ClockContract.class.getName())), Map.of());
+                Map.of("clock", Set.of(ClockContract.class.getName())), Map.of(), List.of());
         new ApplicationContextRunner()
                 .withBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class, () -> resolution)
                 .withBean(ListedContractRoutes.class)

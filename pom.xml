@@ -51,6 +51,7 @@
         <module>topolith-core</module>
         <module>topolith-spring-boot</module>
         <module>topolith-spring-cloud</module>
+        <module>topolith-spring-cloud-gateway</module>
         <module>topolith-processor</module>
         <module>topolith-spring-test</module>
         <module>samples</module>

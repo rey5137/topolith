@@ -14,6 +14,7 @@ PUBLISHED_ARTIFACTS = {
     'topolith-core': 'jar',
     'topolith-spring-boot': 'jar',
     'topolith-spring-cloud': 'jar',
+    'topolith-spring-cloud-gateway': 'jar',
     'topolith-processor': 'jar',
     'topolith-spring-test': 'jar',
 }

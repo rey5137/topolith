@@ -92,6 +92,25 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-spring-cloud-gateway</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Only to compile the AC-BUILD-19 fixtures: surefire keeps it off the test class path (below), so its
+             auto-configuration reaches no other test and ArchUnit reads the fixtures' SCG types by name. -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-gateway-server-webmvc</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-commons</artifactId>
             <scope>test</scope>
@@ -111,6 +130,16 @@
                     <!-- The processor is a test dependency only for its classes; JDK 21 would otherwise run it
                          implicitly and JDK 25 would not. -->
                     <proc>none</proc>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>org.springframework.cloud:spring-cloud-gateway-server-webmvc
+                        </classpathDependencyExclude>
+                    </classpathDependencyExcludes>
                 </configuration>
             </plugin>
         </plugins>

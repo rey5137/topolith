@@ -24,6 +24,7 @@ import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.ListedContracts;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceSettings;
 
@@ -67,7 +68,8 @@ final class TopologyResolver {
             List<String> versionWarnings, Map<String, Set<String>> contracts, Set<String> exposed,
             Map<String, String> apiVersions, Map<String, String> hostApiVersions,
             Map<String, Map<String, String>> httpInterfaces, Map<String, Set<String>> idempotent,
-            Map<String, Set<String>> listed, Map<String, String> audiences) implements ListedContracts {
+            Map<String, Set<String>> listed, Map<String, String> audiences, List<GatewayRoute> gatewayRoutes)
+            implements ListedContracts {
         @Override
         public Optional<String> definitionOwner(BeanDefinition definition) {
             return ModuleBeans.owner(definition, this);
@@ -144,6 +146,8 @@ final class TopologyResolver {
         });
         topology.idsOf(Mode.LOOPBACK).forEach(id -> checkLoopback(env, binder, id, problems));
         Map<String, String> audiences = AudienceSettings.bind(binder, topology, found.modules(), problems);
+        List<GatewayRoute> gatewayRoutes = GatewaySettings.bind(binder, topology, found.modules(), audiences,
+                problems);
         unknownModules(binder, topology, problems);
         LoopbackFaults.check(binder, topology, problems);
         OutgoingAuth.check(binder, topology, problems);
@@ -202,7 +206,7 @@ final class TopologyResolver {
                 .forEach(module -> listed.put(module.id(), ModuleDeclarations.listed(classLoader, module)));
         return new Resolution(topology, found.importOwners(), found.rootOwners(), List.copyOf(warnings), contracts,
                 Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions), mappings, idempotent,
-                Map.copyOf(listed), audiences);
+                Map.copyOf(listed), audiences, gatewayRoutes);
     }
 
     /**

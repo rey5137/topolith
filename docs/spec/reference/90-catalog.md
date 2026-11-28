@@ -64,10 +64,10 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0050 | `@Audience` is misplaced or has an invalid name (D-138, D-148) | failure | M9.2 (AC-AUD-01, AC-AUD-03) |
 | TL0051 | A mixed controller declares `@ExceptionHandler` (D-138) | warning | M9.3 (AC-AUD-05) |
 | TL0052 | An audience configuration key has an invalid name, or a listed audience is not declared by any topology descriptor (D-139, D-148) | failure | M9.4 (AC-AUD-09) |
-| TL0053 | A required audience path is missing, or an audience or gateway path is invalid or clashes (D-139, D-140, D-149) | failure | M9.4, M9.5 (AC-AUD-09, AC-AUD-12) |
+| TL0053 | A required audience path is missing, or an audience or gateway path is invalid or clashes (D-139, D-140, D-149, D-151) | failure | M9.4, M9.5 (AC-AUD-09, AC-AUD-12) |
 | TL0054 | A reserved audience source-path key is set (D-139) | failure | M9.4 (AC-AUD-09) |
 | TL0055 | Gateway module configuration is stray (D-140) | failure | M9.5 (AC-AUD-12) |
-| TL0056 | A gateway lacks its required dependencies (D-140) | failure | M9.5 (AC-AUD-13) |
+| TL0056 | A gateway lacks its required dependencies: SCG Server MVC, `topolith-spring-cloud-gateway`, Boot's HTTP client support, a servlet web application (Spring MVC) or SCG Server MVC left enabled; a reactive host gets TL0028 instead (D-140, D-154) | failure | M9.5 (AC-AUD-13) |
 | TL0057 | A gateway filter name cannot be resolved (D-141) | failure | M9.6 (AC-AUD-16) |
 | TL0058 | A built-in filter is unsupported on an internal target (D-142) | failure | M9.7 (AC-AUD-17) |
 | TL0059 | Security excludes `FORWARD` with an internal gateway target (D-142) | failure | M9.7 (AC-AUD-19) |

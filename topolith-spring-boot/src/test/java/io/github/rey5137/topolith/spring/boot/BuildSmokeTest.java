@@ -58,7 +58,7 @@ class BuildSmokeTest {
         }
         assertEquals(Set.of("spring-boot-dependencies", "spring-cloud-dependencies"), imports);
         assertTrue(artifacts.containsAll(Set.of("topolith-core", "topolith-spring-boot", "topolith-spring-cloud",
-                "topolith-processor", "topolith-spring-test")));
+                "topolith-spring-cloud-gateway", "topolith-processor", "topolith-spring-test")));
         assertFalse(artifacts.contains("topolith-samples"));
     }
 }

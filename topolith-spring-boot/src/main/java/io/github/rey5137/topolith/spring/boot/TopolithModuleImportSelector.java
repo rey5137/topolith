@@ -88,8 +88,16 @@ final class TopolithModuleImportSelector
             imports.add("io.github.rey5137.topolith.spring.boot.AudienceConfiguration");
             imports.add("io.github.rey5137.topolith.spring.boot.AudienceWithoutMvcConfiguration");
         }
-        if (!resolution.exposed().isEmpty()) {
+        boolean gateway = !resolution.gatewayRoutes().isEmpty();
+        if (!resolution.exposed().isEmpty() || gateway) {
             imports.add("io.github.rey5137.topolith.spring.boot.ReactiveExposureConfiguration");
+        }
+        if (gateway) {
+            imports.add("io.github.rey5137.topolith.spring.boot.GatewayCheckConfiguration");
+        }
+        if (gateway && ClassUtils.isPresent("org.springframework.web.servlet.DispatcherServlet", classLoader)
+                && ClassUtils.isPresent("org.springframework.boot.http.client.HttpClientSettings", classLoader)) {
+            imports.add("io.github.rey5137.topolith.spring.boot.GatewayConfiguration");
         }
         boolean externals = !topology.idsOf(Mode.EXTERNAL).isEmpty();
         boolean loopbacks = !topology.idsOf(Mode.LOOPBACK).isEmpty();

@@ -2,9 +2,14 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
@@ -12,14 +17,34 @@ import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.spring.boot.errorfixture.host.ErrorHost;
+import io.github.rey5137.topolith.spring.boot.errorfixture.host.ThreadCarrier;
+import io.github.rey5137.topolith.spring.boot.errorfixture.host.ThreadTenant;
+import io.github.rey5137.topolith.spring.boot.audiencefixture.classification.api.Routes;
+import io.micrometer.observation.ObservationRegistry;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.assertj.AssertableWebApplicationContext;
 import org.springframework.boot.test.context.runner.ContextConsumer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,10 +53,227 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ExtendWith(OutputCaptureExtension.class)
 class AudienceStartupTest {
     private static final String ROOT = "io.github.rey5137.topolith.spring.boot.audiencefixture.";
     @TempDir
     Path root;
+
+    @Configuration(proxyBeanMethods = false)
+    static class MarkProbe implements WebMvcConfigurer {
+        @Bean
+        HostCall hostCall(Routes routes) { return new HostCall(routes); }
+
+        @Override
+        public void addInterceptors(InterceptorRegistry registry) {
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    response.setHeader("X-Marked", Boolean.toString(
+                            request.getAttribute(RouteMark.class.getName() + ".handler") != null));
+                    return true;
+                }
+            });
+        }
+    }
+
+    @RestController
+    static class HostCall {
+        private final Routes routes;
+
+        HostCall(Routes routes) { this.routes = routes; }
+
+        @GetMapping("/host/wire")
+        String call() { return routes.contract(); }
+    }
+
+    static class Interceptors extends InterceptorRegistry {
+        HandlerInterceptor first() { return (HandlerInterceptor) getInterceptors().get(0); }
+    }
+
+    private static HttpResponse<String> wireRequest(AssertableWebApplicationContext context, String route,
+            String action) throws Exception {
+        return wireRequest(context, route, action, "acme", "alice", "value");
+    }
+
+    private static HttpResponse<String> wireRequest(AssertableWebApplicationContext context, String route,
+            String action, String tenant, String mdc, String carrier) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
+                + ProviderErrorsTest.port(context) + (route.startsWith("/") ? route : "/sample/wire/" + route)))
+                .timeout(Duration.ofSeconds(10))
+                .header("Topolith-Tenant", tenant).header("Topolith-Mdc-user.id", mdc)
+                .header("Topolith-Context-example", carrier).header("Authorization", "Bearer secret")
+                .header("X-Action", action).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void ac_aud_04_mixed_controller_keeps_wire_only_on_non_audience_routes(CapturedOutput output) throws Exception {
+        descriptor("classification", Set.of("mobile"));
+        otherDescriptor();
+        CallObservationTest.Recorder recorder = new CallObservationTest.Recorder();
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                    .withClassLoader(loader).withUserConfiguration(ErrorHost.class, MarkProbe.class)
+                    .withBean(TenantContext.class, ThreadTenant::new)
+                    .withBean(ContextCarrier.class, ThreadCarrier::new)
+                    .withBean(ObservationRegistry.class, recorder::registry)
+                    .withPropertyValues("server.port=0", "spring.liquibase.enabled=false",
+                            "spring.profiles.active=wire", "topolith.modules.other.mode=internal",
+                            "topolith.context.mdc-keys=user.id", "topolith.modules.sample.mode=internal",
+                            "topolith.modules.sample.expose.enabled=true")
+                    .run(context -> {
+                        assertNull(context.getStartupFailure());
+                        HttpResponse<String> audience = wireRequest(context, "audience", "read");
+                        assertEquals(200, audience.statusCode());
+                        assertEquals("null|null|null", audience.body());
+                        assertEquals("false", audience.headers().firstValue("X-Marked").orElseThrow());
+                        assertTrue(audience.headers().firstValue("Topolith-Module").isEmpty());
+                        assertFalse(output.getOut().contains("TL0046"));
+                        assertEquals(List.of(), recorder.calls());
+                        HttpResponse<String> contract = wireRequest(context, "contract", "read");
+                        assertEquals(200, contract.statusCode());
+                        assertEquals("acme|alice|value", contract.body());
+                        assertEquals("true", contract.headers().firstValue("X-Marked").orElseThrow());
+                        assertEquals("sample", contract.headers().firstValue("Topolith-Module").orElseThrow());
+                        assertTrue(output.getOut().contains("TL0046"));
+                        assertEquals(List.of(), recorder.calls());
+                        for (String[] headers : List.of(new String[] {"%zz", "alice", "value"},
+                                new String[] {"acme", "%zz", "value"}, new String[] {"acme", "alice", "%zz"})) {
+                            assertEquals(200, wireRequest(context, "audience", "read",
+                                    headers[0], headers[1], headers[2]).statusCode());
+                            assertEquals(400, wireRequest(context, "contract", "read",
+                                    headers[0], headers[1], headers[2]).statusCode());
+                        }
+                        HttpResponse<String> plain = wireRequest(context, "plain", "read");
+                        assertEquals("acme|alice|value", plain.body());
+                        assertEquals("true", plain.headers().firstValue("X-Marked").orElseThrow());
+                        assertEquals("sample", plain.headers().firstValue("Topolith-Module").orElseThrow());
+                        HttpResponse<String> call = wireRequest(context, "audience", "call");
+                        assertEquals("other", call.body());
+                        assertEquals(1, recorder.calls().size());
+                        assertEquals("other", recorder.calls().get(0).getLowCardinalityKeyValue("module.id")
+                                .getValue());
+                        assertEquals("sample", recorder.calls().get(0).getLowCardinalityKeyValue("caller.module")
+                                .getValue());
+                        recorder.clear();
+                        HttpResponse<String> hostCall = wireRequest(context, "/host/wire", "read");
+                        assertEquals("null|null|null", hostCall.body());
+                        assertEquals(1, recorder.calls().size());
+                        HttpResponse<String> audienceFailure = wireRequest(context, "audience", "fail");
+                        assertEquals(418, audienceFailure.statusCode());
+                        assertEquals("host error", audienceFailure.body());
+                        HttpResponse<String> contractFailure = wireRequest(context, "contract", "fail");
+                        assertEquals(503, contractFailure.statusCode());
+                        assertTrue(contractFailure.body().contains("ModuleUnavailableException"));
+                        assertFalse(contractFailure.body().contains("secret"));
+                        HttpResponse<String> plainFailure = wireRequest(context, "plain", "fail");
+                        assertEquals(503, plainFailure.statusCode());
+                        assertTrue(plainFailure.body().contains("ModuleUnavailableException"));
+                        RequestMappingHandlerMapping mapping = context.getBean("requestMappingHandlerMapping",
+                                RequestMappingHandlerMapping.class);
+                        HandlerMethod contractHandler = mapping.getHandlerMethods().values().stream()
+                                .filter(handler -> handler.getBeanType().getSimpleName().equals("Wire"))
+                                .filter(handler -> handler.getMethod().getName().equals("contract")).findFirst()
+                                .orElseThrow();
+                        HandlerMethod audienceHandler = mapping.getHandlerMethods().values().stream()
+                                .filter(handler -> handler.getBeanType().getSimpleName().equals("Wire"))
+                                .filter(handler -> handler.getMethod().getName().equals("audience")).findFirst()
+                                .orElseThrow();
+                        HandlerMethod asyncHandler = mapping.getHandlerMethods().values().stream()
+                                .filter(handler -> handler.getBeanType().getSimpleName().equals("Wire"))
+                                .filter(handler -> handler.getMethod().getName().equals("async")).findFirst()
+                                .orElseThrow();
+                        Interceptors interceptors = new Interceptors();
+                        context.getBean(ExposureConfiguration.class).addInterceptors(interceptors);
+                        HandlerInterceptor interceptor = interceptors.first();
+                        MockHttpServletRequest nested = new MockHttpServletRequest();
+                        nested.addHeader("Topolith-Tenant", "outer");
+                        MockHttpServletResponse nestedResponse = new MockHttpServletResponse();
+                        assertTrue(interceptor.preHandle(nested, nestedResponse, contractHandler));
+                        assertEquals("outer", ThreadTenant.tenant());
+                        assertTrue(interceptor.preHandle(nested, nestedResponse, audienceHandler));
+                        interceptor.afterCompletion(nested, nestedResponse, audienceHandler, null);
+                        assertEquals("outer", ThreadTenant.tenant());
+                        assertTrue(interceptor.preHandle(nested, nestedResponse, asyncHandler));
+                        ((AsyncHandlerInterceptor) interceptor).afterConcurrentHandlingStarted(
+                                nested, nestedResponse, asyncHandler);
+                        assertEquals("outer", ThreadTenant.tenant());
+                        interceptor.afterCompletion(nested, nestedResponse, contractHandler, null);
+                        assertNull(ThreadTenant.tenant());
+                    });
+        }
+    }
+
+    @Test
+    void ac_aud_04_foreign_definition_keeps_class_owned_wire(CapturedOutput output) throws Exception {
+        descriptor("foreign", Set.of());
+        otherDescriptor();
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                    .withClassLoader(loader).withUserConfiguration(ErrorHost.class)
+                    .withBean(TenantContext.class, ThreadTenant::new)
+                    .withBean(ContextCarrier.class, ThreadCarrier::new)
+                    .withPropertyValues("server.port=0", "spring.liquibase.enabled=false",
+                            "spring.profiles.active=foreign", "topolith.context.mdc-keys=user.id",
+                            "topolith.modules.sample.mode=internal", "topolith.modules.sample.expose.enabled=true",
+                            "topolith.modules.other.mode=internal")
+                    .run(context -> {
+                        assertNull(context.getStartupFailure());
+                        RequestMappingHandlerMapping mapping = context.getBean("requestMappingHandlerMapping",
+                                RequestMappingHandlerMapping.class);
+                        HandlerMethod handler = mapping.getHandlerMethods().values().stream()
+                                .filter(h -> h.getBeanType().getSimpleName().equals("ForeignController"))
+                                .findFirst().orElseThrow();
+                        assertEquals(HandlerClassification.Kind.HOST,
+                                context.getBean(ListedContractRoutes.class).classification(handler).kind());
+                        HttpResponse<String> response = wireRequest(context, "/sample/foreign", "read");
+                        assertEquals(200, response.statusCode());
+                        assertEquals("acme|alice|value", response.body());
+                        assertEquals("sample", response.headers().firstValue("Topolith-Module").orElseThrow());
+                        assertTrue(output.getOut().contains("TL0046"));
+                        HttpResponse<String> failure = wireRequest(context, "/sample/foreign", "fail");
+                        assertEquals(503, failure.statusCode());
+                        assertTrue(failure.body().contains("ModuleUnavailableException"));
+                        assertFalse(failure.body().contains("secret"));
+                        Interceptors interceptors = new Interceptors();
+                        context.getBean(ExposureConfiguration.class).addInterceptors(interceptors);
+                        MockHttpServletRequest request = new MockHttpServletRequest();
+                        MockHttpServletResponse result = new MockHttpServletResponse();
+                        assertTrue(interceptors.first().preHandle(request, result, handler));
+                        assertTrue(request.getAttribute(RouteMark.class.getName() + ".handler") != null);
+                        interceptors.first().afterCompletion(request, result, handler, null);
+                    });
+        }
+    }
+
+    @Test
+    void ac_aud_04_audience_ignores_tenant_when_host_has_no_tenant_context(CapturedOutput output) throws Exception {
+        descriptor("classification", Set.of("mobile"));
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                    .withClassLoader(loader).withUserConfiguration(ErrorHost.class, MarkProbe.class)
+                    .withBean(ContextCarrier.class, ThreadCarrier::new)
+                    .withPropertyValues("server.port=0", "spring.liquibase.enabled=false",
+                            "spring.profiles.active=wire", "topolith.modules.sample.mode=internal",
+                            "topolith.modules.sample.expose.enabled=true")
+                    .run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertEquals(200, wireRequest(context, "audience", "read").statusCode());
+                        assertFalse(output.getOut().contains("TL0039"));
+                        assertFalse(output.getOut().contains("TL0046"));
+                        assertEquals(500, wireRequest(context, "contract", "read").statusCode());
+                        assertTrue(output.getOut().contains("TL0039"));
+                        assertTrue(output.getOut().contains("TL0046"));
+                    });
+        }
+    }
+
+    @Test
+    void ac_aud_04_audience_only_controller_does_not_implement_contract() throws Exception {
+        classification("audienceonly", "internal", context -> LoopbackTest.fails(context.getStartupFailure(),
+                TopolithCode.TL0044, "contract"));
+    }
 
     private void run(String fixture, Set<String> audiences, String mode,
             ContextConsumer<AssertableWebApplicationContext> check) throws Exception {
@@ -52,8 +294,25 @@ class AudienceStartupTest {
         try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             Descriptors.write(ModuleDescriptor.builder("sample").packageName(ROOT + fixture)
                     .apiPackages(List.of(ROOT + fixture + ".api"))
+                    .provides(fixture.equals("classification")
+                            ? Set.of(ROOT + "classification.api.Routes") : Set.of())
                     .apiVersion("1.0.0").audiences(audiences).build(), out);
         }
+        copyFixture(fixture);
+    }
+
+    private void otherDescriptor() throws IOException {
+        Path file = root.resolve("META-INF/topolith/modules/other.properties");
+        Files.createDirectories(file.getParent());
+        try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+            Descriptors.write(ModuleDescriptor.builder("other").packageName(ROOT + "other")
+                    .apiPackages(List.of(ROOT + "other.api")).provides(Set.of(ROOT + "other.api.OtherRoutes"))
+                    .apiVersion("1.0.0").build(), out);
+        }
+        copyFixture("other");
+    }
+
+    private void copyFixture(String fixture) throws IOException {
         Path source = Path.of(java.net.URI.create(
                 AudienceStartupTest.class.getProtectionDomain().getCodeSource().getLocation().toString()));
         Path relative = Path.of((ROOT + fixture).replace('.', '/'));
@@ -68,6 +327,93 @@ class AudienceStartupTest {
                 Files.copy(entry, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
         }
+    }
+
+    private void classification(String profile, String mode, ContextConsumer<AssertableWebApplicationContext> check)
+            throws Exception {
+        classification(profile, mode, mode.equals("internal"), check);
+    }
+
+    private void classification(String profile, String mode, boolean exposed,
+            ContextConsumer<AssertableWebApplicationContext> check) throws Exception {
+        descriptor("classification", Set.of("mobile"));
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                    .withClassLoader(loader).withUserConfiguration(ErrorHost.class)
+                    .withPropertyValues("server.port=0", "spring.liquibase.enabled=false",
+                            "spring.profiles.active=" + profile, "topolith.modules.sample.mode=" + mode,
+                            "topolith.modules.sample.expose.enabled=" + exposed)
+                    .run(check);
+        }
+    }
+
+    @Test
+    void ac_aud_02_direct_and_class_audiences_on_contract_fail() throws Exception {
+        for (String profile : List.of("direct", "inherited", "interface", "package")) {
+            classification(profile, "internal", context -> LoopbackTest.fails(context.getStartupFailure(),
+                    TopolithCode.TL0049, "contract", "mobile"));
+        }
+    }
+
+    @Test
+    void ac_aud_05_unhandled_audience_warns_even_with_inapplicable_advice(CapturedOutput output) throws Exception {
+        classification("unhandled", "internal", context -> assertNull(context.getStartupFailure()));
+        assertTrue(output.getOut().contains("TL0061"));
+        assertTrue(output.getOut().contains("mobile"));
+        assertTrue(output.getOut().contains("audience"));
+        assertFalse(output.getOut().contains("TL0051"));
+    }
+
+    @Test
+    void ac_aud_05_applicable_advice_handles_unavailable(CapturedOutput output) throws Exception {
+        classification("advice", "internal", context -> assertNull(context.getStartupFailure()));
+        assertFalse(output.getOut().contains("TL0061"));
+    }
+
+    @Test
+    void ac_aud_05_exception_handlers_on_non_mixed_controllers_do_not_warn(CapturedOutput output) throws Exception {
+        classification("contractonly", "internal", context -> assertNull(context.getStartupFailure()));
+        classification("audienceonly", "internal", false, context -> assertNull(context.getStartupFailure()));
+        assertFalse(output.getOut().contains("TL0051"));
+        assertFalse(output.getOut().contains("TL0061"));
+    }
+
+    @Test
+    void ac_aud_05_mixed_controller_warns_and_its_handler_handles_unavailable(CapturedOutput output)
+            throws Exception {
+        classification("local", "internal", context -> assertNull(context.getStartupFailure()));
+        assertTrue(output.getOut().contains("TL0051"));
+        assertFalse(output.getOut().contains("TL0061"));
+    }
+
+    @Test
+    void ac_aud_02_empty_method_audience_opts_out_of_class_audience() throws Exception {
+        classification("mixed", "internal", context -> {
+            assertNull(context.getStartupFailure());
+            ListedContractRoutes registry = context.getBean(ListedContractRoutes.class);
+            RequestMappingHandlerMapping mapping = context.getBean("requestMappingHandlerMapping",
+                    RequestMappingHandlerMapping.class);
+            var handlers = mapping.getHandlerMethods().values();
+            for (var entry : java.util.Map.of("contract", HandlerClassification.Kind.CONTRACT,
+                    "audience", HandlerClassification.Kind.AUDIENCE, "plain", HandlerClassification.Kind.PLAIN_MODULE,
+                    "fail", HandlerClassification.Kind.HOST).entrySet()) {
+                var handler = handlers.stream().filter(h -> h.getMethod().getName().equals(entry.getKey()))
+                        .findFirst().orElseThrow();
+                HandlerClassification actual = registry.classification(handler);
+                assertEquals(entry.getValue(), actual.kind(), entry.getKey());
+                assertEquals(actual, registry.classification(handler.createWithResolvedBean()));
+                if (entry.getValue() == HandlerClassification.Kind.AUDIENCE) {
+                    assertEquals(Set.of("mobile"), actual.audiences());
+                }
+            }
+        });
+    }
+
+    @Test
+    void ac_aud_05_none_module_produces_no_classification_warnings(CapturedOutput output) throws Exception {
+        classification("local", "none", context -> assertNull(context.getStartupFailure()));
+        assertFalse(output.getOut().contains("TL0051"));
+        assertFalse(output.getOut().contains("TL0061"));
     }
 
     @Test

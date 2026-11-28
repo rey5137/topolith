@@ -24,6 +24,22 @@ final class ListedContractRoutes {
     private static final Pattern VARIABLE = Pattern.compile("\\{(\\*?)[\\w.-]+(?=[:}])");
 
     private final Map<HandlerMethod, String> owners = new HashMap<>();
+    private final Map<HandlerMethod, HandlerClassification> classifications = new HashMap<>();
+
+    HandlerClassification classification(HandlerMethod handler) {
+        HandlerClassification result = classifications.get(handler);
+        HandlerMethod original = handler.getResolvedFromHandlerMethod();
+        return result != null || original == null ? result : classifications.get(original);
+    }
+
+    boolean contractWire(HandlerMethod handler) {
+        HandlerClassification classification = classification(handler);
+        return classification == null || classification.kind() != HandlerClassification.Kind.AUDIENCE;
+    }
+
+    void classify(HandlerMethod handler, HandlerClassification classification) {
+        classifications.put(handler, classification);
+    }
 
     String owner(HandlerMethod handler) {
         String owner = owners.get(handler);
@@ -51,7 +67,8 @@ final class ListedContractRoutes {
                 if (contract == null || !contract.isInterface()) {
                     continue;
                 }
-                String bean = ModuleBeans.beansOf(factory, loader, resolution, name, id).stream().findFirst().orElseThrow();
+                String bean = ModuleBeans.beansOf(factory, loader, resolution, name, id).stream()
+                        .findFirst().orElseThrow();
                 ContractMapping mapping = new ContractMapping(host, factory, id);
                 for (Method method : contract.getMethods()) {
                     if (!Modifier.isAbstract(method.getModifiers()) || ReflectionUtils.isObjectMethod(method)) {
@@ -80,8 +97,8 @@ final class ListedContractRoutes {
 
     /**
      * The mapping as text with every path-variable name dropped, so {@code /{id}} and {@code /{key}} compare equal
-     * (D-136). The text carries the methods, patterns, params, headers, consumes, produces and custom conditions, so two
-     * mappings are the same only when all of them are.
+     * (D-136). The text carries the methods, patterns, params, headers, consumes, produces and custom conditions, so
+     * two mappings are the same only when all of them are.
      */
     static String normalized(RequestMappingInfo info) {
         return VARIABLE.matcher(info.toString()).replaceAll("{$1");

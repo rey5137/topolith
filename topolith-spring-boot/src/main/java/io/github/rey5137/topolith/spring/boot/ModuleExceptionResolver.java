@@ -65,6 +65,9 @@ final class ModuleExceptionResolver implements HandlerExceptionResolver, Ordered
         if (!(handler instanceof HandlerMethod method) || response.isCommitted()) {
             return null;
         }
+        if (!routes.contractWire(method)) {
+            return null;
+        }
         String module = routes.internalOwner(topology, method);
         Class<?> declared = module == null ? null : DeclaredExceptions.declared(exception.getClass(),
                 topology.apiPackages());

@@ -75,7 +75,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
                     throws IOException {
                 if (handler instanceof HandlerMethod method) {
                     String owner = routes.internalOwner(topology, method);
-                    if (owner != null && exposed.contains(owner)) {
+                    if (owner != null && exposed.contains(owner) && routes.contractWire(method)) {
                         if (relayWarning != null) {
                             relayWarning.check(request, owner);
                         }
@@ -94,7 +94,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
             @Override
             public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response,
                     Object handler) {
-                if (context != null) {
+                if (context != null && handler instanceof HandlerMethod method && routes.contractWire(method)) {
                     context.close(request);
                 }
             }
@@ -102,7 +102,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
             @Override
             public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler,
                     Exception failure) {
-                if (context != null) {
+                if (context != null && handler instanceof HandlerMethod method && routes.contractWire(method)) {
                     context.close(request);
                 }
             }

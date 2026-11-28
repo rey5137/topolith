@@ -58,16 +58,7 @@ final class AudienceClasses {
                     continue;
                 }
                 handlers.add(new Handler(type, method));
-                Audience audience = method.getDeclaredAnnotation(Audience.class);
-                if (audience == null) {
-                    audience = methodAudience(type, method, new HashSet<>());
-                }
-                if (audience == null) {
-                    audience = type.getDeclaredAnnotation(Audience.class);
-                }
-                if (audience == null) {
-                    audience = type.getPackage().getAnnotation(Audience.class);
-                }
+                Audience audience = effectiveAudience(type, method);
                 if (audience != null) {
                     names.addAll(Arrays.asList(audience.value()));
                 }
@@ -117,6 +108,17 @@ final class AudienceClasses {
         return declaration.getName().equals(handler.method().getName())
                 && Arrays.equals(declaration.getParameterTypes(), handler.method().getParameterTypes())
                 && declaration.getDeclaringClass().isAssignableFrom(handler.type());
+    }
+
+    static Audience effectiveAudience(Class<?> type, Method method) {
+        Audience audience = method.getDeclaredAnnotation(Audience.class);
+        if (audience == null) {
+            audience = methodAudience(type, method, new HashSet<>());
+        }
+        if (audience == null) {
+            audience = type.getDeclaredAnnotation(Audience.class);
+        }
+        return audience != null ? audience : type.getPackage().getAnnotation(Audience.class);
     }
 
     private static Audience methodAudience(Class<?> type, Method method, Set<Class<?>> seen) {

@@ -81,6 +81,10 @@ final class RouteCoverageCheck implements SmartInitializingSingleton {
         handlers.addAll(unexposed);
         List<Diagnostic> found = new ArrayList<>();
         AudienceCheck.check(beanFactory, resolution, handlers, this::owned, found);
+        if (servlet && !resolution.topology().internal().isEmpty()
+                && beanFactory.containsBean("requestMappingHandlerMapping")) {
+            HandlerClassificationCheck.check(beanFactory, resolution, handlers, registered, this::owned, found);
+        }
         for (String id : servlet ? resolution.exposed() : Set.<String>of()) {
             ClassLoader loader = beanFactory instanceof ConfigurableListableBeanFactory configurable
                     ? configurable.getBeanClassLoader() : ClassUtils.getDefaultClassLoader();
@@ -144,7 +148,7 @@ final class RouteCoverageCheck implements SmartInitializingSingleton {
     }
 
     /** Whether a route's handler method is the implementation of the contract method in its handler class. */
-    private static boolean served(Method method, Class<?> contract, Collection<HandlerMethod> routes) {
+    static boolean served(Method method, Class<?> contract, Collection<HandlerMethod> routes) {
         for (HandlerMethod route : routes) {
             if (route.getMethod().equals(method)) {
                 return true;

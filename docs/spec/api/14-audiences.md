@@ -53,7 +53,8 @@ logs warning TL0061 naming the audience and handler; a host resolver may still h
 
 An audience is listed when the host has a `topolith.audiences.<a>` entry (D-149). Its name follows R-AUD-01; an
 invalid key name fails startup with TL0052 (D-148). `topolith.audiences.<a>.path` is its required source prefix; a
-missing, blank or non-`/`-prefixed path fails startup with TL0053 (D-149). These keys are `@Incubating`, fixed at
+missing, blank or non-`/`-prefixed path fails startup with TL0053 (D-149). Paths use literal segments; `*`, `?`,
+`{` and `}` also fail with TL0053. These keys are `@Incubating`, fixed at
 refresh and at build time for AOT. An internal or loopback module maps each audience method once per listed
 audience as `<audience path>/<module id><handler path>`, regardless of exposure. The module id segment is forced;
 `topolith.audiences.<a>.modules.<id>.path` is reserved and fails with TL0054 if set. Uniqueness checks use resolved
@@ -71,8 +72,8 @@ routes; Spring advice and server observation apply. Implements INV-2, INV-4, INV
   remapping retains conditions, CORS and version strategy, and contract mappings retain their exposure behaviour.
 - AC-AUD-08 (M9.4): Neither a `none` nor an `external` module contributes an audience route (INV-2).
 - AC-AUD-09 (M9.4): An invalid audience key name or an undeclared listed audience fails startup with TL0052; a
-  missing, blank or non-`/`-prefixed path, equal or nested audience paths and a contract prefix overlap fail with
-  TL0053; a reserved source-path key fails with TL0054 and a remapping clash with TL0048.
+  missing, blank, non-`/`-prefixed or pattern-containing path, equal or nested audience paths and a contract prefix
+  overlap fail with TL0053; a reserved source-path key fails with TL0054 and a remapping clash with TL0048.
 - AC-AUD-10 (M9.4): Each listed audience has an `AudienceRequestMatcher` usable by a security chain, and its routes
   use Spring MVC advice and server observation.
 - AC-AUD-26 (M9.4): A host listing no audiences retains its pre-audience behaviour, including D-44 unmapping.

@@ -70,7 +70,7 @@ final class HandlerClassificationCheck {
         });
     }
 
-    private static boolean isContract(HandlerMethod handler, String owner, TopologyResolver.Resolution resolution,
+    static boolean isContract(HandlerMethod handler, String owner, TopologyResolver.Resolution resolution,
             ClassLoader loader) {
         for (String name : resolution.contracts().getOrDefault(owner, Set.of())) {
             Class<?> contract = ModuleBeans.load(name, loader);

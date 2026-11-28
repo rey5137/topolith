@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Set;
 
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.contract.Audience;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -40,6 +41,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 class ExposureConfiguration implements WebMvcConfigurer {
     private final Topology topology;
     private final Set<String> exposed;
+    private final java.util.Map<String, String> audiences;
     private final ContextRoute context;
     private final ListedContractRoutes routes;
     private final UnauthenticatedRelay relayWarning;
@@ -48,6 +50,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
             ListedContractRoutes routes, ConfigurableBeanFactory beans) {
         this.topology = resolution.topology();
         this.exposed = resolution.exposed();
+        this.audiences = resolution.audiences();
         this.routes = routes;
         ContextPropagation propagation = context.getIfAvailable();
         this.context = propagation == null || exposed.isEmpty() ? null : new ContextRoute(propagation);
@@ -74,6 +77,19 @@ class ExposureConfiguration implements WebMvcConfigurer {
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
                     throws IOException {
                 if (handler instanceof HandlerMethod method) {
+                    HandlerClassification classification = routes.classification(method);
+                    if (classification != null && classification.kind() == HandlerClassification.Kind.AUDIENCE) {
+                        Object matched = request.getAttribute(
+                                org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+                        String path = matched == null ? "" : matched.toString();
+                        audiences.forEach((name, prefix) -> {
+                            String base = AudienceSettings.stripSlash(prefix);
+                            if (classification.audiences().contains(name)
+                                    && (path.equals(base) || path.startsWith(base + "/"))) {
+                                request.setAttribute(Audience.REQUEST_ATTRIBUTE, name);
+                            }
+                        });
+                    }
                     String owner = routes.internalOwner(topology, method);
                     if (owner != null && exposed.contains(owner) && routes.contractWire(method)) {
                         if (relayWarning != null) {
@@ -124,6 +140,12 @@ class ExposureConfiguration implements WebMvcConfigurer {
                 if (bean instanceof RequestMappingHandlerMapping mapping) {
                     TopologyResolver.Resolution resolution = beanFactory.getBean(TopologyResolver.RESOLUTION_BEAN,
                             TopologyResolver.Resolution.class);
+                    if (!resolution.audiences().isEmpty()) {
+                        AudienceRoutes.remap(mapping, resolution, beanFactory.getBean(ListedContractRoutes.class),
+                                beanFactory.getBean(RouteCoverageCheck.class),
+                                ((ConfigurableBeanFactory) beanFactory).getBeanClassLoader());
+                        return bean;
+                    }
                     new ArrayList<>(mapping.getHandlerMethods().entrySet()).forEach(entry -> {
                         String owner = beanFactory.getBean(ListedContractRoutes.class)
                                 .internalOwner(resolution.topology(), entry.getValue());
@@ -151,6 +173,32 @@ class ExposureConfiguration implements WebMvcConfigurer {
     /** The matcher bean, only when Spring Security's web module is present (INV-7). */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.springframework.security.web.util.matcher.RequestMatcher")
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class AudienceSecurityMatcher {
+        @Bean
+        static org.springframework.beans.factory.config.BeanFactoryPostProcessor topolithAudienceMatchers() {
+            return factory -> {
+                var resolution = factory.getBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class);
+                var registry = (org.springframework.beans.factory.support.BeanDefinitionRegistry) factory;
+                resolution.audiences().forEach((name, path) -> {
+                    String beanName = "topolithAudienceRequestMatcher." + name;
+                    if (registry.containsBeanDefinition(beanName)) {
+                        return;
+                    }
+                    var definition = new org.springframework.beans.factory.support.RootBeanDefinition(
+                            AudienceRequestMatcher.class);
+                    definition.getConstructorArgumentValues().addIndexedArgumentValue(0, name);
+                    definition.getConstructorArgumentValues().addIndexedArgumentValue(1, path);
+                    registry.registerBeanDefinition(beanName, definition);
+                });
+            };
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.security.web.util.matcher.RequestMatcher")
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     static class SecurityMatcher {
         @Bean
         ExposedRequestMatcher topolithExposedRequestMatcher(ExposedEndpoints endpoints) {

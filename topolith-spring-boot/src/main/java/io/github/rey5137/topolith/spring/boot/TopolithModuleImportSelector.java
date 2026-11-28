@@ -80,6 +80,9 @@ final class TopolithModuleImportSelector
                 imports.add("io.github.rey5137.topolith.spring.boot.ExposedApiVersionConfiguration");
             }
         }
+        if (topology.internal().isEmpty() && !resolution.audiences().isEmpty()) {
+            imports.add("io.github.rey5137.topolith.spring.boot.ExposureConfiguration$AudienceSecurityMatcher");
+        }
         if (!topology.internal().isEmpty()) {
             imports.add("io.github.rey5137.topolith.spring.boot.ContractBoundaryConfiguration");
             imports.add("io.github.rey5137.topolith.spring.boot.AudienceConfiguration");

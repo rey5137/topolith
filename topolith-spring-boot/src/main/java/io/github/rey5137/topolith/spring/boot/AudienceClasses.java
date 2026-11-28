@@ -163,7 +163,7 @@ final class AudienceClasses {
         return mapped(type.getSuperclass(), method, seen);
     }
 
-    private static List<Class<?>> classes(ModuleDescriptor module, TopologyResolver.Resolution resolution,
+    static List<Class<?>> classes(ModuleDescriptor module, TopologyResolver.Resolution resolution,
             ClassLoader loader) {
         PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(loader);
         CachingMetadataReaderFactory readers = new CachingMetadataReaderFactory(resolver);

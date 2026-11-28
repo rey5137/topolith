@@ -67,7 +67,7 @@ final class TopologyResolver {
             List<String> versionWarnings, Map<String, Set<String>> contracts, Set<String> exposed,
             Map<String, String> apiVersions, Map<String, String> hostApiVersions,
             Map<String, Map<String, String>> httpInterfaces, Map<String, Set<String>> idempotent,
-            Map<String, Set<String>> listed) implements ListedContracts {
+            Map<String, Set<String>> listed, Map<String, String> audiences) implements ListedContracts {
         @Override
         public Optional<String> definitionOwner(BeanDefinition definition) {
             return ModuleBeans.owner(definition, this);
@@ -143,6 +143,7 @@ final class TopologyResolver {
             }
         });
         topology.idsOf(Mode.LOOPBACK).forEach(id -> checkLoopback(env, binder, id, problems));
+        Map<String, String> audiences = AudienceSettings.bind(binder, topology, found.modules(), problems);
         unknownModules(binder, topology, problems);
         LoopbackFaults.check(binder, topology, problems);
         OutgoingAuth.check(binder, topology, problems);
@@ -201,7 +202,7 @@ final class TopologyResolver {
                 .forEach(module -> listed.put(module.id(), ModuleDeclarations.listed(classLoader, module)));
         return new Resolution(topology, found.importOwners(), found.rootOwners(), List.copyOf(warnings), contracts,
                 Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions), mappings, idempotent,
-                Map.copyOf(listed));
+                Map.copyOf(listed), audiences);
     }
 
     /**
@@ -344,8 +345,8 @@ final class TopologyResolver {
     }
 
     /**
-     * TL0003 for each {@code topolith.modules.<id>.expose.*} that names no known module, so a typo cannot silently leave
-     * the real module unexposed. Other settings of an absent module stay allowed (a shared configuration): a
+     * TL0003 for each {@code topolith.modules.<id>.expose.*} that names no known module, so a typo cannot silently
+     * leave the real module unexposed. Other settings of an absent module stay allowed (a shared configuration): a
      * {@code mode} is TL0016 or TL0002 (raised by the topology), a {@code remote.http-interface} mapping is reported by
      * {@link #httpInterfaces}, and a mistyped {@code remote.*} leaves the real external module without an endpoint
      * (TL0003).
@@ -355,7 +356,8 @@ final class TopologyResolver {
         try {
             Set<String> compact = new HashSet<>();
             topology.known().forEach(id -> compact.add(id.replace("-", "")));
-            binder.bind(MODES, Bindable.mapOf(String.class, Object.class)).ifBound(bound -> bound.forEach((id, value) -> {
+            binder.bind(MODES, Bindable.mapOf(String.class, Object.class)).ifBound(bound ->
+                    bound.forEach((id, value) -> {
                 // an environment variable cannot carry a dash: ORDERSERVICE binds as "orderservice" (D-50 known limit)
                 if (!topology.known().contains(id) && !compact.contains(id.replace("-", "")) && exposes(value)) {
                     unknown.add(id);

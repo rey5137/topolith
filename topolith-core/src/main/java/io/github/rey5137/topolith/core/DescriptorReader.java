@@ -19,7 +19,7 @@ final class DescriptorReader {
             Set.of("format-version", "id", "api-packages", "api-version", "provides", "idempotent");
     private static final Set<String> MODULE_KEYS =
             Set.of("format-version", "id", "package", "api-packages", "api-version", "provides", "idempotent",
-                    "requires", "optional");
+                    "requires", "optional", "audiences");
 
     /** A byte-order mark is valid UTF-8 and is skipped, not read as part of the first key. */
     private static final int BYTE_ORDER_MARK = 0xFEFF;
@@ -92,6 +92,7 @@ final class DescriptorReader {
         data.idempotent.addAll(list(properties.getProperty("idempotent")));
         if (module) {
             data.packageName = properties.getProperty("package");
+            data.audiences.addAll(list(properties.getProperty("audiences")));
             data.requires.addAll(list(properties.getProperty("requires")));
             data.optional.addAll(list(properties.getProperty("optional")));
         }

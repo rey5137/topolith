@@ -82,6 +82,8 @@ final class TopolithModuleImportSelector
         }
         if (!topology.internal().isEmpty()) {
             imports.add("io.github.rey5137.topolith.spring.boot.ContractBoundaryConfiguration");
+            imports.add("io.github.rey5137.topolith.spring.boot.AudienceConfiguration");
+            imports.add("io.github.rey5137.topolith.spring.boot.AudienceWithoutMvcConfiguration");
         }
         if (!resolution.exposed().isEmpty()) {
             imports.add("io.github.rey5137.topolith.spring.boot.ReactiveExposureConfiguration");

@@ -183,8 +183,13 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
 
     private void declareModule(Declaration declaration, String version, Contracts contracts,
             List<TypeElement> compiled, List<Diagnostic> problems) {
+        Audiences audienceReader = new Audiences(processingEnv.getElementUtils(), processingEnv.getTypeUtils());
+        if (!audienceReader.validNames(declaration.packageName(), compiled, packageInfos,
+                processingEnv.getMessager())) {
+            return;
+        }
         if (declaration.api().isEmpty()) {
-            declareWithoutContracts(declaration, version, problems);
+            declareWithoutContracts(declaration, version, compiled, problems);
             return;
         }
         Set<String> apiPackages = new LinkedHashSet<>(declaration.api());
@@ -224,6 +229,7 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
         Set<String> idempotent = idempotency().methods(contracts.named(implemented, provides), problems);
         ModuleDescriptor module = ModuleDescriptor.builder(declaration.id()).packageName(declaration.packageName())
                 .apiPackages(sorted(declaration.api())).provides(provides).idempotent(idempotent)
+                .audiences(audiences(declaration, compiled))
                 .requires(sorted(declaration.requires())).optional(sorted(declaration.optional()))
                 .apiVersion(version).build();
         if (sameCompilation) {
@@ -242,18 +248,25 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
     }
 
     /** A module without contracts (D-115): a module descriptor with no api keys and no API descriptor. */
-    private void declareWithoutContracts(Declaration declaration, String version, List<Diagnostic> problems) {
+    private void declareWithoutContracts(Declaration declaration, String version, List<TypeElement> compiled,
+            List<Diagnostic> problems) {
         if (!declaration.provides().isEmpty()) {
             problems.add(new Diagnostic(TopolithCode.TL0013, "Module '" + declaration.id() + "' lists "
                     + new TreeSet<>(declaration.provides()) + " in provides but has no api packages.",
                     "Declare the api packages that hold the contracts, or remove provides."));
         }
         ModuleDescriptor module = ModuleDescriptor.builder(declaration.id()).packageName(declaration.packageName())
+                .audiences(audiences(declaration, compiled))
                 .requires(sorted(declaration.requires())).optional(sorted(declaration.optional()))
                 .apiVersion(version).build();
         if (problems.isEmpty()) {
             write("modules/" + module.id(), problems, out -> Descriptors.write(module, out));
         }
+    }
+
+    private Set<String> audiences(Declaration declaration, List<TypeElement> compiled) {
+        return new Audiences(processingEnv.getElementUtils(), processingEnv.getTypeUtils())
+                .names(declaration.packageName(), compiled);
     }
 
     private Diagnostic split(String name) {

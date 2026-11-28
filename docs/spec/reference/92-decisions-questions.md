@@ -159,6 +159,8 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-148 | **An invalid `@Audience` name fails startup with TL0050; an invalid `topolith.audiences.<name>` key fails startup with TL0052** (R-AUD-01, R-AUD-02) | Give both invalid-name cases unambiguous diagnostics | M9.1 review; owner |
 | D-149 | **A host lists an audience by a `topolith.audiences.<name>` entry; a missing, blank or non-`/`-prefixed `path` fails startup with TL0053** (R-AUD-02) | Do not silently ignore an incomplete audience entry | M9.1 review; owner |
 
+| D-150 | **Startup audience checks inspect internal module classes, independently of beans.** TL0060 and class-based TL0050 cases read classes in the directory or JAR containing the module descriptor, using the processor's handler and precedence rules for every concrete controller, including inactive profiles and conditions; other classpath roots, anonymous and local classes are skipped. An interface method's audience applies unless the implementing method declares its own. The TL0050 check for an unowned handler bean, including a host controller, runs only when a `RequestMappingHandlerMapping` exists; non-web contexts skip that bean check (R-AUD-01, AC-AUD-01, AC-AUD-03, AC-AUD-24) | Descriptor validation must not vary with profiles, web environment or proxies | M9.2 review; owner |
+
 ### D-49 — Separate HTTP interface (M2.5)
 
 `topolith.modules.<id>.remote.http-interface.<contract FQN>=<interface FQN>` maps a provided contract to a

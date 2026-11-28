@@ -6,7 +6,6 @@ import java.util.Set;
 
 import io.github.rey5137.topolith.core.Topology;
 import org.springframework.beans.factory.BeanFactory;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -14,7 +13,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.util.ClassUtils;
@@ -130,6 +128,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
                         String owner = beanFactory.getBean(ListedContractRoutes.class)
                                 .internalOwner(resolution.topology(), entry.getValue());
                         if (owner != null && !resolution.exposed().contains(owner)) {
+                            beanFactory.getBean(RouteCoverageCheck.class).unexposed(entry.getValue());
                             mapping.unregisterMapping(entry.getKey());
                         }
                     });
@@ -140,11 +139,6 @@ class ExposureConfiguration implements WebMvcConfigurer {
     }
 
     @Bean
-    static ListedContractRoutes topolithListedContractRoutes() {
-        return new ListedContractRoutes();
-    }
-
-    @Bean
     static BeanPostProcessor topolithListedRouteReturnValues(ListedContractRoutes routes) {
         return new ListedRouteReturnValues(routes);
     }
@@ -152,13 +146,6 @@ class ExposureConfiguration implements WebMvcConfigurer {
     @Bean
     static ListedRouteHints topolithListedRouteHints() {
         return new ListedRouteHints();
-    }
-
-    /** Eager, so lazy initialization cannot skip the route coverage check (D-126). */
-    @Bean
-    @Lazy(false)
-    static RouteCoverageCheck topolithRouteCoverage(ListableBeanFactory beanFactory, ListedContractRoutes registered) {
-        return new RouteCoverageCheck(beanFactory, registered);
     }
 
     /** The matcher bean, only when Spring Security's web module is present (INV-7). */

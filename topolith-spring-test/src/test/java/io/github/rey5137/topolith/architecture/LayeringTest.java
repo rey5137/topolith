@@ -64,7 +64,8 @@ class LayeringTest {
             SPRING_BOOT + "ModuleExceptionResolver", SPRING_BOOT + "RouteMark", SPRING_BOOT + "SessionRelay",
             SPRING_BOOT + "UnauthenticatedRelay", BASE + ".spring.cloud.gateway.HttpGatewayTarget",
             BASE + ".spring.cloud.gateway.InternalGatewayTarget", BASE + ".spring.cloud.gateway.TargetRequest",
-            BASE + ".spring.cloud.gateway.CapturedResponse", BASE + ".spring.cloud.gateway.BodyLimit");
+            BASE + ".spring.cloud.gateway.CapturedResponse", BASE + ".spring.cloud.gateway.BodyLimit",
+            BASE + ".spring.cloud.gateway.GatewayBypass");
     private static final ArchRule GUARDED = classes().that().resideInAnyPackage(OPTIONAL)
             .and(new com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>(
                     "depend on an integration and are Spring configurations") {
@@ -156,10 +157,10 @@ class LayeringTest {
         assertFalse(GUARDED.allowEmptyShould(false).evaluate(fixture(BASE + ".spring.cloud.good")).hasViolation());
     }
 
-    @Test void ac_build_03_production_import_covers_every_module() {
+    // Gateway production is checked downstream in GatewayLayeringTest, avoiding a test dependency cycle.
+    @Test void ac_build_03_production_import_covers_upstream_modules() {
         JavaClasses classes = production();
-        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.cloud.gateway",
-                "spring.test"}) {
+        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.test"}) {
             assertTrue(classes.contain(BASE + "." + module + ".package-info"), module);
         }
     }

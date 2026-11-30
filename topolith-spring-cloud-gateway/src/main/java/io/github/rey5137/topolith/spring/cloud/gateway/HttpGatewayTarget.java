@@ -7,6 +7,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayTargets;
 import io.github.rey5137.topolith.spring.boot.internal.Outcomes;
@@ -19,6 +20,7 @@ import org.springframework.cloud.gateway.server.mvc.handler.ProxyExchangeHandler
 import org.springframework.cloud.gateway.server.mvc.handler.RestClientProxyExchange;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.PathContainer;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.servlet.function.HandlerFunction;
@@ -41,23 +43,40 @@ final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<Cont
     private final GatewayMvcProperties properties;
     private final ObjectProvider<LoadBalancerClient> balancer;
     private final List<ProxyExchangeHandlerFunction> proxies = new CopyOnWriteArrayList<>();
+    private final GatewayBypass bypass;
 
     HttpGatewayTarget(GatewayTargets targets,
             ObjectProvider<HttpHeadersFilter.RequestHttpHeadersFilter> requestFilters,
             ObjectProvider<HttpHeadersFilter.ResponseHttpHeadersFilter> responseFilters,
-            GatewayMvcProperties properties, ObjectProvider<LoadBalancerClient> balancer) {
+            GatewayMvcProperties properties, ObjectProvider<LoadBalancerClient> balancer, GatewayBypass bypass) {
         this.targets = targets;
         this.requestFilters = requestFilters;
         this.responseFilters = responseFilters;
         this.properties = properties;
         this.balancer = balancer;
+        this.bypass = bypass;
     }
 
     @Override
     public HandlerFunction<ServerResponse> handler(GatewayRoute route) {
         GatewayTargets.HttpTarget target = targets.http(route);
+        RestClientProxyExchange exchange = new RestClientProxyExchange(target.client(), properties) {
+            @Override
+            public ServerResponse exchange(Request request) {
+                HttpHeaders headers = new HttpHeaders();
+                headers.putAll(request.getHeaders());
+                headers.remove(GatewayBypass.HEADER);
+                if (route.mode() == Mode.LOOPBACK) {
+                    bypass.authorize(headers);
+                }
+                RequestBuilder copy = request(request.getServerRequest()).uri(request.getUri())
+                        .method(request.getMethod()).headers(headers);
+                request.getResponseConsumers().forEach(copy::responseConsumer);
+                return super.exchange(copy.build());
+            }
+        };
         ProxyExchangeHandlerFunction proxy = new ProxyExchangeHandlerFunction(
-                new RestClientProxyExchange(target.client(), properties), requestFilters, responseFilters,
+                exchange, requestFilters, responseFilters,
                 request -> (URI) request.attribute(ENDPOINT).orElseThrow());
         proxies.add(proxy);
         PathContainer prefix = PathContainer.parsePath(route.clientPrefix());

@@ -27,6 +27,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -272,6 +273,15 @@ final class TargetRequest extends HttpServletRequestWrapper {
 
     private void touch(String name) {
         touched.computeIfAbsent(name, key -> Optional.ofNullable(getRequest().getAttribute(key)));
+    }
+
+    /** A fresh target hop runs once-per-request filters even while the gateway's filters are still active. */
+    void resetFilterMarkers() {
+        for (String name : Collections.list(getAttributeNames())) {
+            if (name.endsWith(OncePerRequestFilter.ALREADY_FILTERED_SUFFIX)) {
+                removeAttribute(name);
+            }
+        }
     }
 
     /** Puts back every attribute the target hop set or removed. */

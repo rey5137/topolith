@@ -53,10 +53,14 @@ logs warning TL0061 naming the audience and handler; a host resolver may still h
 
 An audience is listed when the host has a `topolith.audiences.<a>` entry (D-149). Its name follows R-AUD-01; an
 invalid key name fails startup with TL0052 (D-148). `topolith.audiences.<a>.path` is its required source prefix; a
-missing, blank or non-`/`-prefixed path fails startup with TL0053 (D-149). Paths use literal segments; `*`, `?`,
-`{` and `}` also fail with TL0053. These keys are `@Incubating`, fixed at
+missing, blank or non-`/`-prefixed path fails startup with TL0053 (D-149). Paths use literal segments: each is a
+non-empty RFC 3986 `pchar` run without `%` or `;` and not `.` or `..`, so `//`, whitespace, `#`, non-ASCII, `*`, `?`,
+`{` and `}` fail with TL0053; trailing slashes are tolerated and ignored (D-167). Gateway client prefixes follow the
+same rule. These keys are `@Incubating`, fixed at
 refresh and at build time for AOT. An internal or loopback module maps each audience method once per listed
-audience as `<audience path>/<module id><handler path>`, regardless of exposure. The module id segment is forced;
+audience as `<audience path>/<module id><handler path>`, regardless of exposure. Audience routes are Spring MVC
+only: a reactive host that lists an audience an internal or loopback module declares fails with TL0028 (D-167); a
+reactive host listing nothing, or only audiences of `none` or `external` modules, starts. The module id segment is forced;
 `topolith.audiences.<a>.modules.<id>.path` is reserved and fails with TL0054 if set. Uniqueness checks use resolved
 source prefixes. A `none` or `external` module maps no audience route.
 
@@ -89,10 +93,16 @@ R-EXT-03 timeouts for `external`. A `none` module has no route and is logged and
 Topolith builds the target handlers; it does not use SCG's `http()` or `forward()` targets. Contract client retries and
 breakers do not apply unless gateway filters add SCG `Retry` or `CircuitBreaker`. An HTTP target follows no redirects;
 its transport failure is answered 504 after a timeout, 502 otherwise and 503 without a service instance (D-152).
+An `external` route sends to `<remote.url><audience path>/<id>/...`, so the provider host must list the same audience at
+the same path as the gateway host (a differing path is a 404 at the provider, not a startup failure) and needs no gateway
+or loopback key of its own.
 
 A blank, non-`/`-prefixed or pattern-containing `gateway.path` or `gateway.modules.<id>.path` fails with TL0053.
 Served client prefixes must not overlap each other, a source prefix this host maps or a `/<id>` contract prefix
-(TL0053, D-151). Keys of a gateway that is not enabled are not read; an invalid `gateway.enabled` fails with TL0052
+(TL0053, D-151); a host `@RequestMapping`, another `RouterFunction` or an SCG `Path` route under a served client
+prefix, which the gateway would shadow or race, fails likewise (TL0053, D-168). Each gateway audience with a served module also gets an
+`AudienceRequestMatcher` bean `topolithAudienceGatewayRequestMatcher.<a>` matching all its served client prefixes
+(D-169). Keys of a gateway that is not enabled are not read; an invalid `gateway.enabled` fails with TL0052
 (D-153).
 `gateway.modules.<id>.*` for a `none`, unknown or non-declaring module fails with TL0055. Enabling a gateway without
 SCG Server MVC, `topolith-spring-cloud-gateway` or Boot's HTTP client support fails with TL0056 naming the
@@ -100,7 +110,7 @@ dependency, as does a non-web host (naming Spring MVC) or SCG Server MVC switche
 `spring.cloud.gateway.server.webmvc.enabled=false`; a reactive gateway host fails with TL0028 instead, whatever its
 classpath (D-154). Each audience's routes, prefixes, filters and security chains are separate; server port,
 forwarded-header strategy, SCG Server MVC settings and rate-limiter backing store are process-wide. Per-audience ports
-are out of scope. Implements INV-3, INV-4, INV-7, D-140 and D-151 to D-154.
+are out of scope. Implements INV-3, INV-4, INV-7, D-140, D-151 to D-154, D-168 and D-169.
 
 - AC-AUD-11 (M9.5): Internal, loopback and external routes use their specified targets, prefix rewriting, endpoint,
   timeouts and loopback faults; `none` is logged and reported as not served and contributes no gateway route (INV-2).
@@ -113,6 +123,11 @@ are out of scope. Implements INV-3, INV-4, INV-7, D-140 and D-151 to D-154.
   breaker settings.
 - AC-AUD-14 (M9.8): Two gateways in one host keep routes, client prefixes, filters and security chains separate while
   sharing the process-wide port, forwarded-header and SCG settings and rate-limiter store.
+- AC-AUD-29 (M9 gate): A host `@RequestMapping`, another `RouterFunction` bean or an SCG `Path` route under a served client
+  prefix fails with TL0053 naming both; a host route outside every prefix and the audience source mappings stay green.
+- AC-AUD-30 (M9 gate): Each gateway audience with a served module has `topolithAudienceGatewayRequestMatcher.<a>`
+  matching every served client prefix, including module path overrides and under a non-root servlet path (the source
+  matcher too); there is none when the gateway is disabled or every declaring module is `none` (INV-2).
 - AC-AUD-25 (M9.9): The actuator reports each audience's source path and gateway module client prefix, resolved source
   prefix, target and resolved filters, including a `none` module as not served.
 
@@ -121,7 +136,8 @@ are out of scope. Implements INV-3, INV-4, INV-7, D-140 and D-151 to D-154.
 Gateway filters are Spring `HandlerFilterFunction<ServerResponse, ServerResponse>` instances resolved from SCG Server
 MVC shortcut names, including adopter filters supplied through `SimpleFilterSupplier`. The `@Incubating` keys
 `topolith.audiences.<a>.gateway.filters` and `topolith.audiences.<a>.gateway.modules.<id>.filters` are lists;
-they run in list order: the audience list, then the module list. An unresolved name fails with TL0057. Resolution
+they run in list order: the audience list, then the module list. An unresolved name fails with TL0057, and the
+audience list is resolved once per `none` module as well, so a typo fails in every topology (D-167). Resolution
 uses SCG's public `FilterDiscoverer`, `FilterProperties` and operation invokers, with its private binding
 reimplemented and pinned by a test. Body filters take functions and are exposed through an adopter's named filter.
 Matching operations from an adopter that collide with another matching operation fail with TL0057 (D-155).
@@ -142,7 +158,7 @@ SCG's request header filters as for an HTTP target, and buffers the response for
 the body from the servlet request, forwards into a buffering response over a stub, publishes the buffered body as
 SCG's client-response stream attribute and returns `GatewayServerResponse` with mutable response headers. No filter
 silently stops working in one placement: a built-in filter that picks the URL the request is sent to (`Uri`,
-`RequestHeaderToRequestUri`) fails with TL0058 on an internal target (D-159).
+`RequestHeaderToRequestUri`) fails with TL0058 on every Topolith gateway route, in any placement (D-159, D-166).
 
 Bodies buffered by filters, including chunked bodies, are limited by the audience's `gateway.max-body-size`
 (default 256 KiB) in every placement: an oversized request returns 413 and an oversized response 502 before the
@@ -170,16 +186,20 @@ remain equal. The servlet two-placement helper is R-TEST-05 / D-161.
   header filters, as over HTTP) and body, and response body and headers through request and response filters and
   records exactly one `http.server.requests` observation for the target hop; a target failure or error gets the error
   page with the same status and body as over HTTP, and without an error page the same status; an unsupported
-  built-in filter fails with TL0058.
+  built-in filter that picks the target URL fails with TL0058 (D-166).
 - AC-AUD-18 (M9.7): Request and response bodies buffered by filters, including chunked bodies, respect the default and
   configured limits and return 413 and 502 respectively, with internal and loopback targets; without a body filter, a
   request and a response larger than the limit pass unchanged in both, and the internal target reads no request byte
   before the dispatch.
 - AC-AUD-19 (M9.7): Excluding `FORWARD` with an internal gateway target fails with TL0059.
 - AC-AUD-20 (M9.8): Each built-in filter family has the same observable behaviour with internal and loopback targets,
-  using the two-placement test helper. The JDK client custom `Host` difference is pinned explicitly (D-162).
+  using the two-placement test helper. The JDK client custom `Host` difference is pinned explicitly (D-162). An external
+  target, a provider host running the module internal, matches internal for the request-header, response-header, path,
+  request-body, response-body and status families and for provider 404 and 503 answers; its `Host` is the provider's
+  authority (D-162). The other families are compared internal and loopback only.
 - AC-AUD-21 (M9.8): Security decisions and gateway and target server observations match across internal and loopback
-  placements, with one security decision on each target hop. A shared once-per-request security filter runs on the
+  placements, and across an external provider host, with one security decision on each target hop. The external
+  target hop is a plain `REQUEST` at the provider, where internal is a `FORWARD`. A shared once-per-request security filter runs on the
   internal `FORWARD` even while its gateway invocation is active; the gateway's marker is restored afterward (D-163).
 - AC-AUD-27 (M9.7): An internal gateway route to an async-returning audience handler fails startup with TL0062; a
   non-gatewayed or loopback module with the same handler does not.
@@ -194,10 +214,14 @@ every client request and permits its own keyed hop. The key never leaves the pro
 without gatewaying it accepts direct requests. For proxied hosts, the recommended setup passes through the client's
 `Authorization` and validates the token as an OAuth2 resource server at each host's `AudienceRequestMatcher`.
 SCG `TokenRelay` instead sends the gateway's OAuth2-client token. Mutual TLS or network policy is an adopter choice;
-Topolith supplies no gateway-signed cross-host header. Implements INV-8, D-145 and D-160.
+Topolith supplies no gateway-signed cross-host header. Gateway routes, internal dispatch and this gate resolve paths
+within the dispatcher servlet path (`spring.mvc.servlet.path`), so source patterns match with it removed (D-165).
+Implements INV-8, D-145, D-160 and D-165.
 
 - AC-AUD-22 (M9.8): Direct requests to gatewayed source paths return 404, internal and keyed loopback hops succeed,
-  client-supplied key headers are stripped, and a fresh key is generated per start.
+  client-supplied key headers are stripped, and a fresh key is generated per start. With
+  `spring.mvc.servlet.path=/api` a client request under the gateway path answers the same in both placements and a
+  direct request to the source path under `/api` answers 404.
 - AC-AUD-23 (M9.8): A non-gateway serving host accepts direct audience requests; the gateway passes the client's
   authorization through for validation by the proxied host.
 

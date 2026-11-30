@@ -84,7 +84,7 @@ final class GatewaySettings {
                 String client = overrides.getOrDefault(id, AudienceSettings.stripSlash(gatewayPath) + "/" + id);
                 boolean active = topology.mode(id) != Mode.NONE;
                 routes.add(new GatewayRoute(name, id, topology.mode(id), client,
-                        AudienceSettings.stripSlash(source) + "/" + id, active ? audienceFilters : List.of(),
+                        AudienceSettings.stripSlash(source) + "/" + id, audienceFilters,
                         active ? filters(binder, key + ".modules." + id + ".filters") : List.of(), maxBodySize));
             }
         }

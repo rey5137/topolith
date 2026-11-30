@@ -146,6 +146,59 @@ class GatewayStartupTest {
     }
 
     @Test
+    void ac_aud_16_audience_filters_resolve_even_when_every_declaring_module_is_none() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                    .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                            "topolith.modules.order.mode=none", "topolith.modules.user.mode=none",
+                            GATEWAY + "filters[0]=NoSuchFilter")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "audience 'mobile'", GATEWAY + "filters", "NoSuchFilter"));
+        }
+    }
+
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    static class CountingConfiguration {
+        @org.springframework.context.annotation.Bean
+        org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier counting() {
+            return new org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier(Counting.class);
+        }
+    }
+
+    public static class Counting {
+        static final java.util.concurrent.atomic.AtomicInteger BUILT = new java.util.concurrent.atomic.AtomicInteger();
+
+        @org.springframework.cloud.gateway.server.mvc.common.Shortcut
+        public static org.springframework.web.servlet.function.HandlerFilterFunction<
+                org.springframework.web.servlet.function.ServerResponse,
+                org.springframework.web.servlet.function.ServerResponse> counted(String value) {
+            BUILT.incrementAndGet();
+            return (request, next) -> next.handle(request);
+        }
+    }
+
+    @Test
+    void ac_aud_16_a_none_audience_checks_its_filters_without_building_them() throws Exception {
+        try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
+            Counting.BUILT.set(0);
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class, CountingConfiguration.class)
+                    .withPropertyValues(TOPOLOGY).withPropertyValues(GATEWAY + "enabled=true",
+                            GATEWAY + "path=/api/mobile", "topolith.modules.order.mode=none",
+                            "topolith.modules.user.mode=none", GATEWAY + "filters[0]=Counted=one")
+                    .run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertEquals(0, Counting.BUILT.get(), "a route that is never served builds no filter");
+                    });
+            server().withClassLoader(loader).withUserConfiguration(GatewayHost.class, CountingConfiguration.class)
+                    .withPropertyValues(TOPOLOGY).withPropertyValues(GATEWAY + "enabled=true",
+                            GATEWAY + "path=/api/mobile", "topolith.modules.order.mode=none",
+                            "topolith.modules.user.mode=none", GATEWAY + "filters[0]=Counted")
+                    .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0057,
+                            "Counted", GATEWAY + "filters"));
+        }
+    }
+
+    @Test
     void ac_aud_16_regex_with_literal_comma_is_split_by_scg() throws Exception {
         try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
             server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
@@ -239,6 +292,8 @@ class GatewayStartupTest {
                 GATEWAY + "path=/api/mobile", GATEWAY + "modules.absent.path=/api/absent");
         fails(TopolithCode.TL0055, "'stock' has mode none", GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
                 GATEWAY + "modules.stock.path=/api/stock");
+        fails(TopolithCode.TL0055, "'stock' has mode none", GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                GATEWAY + "modules.stock.filters[0]=Uri=http://example.org");
         fails(TopolithCode.TL0055, "'ledger' does not declare audience 'mobile'", GATEWAY + "enabled=true",
                 GATEWAY + "path=/api/mobile", GATEWAY + "modules.ledger.filters=X",
                 "topolith.modules.ledger.mode=external", "topolith.modules.ledger.remote.url=http://127.0.0.1:1");
@@ -358,18 +413,24 @@ class GatewayStartupTest {
     }
 
     @Test
-    void ac_aud_17_a_built_in_filter_that_picks_the_target_url_fails_on_an_internal_route() throws Exception {
+    void ac_aud_17_a_built_in_filter_that_picks_the_target_url_fails_on_every_served_route() throws Exception {
         for (String filter : List.of("Uri=http://example.org", "RequestHeaderToRequestUri=X-Url")) {
             try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
-                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
+                for (String mode : List.of("internal", "loopback")) {
+                    server().withClassLoader(loader).withUserConfiguration(GatewayHost.class)
+                            .withPropertyValues(TOPOLOGY)
+                            .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
+                                    GATEWAY + "modules.order.filters[0]=" + filter,
+                                    "topolith.modules.order.mode=" + mode)
+                            .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0058,
+                                    GATEWAY + "modules.order.filters", filter, "route to module 'order'"));
+                }
+                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class)
+                        .withPropertyValues(TOPOLOGY)
                         .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
-                                GATEWAY + "modules.order.filters[0]=" + filter, "topolith.modules.order.mode=internal")
+                                GATEWAY + "modules.user.filters[0]=" + filter)
                         .run(context -> GatewayFixtures.fails(context.getStartupFailure(), TopolithCode.TL0058,
-                                GATEWAY + "modules.order.filters", filter, "internal module 'order'"));
-                server().withClassLoader(loader).withUserConfiguration(GatewayHost.class).withPropertyValues(TOPOLOGY)
-                        .withPropertyValues(GATEWAY + "enabled=true", GATEWAY + "path=/api/mobile",
-                                GATEWAY + "modules.order.filters[0]=" + filter)
-                        .run(context -> assertNull(context.getStartupFailure(), filter));
+                                GATEWAY + "modules.user.filters", filter, "route to module 'user'"));
             }
         }
     }

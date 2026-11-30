@@ -65,7 +65,7 @@ class LayeringTest {
             SPRING_BOOT + "UnauthenticatedRelay", BASE + ".spring.cloud.gateway.HttpGatewayTarget",
             BASE + ".spring.cloud.gateway.InternalGatewayTarget", BASE + ".spring.cloud.gateway.TargetRequest",
             BASE + ".spring.cloud.gateway.CapturedResponse", BASE + ".spring.cloud.gateway.BodyLimit",
-            BASE + ".spring.cloud.gateway.GatewayBypass");
+            BASE + ".spring.cloud.gateway.GatewayBypass", SPRING_BOOT + "internal.DispatcherServletMapping");
     private static final ArchRule GUARDED = classes().that().resideInAnyPackage(OPTIONAL)
             .and(new com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>(
                     "depend on an integration and are Spring configurations") {

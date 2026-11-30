@@ -15,6 +15,8 @@ import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,6 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Real servlet dispatches through the source-path gate (R-AUD-06). */
@@ -105,6 +108,45 @@ class GatewayBypassTest {
                 }
                 assertTrue(SEEN.contains("/mobile/order/items/7"));
             });
+        }
+    }
+
+    @Test
+    void ac_aud_22_a_servlet_path_leaves_gateway_routes_and_the_gate_working_in_both_placements() throws Exception {
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        for (String mode : List.of("internal", "loopback")) {
+            serve(mode, context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/api/gw/mobile/order/items/7"));
+                assertEquals(200, response.statusCode(), mode + response.body());
+                bodies.add(response.body());
+                assertTrue(SEEN.stream().anyMatch(path -> path.endsWith("/mobile/order/items/7")), SEEN.toString());
+                assertEquals(404, send(port, at(port, "/api/mobile/order/items/7")).statusCode());
+                assertEquals(404, send(port, at(port, "/api/mobile/order/items/7")
+                        .header(GatewayBypass.HEADER, "client-value")).statusCode());
+                assertEquals(200, send(port, at(port, "/api/mobile/order/items/7")
+                        .header(GatewayBypass.HEADER, key(context))).statusCode());
+            }, "spring.mvc.servlet.path=/api", GATEWAY + "path=/gw/mobile");
+        }
+        assertEquals(2, bodies.size());
+        assertEquals(bodies.get(0), bodies.get(1));
+    }
+
+    @Test
+    void ac_aud_22_a_filter_rewritten_path_under_a_servlet_path_is_the_same_in_both_placements() throws Exception {
+        for (String rewritten : List.of("/items/9", "/api/items/9")) {
+            List<String> bodies = new CopyOnWriteArrayList<>();
+            for (String mode : List.of("internal", "loopback")) {
+                serve(mode, context -> {
+                    int port = port(context);
+                    var response = send(port, at(port, "/api/gw/mobile/order/items/7"));
+                    assertEquals(200, response.statusCode(), rewritten);
+                    bodies.add(response.body());
+                    assertTrue(response.body().contains("order 9"), response.body());
+                }, "spring.mvc.servlet.path=/api", GATEWAY + "path=/gw/mobile",
+                        GATEWAY + "filters[0]=SetPath=" + rewritten);
+            }
+            assertEquals(bodies.get(0), bodies.get(1), rewritten);
         }
     }
 
@@ -365,6 +407,87 @@ class GatewayBypassTest {
             assertKeyAbsent(request);
             return ResponseEntity.status((int) request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE))
                     .body("error key absent");
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class RenamedDispatcher {
+        /** Boot registers its dispatcher under a fixed name; the host renames the registration. */
+        @Bean
+        static org.springframework.beans.factory.config.BeanPostProcessor renameDispatcher() {
+            return new org.springframework.beans.factory.config.BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (bean instanceof org.springframework.boot.webmvc.autoconfigure.DispatcherServletRegistrationBean
+                            registration) {
+                        registration.setName("renamedDispatcher");
+                    }
+                    return bean;
+                }
+            };
+        }
+    }
+
+    @Test
+    void ac_aud_22_a_renamed_dispatcher_servlet_keeps_the_gate_at_the_root_and_under_a_servlet_path() throws Exception {
+        for (String servletPath : List.of("", "/api")) {
+            serve("internal", context -> {
+                int port = port(context);
+                assertEquals("renamedDispatcher", context.getBean(
+                        org.springframework.boot.webmvc.autoconfigure.DispatcherServletRegistrationBean.class)
+                        .getServletName());
+                assertEquals(404, send(port, at(port, servletPath + "/mobile/order/items/7")).statusCode(),
+                        servletPath);
+                assertEquals(404, send(port, at(port, servletPath + "/mobile/order/items/7")
+                        .header(GatewayBypass.HEADER, "client-value")).statusCode());
+                assertEquals(200, send(port, at(port, servletPath + "/mobile/order/items/7")
+                        .header(GatewayBypass.HEADER, key(context))).statusCode());
+            }, new Class<?>[] {RenamedDispatcher.class},
+                    servletPath.isEmpty() ? new String[0] : new String[] {"spring.mvc.servlet.path=" + servletPath});
+        }
+    }
+
+    @Test
+    void ac_aud_22_a_path_already_parsed_on_the_request_is_kept_and_a_path_parsed_here_is_cleared() throws Exception {
+        var gate = new GatewayBypass(List.of(new GatewayRoute("mobile", "order", Mode.INTERNAL, "/api/mobile/order",
+                "/mobile/order")));
+        var parsed = new org.springframework.mock.web.MockHttpServletRequest("GET", "/mobile/order/x");
+        var path = org.springframework.web.util.ServletRequestPathUtils.parseAndCache(parsed);
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        gate.doFilter(parsed, response, (request, answer) -> {
+            throw new AssertionError("the gate rejects a source path without the key");
+        });
+        assertEquals(404, response.getStatus());
+        assertSame(path, org.springframework.web.util.ServletRequestPathUtils.getParsedRequestPath(parsed));
+        var fresh = new org.springframework.mock.web.MockHttpServletRequest("GET", "/elsewhere");
+        gate.doFilter(fresh, new org.springframework.mock.web.MockHttpServletResponse(), (request, answer) -> { });
+        assertFalse(org.springframework.web.util.ServletRequestPathUtils.hasParsedRequestPath(fresh));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class LegacyConfiguration {
+        @Bean
+        ServletRegistrationBean<HttpServlet> legacyServlet() {
+            return new ServletRegistrationBean<>(new HttpServlet() {
+                @Override
+                protected void doGet(HttpServletRequest request, HttpServletResponse response)
+                        throws java.io.IOException {
+                    response.getWriter().write("legacy " + request.getRequestURI());
+                }
+            }, "/legacy/*");
+        }
+    }
+
+    @Test
+    void ac_aud_22_another_servlets_path_that_looks_like_a_source_path_is_not_gated() throws Exception {
+        for (String mode : List.of("internal", "loopback")) {
+            serve(mode, context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/legacy/mobile/order/items/7"));
+                assertEquals(200, response.statusCode(), mode);
+                assertEquals("legacy /legacy/mobile/order/items/7", response.body());
+                assertEquals(404, send(port, at(port, "/mobile/order/items/7")).statusCode());
+            }, new Class<?>[] {LegacyConfiguration.class});
         }
     }
 

@@ -65,7 +65,7 @@ class GatewaySettingsTest {
         topology = Topology.resolve(List.of(module), List.of(), Map.of("sample", "none"), null);
         problems.clear();
         route = GatewaySettings.bind(binder, topology, List.of(module), Map.of("mobile", "/mobile"), problems).get(0);
-        assertTrue(route.audienceFilters().isEmpty());
+        assertEquals(List.of("AddRequestHeader=X-Audience, mobile"), route.audienceFilters()); // resolved, D-167
         assertTrue(route.moduleFilters().isEmpty());
         assertEquals(TopolithCode.TL0055, problems.get(0).code());
     }
@@ -134,6 +134,27 @@ class GatewaySettingsTest {
                 assertEquals(size, route.maxBodySize(), value);
             }
         });
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/a/../b", "/a//b", "/a;x", "/a%2Fb", "/a b", "/a#b",
+            "/./a", "/caf\u00e9", "/a-b/c_d.e~"})
+    void ac_aud_09_client_prefixes_use_the_same_literal_segment_rule(String path) {
+        var module = ModuleDescriptor.builder("sample").packageName("example.sample").apiVersion("1.0.0")
+                .audiences(Set.of("mobile")).build();
+        var topology = Topology.resolve(List.of(module), List.of(), Map.of("sample", "internal"), null);
+        boolean valid = path.equals("/a-b/c_d.e~");
+        for (String key : List.of("gateway.path", "gateway.modules.sample.path")) {
+            var problems = new ArrayList<Diagnostic>();
+            GatewaySettings.bind(new Binder(new MapConfigurationPropertySource(Map.of(
+                    "topolith.audiences.mobile.gateway.enabled", "true", "topolith.audiences.mobile." + key, path))),
+                    topology, List.of(module), Map.of("mobile", "/mobile"), problems);
+            if (valid) {
+                assertTrue(problems.isEmpty(), problems.toString());
+            } else {
+                assertEquals(TopolithCode.TL0053, problems.get(0).code(), key + " " + path);
+            }
+        }
     }
 
     private ApplicationContextRunner runner(ClassLoader loader) {

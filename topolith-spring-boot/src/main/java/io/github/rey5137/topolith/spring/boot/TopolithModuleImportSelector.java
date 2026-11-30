@@ -89,7 +89,7 @@ final class TopolithModuleImportSelector
             imports.add("io.github.rey5137.topolith.spring.boot.AudienceWithoutMvcConfiguration");
         }
         boolean gateway = !resolution.gatewayRoutes().isEmpty();
-        if (!resolution.exposed().isEmpty() || gateway) {
+        if (!resolution.exposed().isEmpty() || !resolution.mappedAudiences().isEmpty() || gateway) {
             imports.add("io.github.rey5137.topolith.spring.boot.ReactiveExposureConfiguration");
         }
         if (gateway) {

@@ -82,6 +82,8 @@ class GatewayRoutesTest {
             assertEquals("http://127.0.0.1:1", modules.path("user").path("target").asText());
             assertFalse(modules.path("stock").path("served").asBoolean());
             assertEquals("not served", modules.path("stock").path("target").asText());
+            // D-167: the audience filters resolve for a none module too, but it lists none
+            assertEquals("[]", modules.path("stock").path("filters").toString());
         }, "topolith.modules.user.remote.url=http://user:password@127.0.0.1:1",
                 "management.endpoints.web.exposure.include=topolith",
                 "topolith.audiences.mobile.gateway.filters[0]=AddRequestHeader=X-Audience, mobile",

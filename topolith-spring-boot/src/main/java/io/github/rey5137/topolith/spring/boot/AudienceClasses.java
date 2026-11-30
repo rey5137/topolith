@@ -9,7 +9,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 import io.github.rey5137.topolith.contract.Audience;
 import io.github.rey5137.topolith.core.Diagnostic;
@@ -26,7 +25,6 @@ import org.springframework.util.ReflectionUtils;
 final class AudienceClasses {
     private static final String CONTROLLER = "org.springframework.stereotype.Controller";
     private static final String MAPPING = "org.springframework.web.bind.annotation.RequestMapping";
-    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
 
     private record Handler(Class<?> type, Method method) {
     }
@@ -96,7 +94,7 @@ final class AudienceClasses {
                 }
             }
         }
-        if (names.stream().allMatch(name -> name.length() <= 63 && NAME.matcher(name).matches())
+        if (names.stream().allMatch(AudienceSettings::validName)
                 && !module.audiences().equals(names)) {
             problems.add(new Diagnostic(TopolithCode.TL0060, "module '" + module.id()
                     + "' descriptor audiences " + module.audiences() + " differ from class audiences " + names + ".",
@@ -228,7 +226,7 @@ final class AudienceClasses {
 
     private static void validate(Audience audience, String where, List<Diagnostic> problems) {
         for (String name : audience.value()) {
-            if (name.length() > 63 || !NAME.matcher(name).matches()) {
+            if (!AudienceSettings.validName(name)) {
                 misplaced(where + " has invalid audience name '" + name + "'", problems);
             }
         }

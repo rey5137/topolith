@@ -7,10 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import io.github.rey5137.topolith.core.Diagnostic;
-import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayFilterNames;
@@ -78,20 +78,37 @@ final class ShortcutFilters implements GatewayFilterNames {
         names.put(route, new ArrayList<>());
         List<HandlerFilterFunction<ServerResponse, ServerResponse>> result = new ArrayList<>();
         String key = "topolith.audiences." + route.audience() + ".gateway";
-        add(result, route, key + ".filters", route.audienceFilters(), false);
-        add(result, route, key + ".modules." + route.module() + ".filters", route.moduleFilters(), true);
+        add(result, route, key + ".filters", route.audienceFilters(), false, true);
+        add(result, route, key + ".modules." + route.module() + ".filters", route.moduleFilters(), true, true);
         return result;
     }
 
+    /**
+     * Checks the filters of a route that is not served (a none module), so a typo fails in every topology (A5), without
+     * invoking any operation: invoking builds the filter, and an adopter's or SCG's factory may register state (a
+     * circuit breaker, a rate limiter) a route that is never served must not leave. Lookup, the shortcut arguments and
+     * their conversion are checked; a factory's own rejection is not. The audience's filters are checked once, with
+     * {@code audience}.
+     */
+    void validate(GatewayRoute route, boolean audience) {
+        String key = "topolith.audiences." + route.audience() + ".gateway";
+        if (audience) {
+            add(null, route, key + ".filters", route.audienceFilters(), false, false);
+        }
+        add(null, route, key + ".modules." + route.module() + ".filters", route.moduleFilters(), true, false);
+    }
+
     private void add(List<HandlerFilterFunction<ServerResponse, ServerResponse>> result, GatewayRoute route,
-            String key, List<String> entries, boolean module) {
+            String key, List<String> entries, boolean module, boolean invoke) {
         for (String entry : entries) {
             try {
-                var filter = resolve(entry, route, key);
-                if (filter == null) {
-                    throw new IllegalArgumentException("filter returned null");
+                var filter = resolve(entry, route, key, invoke);
+                if (invoke) {
+                    if (filter == null) {
+                        throw new IllegalArgumentException("filter returned null");
+                    }
+                    result.add(filter);
                 }
-                result.add(filter);
             } catch (TopolithException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -129,13 +146,13 @@ final class ShortcutFilters implements GatewayFilterNames {
     }
 
     private HandlerFilterFunction<ServerResponse, ServerResponse> resolve(String entry, GatewayRoute route,
-            String key) {
+            String key, boolean invoke) {
         discover();
         FilterProperties properties = new FilterProperties(entry);
         Map<String, Object> args = new LinkedHashMap<>(properties.getArgs());
         String name = StringUtils.uncapitalize(properties.getName());
         List<NormalizedOperationMethod> matches = operations.getOrDefault(name, List.of()).stream()
-                .collect(java.util.stream.Collectors.toMap(OperationMethod::getMethod, candidate -> candidate,
+                .collect(Collectors.toMap(OperationMethod::getMethod, candidate -> candidate,
                         (first, duplicate) -> first, LinkedHashMap::new)).values().stream()
                 .map(candidate -> new NormalizedOperationMethod(candidate, args))
                 .sorted(Comparator.comparing(NormalizedOperationMethod::isConfigurable))
@@ -148,13 +165,11 @@ final class ShortcutFilters implements GatewayFilterNames {
                                         .containsKey(candidate.getParameters().get(i).getName())))
                 .toList();
         NormalizedOperationMethod operation = select(matches);
-        if (route.mode() == Mode.INTERNAL && isBuiltIn(operation)
-                && NOT_IN_PROCESS.contains(operation.getMethod().getName())) {
+        if (isBuiltIn(operation) && NOT_IN_PROCESS.contains(operation.getMethod().getName())) {
             throw new TopolithException(new Diagnostic(TopolithCode.TL0058, key + " entry '" + entry + "' of "
-                    + "audience '" + route.audience() + "' cannot work on the in-process target of internal module '"
-                    + route.module() + "': it chooses the URL the request is sent to, and an in-process target "
-                    + "sends none.", "Remove the filter from this route, or run module '" + route.module()
-                    + "' as loopback or external."));
+                    + "audience '" + route.audience() + "' cannot work on a Topolith gateway route to module '"
+                    + route.module() + "': it chooses the URL the request is sent to, and Topolith's target decides "
+                    + "the hop in every placement.", "Remove the filter from this route."));
         }
         Map<String, Object> invocationArgs = new LinkedHashMap<>(operation.getNormalizedArgs());
 
@@ -170,7 +185,17 @@ final class ShortcutFilters implements GatewayFilterNames {
             invocationArgs.clear();
             invocationArgs.put(parameter.getName(), config);
         }
-        var invoker = new ReflectiveOperationInvoker(operation, new ConversionServiceParameterValueMapper());
+        var mapper = new ConversionServiceParameterValueMapper();
+        if (!invoke) {
+            operation.getParameters().forEach(parameter -> {
+                Object value = invocationArgs.get(parameter.getName());
+                if (value != null) {
+                    mapper.mapParameterValue(parameter, value);
+                }
+            });
+            return null;
+        }
+        var invoker = new ReflectiveOperationInvoker(operation, mapper);
         HandlerFilterFunction<ServerResponse, ServerResponse> result = invoker.invoke(
                 new InvocationContext(invocationArgs,
                 new OperationArgumentResolver() {

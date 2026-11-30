@@ -122,7 +122,7 @@ class GatewaySecurityParityTest extends TopolithPlacementTest {
         assertEquals(SEEN.get(Mode.LOOPBACK), SEEN.get(Mode.INTERNAL));
     }
 
-    private record ServerObservation(String name, Map<String, String> tags) { }
+    record ServerObservation(String name, Map<String, String> tags) { }
     private record Result(int status, List<String> decisions, List<ServerObservation> observations) { }
 
     static class State implements ObservationHandler<ServerRequestObservationContext> {

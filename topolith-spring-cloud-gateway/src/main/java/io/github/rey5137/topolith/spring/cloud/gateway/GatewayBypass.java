@@ -10,6 +10,7 @@ import java.util.Enumeration;
 import java.util.List;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.DispatcherServletMapping;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
@@ -22,8 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.server.RequestPath;
 import org.springframework.web.filter.GenericFilterBean;
+import org.springframework.web.util.ServletRequestPathUtils;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 
@@ -33,6 +34,7 @@ final class GatewayBypass extends GenericFilterBean {
 
     private final byte[] key;
     private final List<PathPattern> sources;
+    private final DispatcherServletMapping.Resolver dispatcher = new DispatcherServletMapping.Resolver();
 
     GatewayBypass(List<GatewayRoute> routes) {
         byte[] bytes = new byte[32];
@@ -73,8 +75,18 @@ final class GatewayBypass extends GenericFilterBean {
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
         HttpServletRequest http = (HttpServletRequest) request;
-        if (http.getDispatcherType() == DispatcherType.REQUEST) {
-            var path = RequestPath.parse(http.getRequestURI(), http.getContextPath()).pathWithinApplication();
+        // Only the dispatcher servlet reaches the sources: another servlet's paths are no source paths. Without its
+        // configured path every mapped request is gated, as before, so a renamed servlet is never left open.
+        if (http.getDispatcherType() == DispatcherType.REQUEST
+                && (dispatcher.prefix(http) != null || dispatcher.fallback() && http.getHttpServletMapping() != null)) {
+            // Within the dispatcher servlet path, as Spring MVC and Spring Security parse it (D-165).
+            // An already parsed path stays as it is; a path parsed here is cleared again.
+            boolean cached = ServletRequestPathUtils.hasParsedRequestPath(http);
+            var path = (cached ? ServletRequestPathUtils.getParsedRequestPath(http)
+                    : ServletRequestPathUtils.parseAndCache(http)).pathWithinApplication();
+            if (!cached) {
+                ServletRequestPathUtils.clearParsedRequestPath(http);
+            }
             String header = http.getHeader(HEADER);
             if (sources.stream().anyMatch(source -> source.matches(path))
                     && !MessageDigest.isEqual(key,

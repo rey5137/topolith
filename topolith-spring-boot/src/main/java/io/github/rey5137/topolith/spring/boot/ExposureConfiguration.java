@@ -2,14 +2,21 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.contract.Audience;
+import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +28,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
@@ -41,7 +49,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 class ExposureConfiguration implements WebMvcConfigurer {
     private final Topology topology;
     private final Set<String> exposed;
-    private final java.util.Map<String, String> audiences;
+    private final Map<String, String> audiences;
     private final ContextRoute context;
     private final ListedContractRoutes routes;
     private final UnauthenticatedRelay relayWarning;
@@ -80,7 +88,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
                     HandlerClassification classification = routes.classification(method);
                     if (classification != null && classification.kind() == HandlerClassification.Kind.AUDIENCE) {
                         Object matched = request.getAttribute(
-                                org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+                                HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
                         String path = matched == null ? "" : matched.toString();
                         audiences.forEach((name, prefix) -> {
                             String base = AudienceSettings.stripSlash(prefix);
@@ -176,19 +184,34 @@ class ExposureConfiguration implements WebMvcConfigurer {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     static class AudienceSecurityMatcher {
         @Bean
-        static org.springframework.beans.factory.config.BeanFactoryPostProcessor topolithAudienceMatchers() {
+        static BeanFactoryPostProcessor topolithAudienceMatchers() {
             return factory -> {
                 var resolution = factory.getBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class);
-                var registry = (org.springframework.beans.factory.support.BeanDefinitionRegistry) factory;
+                var registry = (BeanDefinitionRegistry) factory;
                 resolution.audiences().forEach((name, path) -> {
                     String beanName = "topolithAudienceRequestMatcher." + name;
                     if (registry.containsBeanDefinition(beanName)) {
                         return;
                     }
-                    var definition = new org.springframework.beans.factory.support.RootBeanDefinition(
-                            AudienceRequestMatcher.class);
+                    var definition = new RootBeanDefinition(AudienceRequestMatcher.class);
                     definition.getConstructorArgumentValues().addIndexedArgumentValue(0, name);
                     definition.getConstructorArgumentValues().addIndexedArgumentValue(1, path);
+                    registry.registerBeanDefinition(beanName, definition);
+                });
+                // one matcher per audience that serves a module: none for a disabled gateway or all-none modules (INV-2)
+                Map<String, List<String>> clients = new TreeMap<>();
+                resolution.gatewayRoutes().stream().filter(GatewayRoute::served).forEach(route ->
+                        clients.computeIfAbsent(route.audience(), key -> new ArrayList<>())
+                                .add(route.clientPrefix()));
+                clients.forEach((name, prefixes) -> {
+                    String beanName = "topolithAudienceGatewayRequestMatcher." + name;
+                    if (registry.containsBeanDefinition(beanName)) {
+                        return;
+                    }
+                    var definition = new RootBeanDefinition(AudienceRequestMatcher.class);
+                    definition.getConstructorArgumentValues().addIndexedArgumentValue(0, name);
+                    definition.getConstructorArgumentValues().addIndexedArgumentValue(1, List.copyOf(prefixes),
+                            "java.util.List");
                     registry.registerBeanDefinition(beanName, definition);
                 });
             };

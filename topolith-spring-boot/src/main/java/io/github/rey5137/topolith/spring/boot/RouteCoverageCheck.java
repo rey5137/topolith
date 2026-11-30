@@ -85,6 +85,9 @@ final class RouteCoverageCheck implements SmartInitializingSingleton {
                 && beanFactory.containsBean("requestMappingHandlerMapping")) {
             HandlerClassificationCheck.check(beanFactory, resolution, handlers, registered, this::owned, found);
         }
+        if (servlet) {
+            GatewayShadowCheck.check(beanFactory, resolution, registered, found);
+        }
         for (String id : servlet ? resolution.exposed() : Set.<String>of()) {
             ClassLoader loader = beanFactory instanceof ConfigurableListableBeanFactory configurable
                     ? configurable.getBeanClassLoader() : ClassUtils.getDefaultClassLoader();

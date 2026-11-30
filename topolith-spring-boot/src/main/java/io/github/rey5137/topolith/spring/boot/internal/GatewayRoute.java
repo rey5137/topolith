@@ -30,6 +30,7 @@ public record GatewayRoute(String audience, String module, Mode mode, String cli
     public GatewayRoute(String audience, String module, Mode mode, String clientPrefix, String sourcePrefix) {
         this(audience, module, mode, clientPrefix, sourcePrefix, List.of(), List.of(), DEFAULT_MAX_BODY_SIZE);
     }
+
     /** Whether the module has a target: every mode but {@code none}. */
     public boolean served() {
         return mode != Mode.NONE;

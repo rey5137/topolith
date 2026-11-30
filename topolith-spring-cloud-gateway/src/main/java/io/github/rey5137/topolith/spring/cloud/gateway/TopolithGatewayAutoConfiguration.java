@@ -87,6 +87,7 @@ public class TopolithGatewayAutoConfiguration {
     RouterFunction<ServerResponse> topolithGatewayRoutes(GatewayTargets targets, HttpGatewayTarget http,
             InternalGatewayTarget internal, ShortcutFilters filters) {
         return new TopolithGatewayRoutes(targets.routes(),
-                Map.of(Mode.INTERNAL, internal, Mode.LOOPBACK, http, Mode.EXTERNAL, http), filters::resolve);
+                Map.of(Mode.INTERNAL, internal, Mode.LOOPBACK, http, Mode.EXTERNAL, http), filters::resolve,
+                filters::validate);
     }
 }

@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +35,7 @@ final class AudienceRoutes {
             boolean contract = HandlerClassificationCheck.isContract(handler, owner, resolution, loader);
             if (annotation != null && annotation.value().length > 0 && !contract) {
                 routes.classify(handler, new HandlerClassification(HandlerClassification.Kind.AUDIENCE, owner,
-                        Set.copyOf(java.util.Arrays.asList(annotation.value()))));
+                        Set.copyOf(Arrays.asList(annotation.value()))));
                 audience.add(entry);
                 coverage.unexposed(handler);
                 mapping.unregisterMapping(entry.getKey());

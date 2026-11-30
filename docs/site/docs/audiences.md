@@ -61,7 +61,7 @@ topolith:
 
 A gateway host adds `topolith-spring-cloud-gateway`, `spring-cloud-starter-gateway-server-webmvc` and
 `spring-boot-starter-restclient`, using the [platform BOM](guide/configuration.md). This is a servlet gateway;
-reactive hosts cannot enable it (TL0028). A missing dependency fails with TL0056. No configuration for another
+reactive hosts cannot enable it (TL0028), nor list an audience that an internal or loopback module declares. A missing dependency fails with TL0056. No configuration for another
 kind of gateway is generated.
 
 Enable each gateway with `gateway.enabled=true`. Its `gateway.path` defaults to the audience source path;
@@ -79,6 +79,11 @@ For each declaring module, the gateway rewrites the client prefix to the resolve
 | `external` | The module's `remote.url` or LoadBalancer `remote.service-id`, with its connect/read timeouts. |
 | `none` | No gateway route; actuator reports the module as not served. |
 
+An `external` module's provider host runs the module `internal`, with the same audience listed at the same path as the
+gateway host (`topolith.audiences.<a>.path`), since the route sends to `<remote.url><audience path>/<module id>/...`.
+The provider needs no gateway and no loopback key. A different path answers 404. The provider sees its own authority as
+`Host`, not the client's.
+
 HTTP targets follow no redirects. Timeouts answer 504, other transport failures 502, and no service instance 503.
 Contract-client retries and circuit breakers do not apply to gateway routes; configure gateway filters when needed.
 Audiences have separate routes, filters and security chains, sharing the server port, forwarded-header strategy,
@@ -90,8 +95,8 @@ SCG settings and rate-limiter backing store. Audience settings are fixed at refr
 list order: audience list first, then module list. YAML lists preserve shortcuts containing commas. Custom filters
 can be registered through SCG's `SimpleFilterSupplier`; compile multi-argument shortcuts with `-parameters`.
 Body filters that take functions need an adopter-supplied named filter. An unresolved or ambiguous name fails with
-TL0057. Internal targets reject built-ins that choose the outbound URL (`Uri`, `RequestHeaderToRequestUri`) with
-TL0058.
+TL0057, even when every module declaring the audience is `none`. Built-ins that choose the outbound URL (`Uri`, `RequestHeaderToRequestUri`) fail startup with TL0058 on every
+gateway route, because Topolith's target decides the hop in every placement.
 
 `gateway.max-body-size` is a nonnegative data size, default **256KB (256 KiB)**. It bounds bodies buffered by filters,
 including chunked bodies: an oversized request answers 413 and an oversized response 502 before the filter sees it.
@@ -107,12 +112,20 @@ placement difference: an internal forward preserves a custom `Host`, while the H
 
 Direct client requests to a gatewayed audience's source paths answer 404. Internal dispatches and keyed loopback
 hops can reach those handlers. The per-start loopback key is private to the host, client key headers are stripped,
-and the key is never an external-host trust mechanism. A host serving an audience without gatewaying it accepts
+and the key is never an external-host trust mechanism. A non-root `spring.mvc.servlet.path` works for gateways: the
+client path, the source path and the 404 gate are all resolved within it. A host serving an audience without gatewaying it accepts
 direct audience requests.
 
 For proxied hosts, pass the client's `Authorization` header through and validate the token as an OAuth2 resource
 server at each host, protecting routes with its `AudienceRequestMatcher`. Each matcher exposes its audience name;
-select the matching bean for each security chain. SCG `TokenRelay` sends the gateway's OAuth2-client token instead.
+select the matching bean for each security chain. On the gateway host, the bean
+`topolithAudienceGatewayRequestMatcher.<audience>` matches every served client prefix of that audience, including a
+`gateway.modules.<id>.path` override, so the gateway chain passes it to `securityMatcher` and needs no hand-copied prefixes; the downstream host uses
+`topolithAudienceRequestMatcher.<audience>` for the source path. Both match within `spring.mvc.servlet.path`.
+
+A host route, another `RouterFunction` or an SCG route under a served client prefix fails startup with TL0053, since
+the gateway would shadow it or race it. That includes a pattern that can match there, such as `/api/mobile/{id}` or
+`/api/**` for a client prefix `/api/mobile/order`, and a host catch-all `/**`. SCG `TokenRelay` sends the gateway's OAuth2-client token instead.
 Mutual TLS and network policy remain host choices; Topolith supplies no gateway-signed cross-host identity header.
 The sample echoes a demonstration token to prove header pass-through; it does not configure token validation.
 
@@ -140,5 +153,5 @@ optional gateway module, source paths remain available. Existing module and refr
 
 The [diagnostic catalog](diagnostics.md) covers TL0049–TL0062: contract/audience mixing (TL0049), declarations
 (TL0050), mixed exception advice (TL0051), listing (TL0052), paths (TL0053), reserved source keys (TL0054), stray module
-overrides (TL0055), dependencies (TL0056), filter resolution (TL0057), internal filter support (TL0058), security
+overrides (TL0055), dependencies (TL0056), filter resolution (TL0057), filter support (TL0058), security
 dispatchers (TL0059), descriptor agreement (TL0060), missing failure advice (TL0061), and async handlers (TL0062).

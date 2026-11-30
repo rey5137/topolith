@@ -68,7 +68,8 @@ final class TopologyResolver {
             List<String> versionWarnings, Map<String, Set<String>> contracts, Set<String> exposed,
             Map<String, String> apiVersions, Map<String, String> hostApiVersions,
             Map<String, Map<String, String>> httpInterfaces, Map<String, Set<String>> idempotent,
-            Map<String, Set<String>> listed, Map<String, String> audiences, List<GatewayRoute> gatewayRoutes)
+            Map<String, Set<String>> listed, Map<String, String> audiences, List<GatewayRoute> gatewayRoutes,
+            Set<String> mappedAudiences)
             implements ListedContracts {
         @Override
         public Optional<String> definitionOwner(BeanDefinition definition) {
@@ -204,9 +205,13 @@ final class TopologyResolver {
         Map<String, Set<String>> listed = new TreeMap<>();
         found.modules().stream().filter(module -> topology.internal().contains(module.id()))
                 .forEach(module -> listed.put(module.id(), ModuleDeclarations.listed(classLoader, module)));
+        // the listed audiences an internal or loopback module declares: this host would map them, MVC only (D-167)
+        Set<String> mapped = new TreeSet<>();
+        found.modules().stream().filter(module -> topology.internal().contains(module.id()))
+                .forEach(module -> module.audiences().stream().filter(audiences::containsKey).forEach(mapped::add));
         return new Resolution(topology, found.importOwners(), found.rootOwners(), List.copyOf(warnings), contracts,
                 Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions), mappings, idempotent,
-                Map.copyOf(listed), audiences, gatewayRoutes);
+                Map.copyOf(listed), audiences, gatewayRoutes, mapped);
     }
 
     /**

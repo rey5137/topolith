@@ -173,6 +173,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-161 | **Two-placement servlet test base (R-TEST-05)** | See D-161 below; amends D-80 | M9.8 sub-step 2 |
 | D-162 | **JDK HTTP client custom Host difference (R-AUD-05)** | See D-162 below | M9.8 sub-step 2 |
 | D-163 | **Once-per-request filter markers belong to a target hop (R-AUD-05)** | See D-163 below | M9.8 sub-step 3 |
+| D-164 | **Audience actuator table (R-VAL-05, AC-AUD-25)** | See D-164 below; extends D-35 | M9.9 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -227,6 +228,15 @@ AC-AUD-21 runs one shared once-per-request security filter in separate gateway a
 depend on its result, and compares allowed, target-denied, gateway-denied and failed-handler decisions, including all
 low-cardinality `http.server.requests` tags in both placements. The target dispatch is `FORWARD` internally and
 `REQUEST` on loopback; the gateway's active marker survives successful, denied and failed target hops.
+
+### D-164 — Audience actuator table (M9.9)
+
+The additive top-level `audiences` object is keyed by audience name. Each entry has `path` and, for an enabled
+gateway, `modules` keyed by module id, containing `served`, `clientPrefix`, `sourcePrefix`, `target` and `filters`.
+Targets are `in-process`, `loopback`, a credential-stripped URL, `lb://<service-id>`, or `not served`. Filters contain
+resolved operation names, audience list then module list, without arguments. Unserved modules have an empty list.
+Without listed audiences the object is empty; without the optional gateway module source paths remain available.
+The gateway module supplies resolved names through an internal boot type, preserving INV-7 (AC-AUD-25).
 
 ### D-49 — Separate HTTP interface (M2.5)
 
@@ -878,7 +888,7 @@ internal module descriptor or remote provider. It neither fails startup nor chan
 The optional, read-only `topolith` actuator endpoint reads the cached topology and returns a `modules` object keyed
 by module id, sorted by id, each containing a `mode` field. It is conditional on actuator and endpoint availability.
 The fields `restartPending`, `requestedMode`, `reasons` and `refresh` were added later; see D-50. The `refresh.message`
-has any `user:password@` removed from URLs it contains.
+has any `user:password@` removed from URLs it contains. The additive `audiences` section is specified in D-164.
 
 ### D-36 — Unregistered repositories fail startup (M1 gate)
 

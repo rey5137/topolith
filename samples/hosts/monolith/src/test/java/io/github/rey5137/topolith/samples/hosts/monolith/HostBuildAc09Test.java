@@ -43,7 +43,7 @@ class HostBuildAc09Test {
                 XPATH.evaluate("//plugin[artifactId='spring-boot-maven-plugin']/version", hosts),
                 "spring-boot-maven-plugin version in " + HOSTS_POM);
 
-        for (String host : List.of("monolith", "hybrid", "payment-host")) {
+        for (String host : List.of("monolith", "hybrid", "payment-host", "gateway")) {
             Path pom = BASEDIR.resolve("../" + host + "/pom.xml").normalize();
             Document document = parse(pom);
             assertEquals("topolith-sample-hosts", XPATH.evaluate("/project/parent/artifactId", document),

@@ -140,3 +140,25 @@ topolith:
       expose:
         enabled: true
 ```
+
+## Audience and gateway properties
+
+These keys are **`@Incubating`**, fixed at context refresh and at build time for AOT. Each `<a>` names a declared
+audience. See [gateway audiences](../audiences.md) for routing, security and complete examples.
+
+| Property | Type | Default | Invalid |
+|---|---|---|---|
+| `topolith.audiences.<a>.path` | Literal path | required | `TL0052`, `TL0053` |
+| `topolith.audiences.<a>.modules.<id>.path` | Reserved | — | `TL0054` |
+| `topolith.audiences.<a>.gateway.enabled` | boolean | `false` | `TL0052`, `TL0056` |
+| `topolith.audiences.<a>.gateway.path` | Literal path | audience `path` | `TL0053` |
+| `topolith.audiences.<a>.gateway.modules.<id>.path` | Literal path | `<gateway.path>/<id>` | `TL0053`, `TL0055` |
+| `topolith.audiences.<a>.gateway.filters` | List of shortcuts | empty | `TL0057`, `TL0058` |
+| `topolith.audiences.<a>.gateway.modules.<id>.filters` | List of shortcuts | empty | `TL0055`, `TL0057`, `TL0058` |
+| `topolith.audiences.<a>.gateway.max-body-size` | Nonnegative data size | `256KB` | `TL0052` |
+
+Audience filters run before module filters, in each list's order. `max-body-size` limits filter-buffered bodies;
+oversized requests answer 413, oversized responses 502. Disabled gateways ignore their other gateway keys.
+Source prefixes always include the module id; module source-path overrides are reserved. Gateway client prefixes
+must not overlap one another, local source paths or contract prefixes. Gateway routes use the module's configured
+remote endpoint/timeouts or loopback faults, independently of contract retries and circuit breakers.

@@ -249,6 +249,7 @@
                                 <excludeArtifact>sample-monolith</excludeArtifact>
                                 <excludeArtifact>sample-hybrid</excludeArtifact>
                                 <excludeArtifact>sample-payment-host</excludeArtifact>
+                                <excludeArtifact>sample-gateway</excludeArtifact>
                             </excludeArtifacts>
                         </configuration>
                     </plugin>

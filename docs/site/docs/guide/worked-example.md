@@ -34,7 +34,8 @@ samples/
 └── hosts/
     ├── monolith/          user internal, payment internal
     ├── hybrid/            user internal, payment external
-    └── payment-host/      payment internal, user none
+    ├── payment-host/      payment internal, user none
+    └── gateway/           user loopback, payment internal; mobile and partner audiences
 ```
 
 `user-module` depends on `payment-api`, never on `payment-module`. That one rule is what lets a host leave the payment
@@ -355,6 +356,9 @@ topolith:
 | `hybrid` | user-module, payment-api | internal, exposed | external, `localhost:8081` | 200, charge over HTTP | 404 |
 | `payment-service` | payment-module | absent | internal, exposed | 404 | 200 |
 | `payment-host` | user-module, payment-module | none | internal | 404 | 404 |
+| `gateway` | user-module, payment-module | loopback | internal | 404 | 404 |
+
+The [gateway sample](../audiences.md) serves the `mobile` and `partner` audiences at their gateway client paths.
 
 ## 5. Run It and Watch the Calls
 

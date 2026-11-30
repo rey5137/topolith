@@ -160,7 +160,8 @@ class TopologyStatusTest {
                     .run(context -> {
                         assertNull(context.getStartupFailure());
                         TopolithEndpoint endpoint = context.getBean(TopolithEndpoint.class);
-                        assertEquals(Map.of("restartPending", false, "modules", Map.of("payment", Map.of("mode", "none"),
+                        assertEquals(Map.of("audiences", Map.of(), "restartPending", false, "modules",
+                                Map.of("payment", Map.of("mode", "none"),
                                 "user", Map.of("mode", "internal"))), endpoint.modules());
                         assertEquals(List.of("payment", "user"), ((Map<?, ?>) endpoint.modules().get("modules"))
                                 .keySet().stream().toList());

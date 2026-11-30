@@ -1,0 +1,31 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:gateway;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+management:
+  endpoints:
+    web:
+      exposure:
+        include: topolith
+# snippet:start gateway-audiences
+topolith:
+  modules:
+    user:
+      mode: loopback
+    payment:
+      mode: internal
+  audiences:
+    mobile:
+      path: /source/mobile
+      gateway:
+        enabled: true
+        path: /api/mobile
+        filters:
+          - AddResponseHeader=X-Audience, mobile
+    partner:
+      path: /source/partner
+      gateway:
+        enabled: true
+        path: /api/partner
+        filters:
+          - AddResponseHeader=X-Audience, partner
+# snippet:end gateway-audiences

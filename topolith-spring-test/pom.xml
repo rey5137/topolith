@@ -26,6 +26,11 @@
             <artifactId>spring-test</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-params</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
             <optional>true</optional>
@@ -89,12 +94,6 @@
         <dependency>
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.github.rey5137</groupId>
-            <artifactId>topolith-spring-cloud-gateway</artifactId>
-            <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- Only to compile the AC-BUILD-19 fixtures: surefire keeps it off the test class path (below), so its

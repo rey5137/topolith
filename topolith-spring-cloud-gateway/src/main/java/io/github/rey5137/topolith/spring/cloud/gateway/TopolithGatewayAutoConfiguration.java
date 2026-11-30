@@ -41,11 +41,18 @@ import org.springframework.web.servlet.function.ServerResponse;
 @ConditionalOnBean(GatewayTargets.class)
 public class TopolithGatewayAutoConfiguration {
     @Bean
+    GatewayBypass.Registration topolithGatewayBypass(GatewayTargets targets) {
+        return new GatewayBypass.Registration(targets.routes());
+    }
+
+    @Bean
     HttpGatewayTarget topolithGatewayHttpTarget(GatewayTargets targets,
             ObjectProvider<HttpHeadersFilter.RequestHttpHeadersFilter> requestFilters,
             ObjectProvider<HttpHeadersFilter.ResponseHttpHeadersFilter> responseFilters,
-            GatewayMvcProperties properties, ObjectProvider<LoadBalancerClient> balancer) {
-        return new HttpGatewayTarget(targets, requestFilters, responseFilters, properties, balancer);
+            GatewayMvcProperties properties, ObjectProvider<LoadBalancerClient> balancer,
+            GatewayBypass.Registration topolithGatewayBypass) {
+        return new HttpGatewayTarget(targets, requestFilters, responseFilters, properties, balancer,
+                topolithGatewayBypass.filter());
     }
 
     /**

@@ -160,8 +160,9 @@ Implements INV-6, P-2, D-55, D-74, D-79 and D-119.
 
 A parity test is one test class run against a module in `internal`, `loopback` and `external` mode. In 0.1.0 the matrix
 is a shared abstract test class with one concrete subclass per mode, each selecting the mode through R-TEST-01's helper
-or its host's configuration; `topolith-spring-test` adds no matrix runner (D-80). The internal run enables the by-value
-proxy for the module under test (R-TEST-04), the loopback run uses a listening server (`RANDOM_PORT`, R-MODE-06), and
+or its host's configuration (D-80, amended by D-161 for the two-placement servlet helper). The internal run enables
+the by-value proxy for the module under test (R-TEST-04), the loopback run uses a listening server
+(`RANDOM_PORT`, R-MODE-06), and
 the external run reaches a real provider or a `TopolithMockServer`. The samples run the shared payment tests of
 `samples/payment-tests` (R-TEST-03) as the matrix: the monolith host with payment internal under the by-value proxy and
 again with payment loopback, and the hybrid host with payment external against the payment service. The matrix checks
@@ -173,8 +174,22 @@ across modes: the `topolith.module.call` observation (R-EXT-11), the listed MDC 
 (R-EXT-12), the provider's `Authentication` by principal name and authorities with token relay (R-EXT-13, D-94), and
 `@Idempotent` retry and circuit-breaker exception survival (R-EXT-14, R-EXT-15, D-101 through D-103). Event parity
 in loopback follows D-120 when events land.
-Implements INV-6, P-2, D-74, D-80, D-85, D-87, D-91, D-94 and D-101 through D-103.
 
+For audience placement parity (R-AUD-05), extend the `@Incubating` abstract `TopolithPlacementTest` and name the
+module in its constructor, for example `PaymentParityTest() { super("payment"); }`. Its inherited JUnit 6
+`@ParameterizedClass` runs every test method once with `internal` and once with `loopback`. Call
+`withPlacement(WebApplicationContextRunner)` for each test's context, then `run(...)`; supply a listening servlet
+server on port zero and the host's other explicit module selections. `placement()` exposes the current `Mode`.
+The helper uses R-TEST-01's mode properties, clears stale remote URL/service-id settings for loopback, and leaves
+other modules' selections alone. The runner closes each context, including failed callbacks; no cached Spring test
+context or process-global mode is changed. Keep the test subclass outside the module's package (D-85). This helper
+requires JUnit Jupiter Params 6 and does not add a three-placement or external-provider runner (D-161).
+
+Implements INV-6, P-2, D-74, D-80, D-85, D-87, D-91, D-94 and D-101 through D-103, D-161.
+
+- AC-TEST-30 (M9.8): One class extending `TopolithPlacementTest` runs its same plain module-route test in internal
+  and loopback contexts, asserts each effective mode, reaches the route through a listening server, clears stale
+  loopback remote settings, and preserves another module's explicit selection. It requires no SCG dependency.
 - AC-TEST-14 (M5.5): The shared payment test cases pass with payment internal under the by-value proxy, loopback, and
   external against the payment service, and each run asserts that payment runs in the mode it names.
 - AC-TEST-19 (M5 gate): In a loopback context, a `@MockitoBean` and a `@MockitoSpyBean` of the module's contract in a test

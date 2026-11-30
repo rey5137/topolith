@@ -109,6 +109,7 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
             CapturedResponse captured =
                     new CapturedResponse(servlet.getServletContext().getResponseCharacterEncoding());
             try {
+                target.resetFilterMarkers();
                 Throwable failure = forward(dispatcher, target, captured);
                 if (servlet.isAsyncStarted()) {
                     servlet.getAsyncContext().complete();

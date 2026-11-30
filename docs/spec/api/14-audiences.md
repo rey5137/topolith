@@ -161,6 +161,11 @@ records one `http.server.requests` observation for the target hop, matching the 
 HTTP. `topolith-spring-test` supplies a helper running one test class with a module `internal` and `loopback`.
 Implements D-142 and D-156 to D-159.
 
+With the JDK HTTP client, `SetRequestHostHeader` and preservation of a custom `Host` are known placement
+differences: an internal forward retains the header, while the JDK client derives the HTTP hop's `Host` from its
+target URI. D-162 records this exception and AC-AUD-20 pins the distinct outputs; other filter-family comparisons
+remain equal. The servlet two-placement helper is R-TEST-05 / D-161.
+
 - AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers (through SCG's request
   header filters, as over HTTP) and body, and response body and headers through request and response filters and
   records exactly one `http.server.requests` observation for the target hop; a target failure or error gets the error
@@ -172,9 +177,10 @@ Implements D-142 and D-156 to D-159.
   before the dispatch.
 - AC-AUD-19 (M9.7): Excluding `FORWARD` with an internal gateway target fails with TL0059.
 - AC-AUD-20 (M9.8): Each built-in filter family has the same observable behaviour with internal and loopback targets,
-  using the two-placement test helper.
+  using the two-placement test helper. The JDK client custom `Host` difference is pinned explicitly (D-162).
 - AC-AUD-21 (M9.8): Security decisions and gateway and target server observations match across internal and loopback
-  placements, with one security decision on each target hop.
+  placements, with one security decision on each target hop. A shared once-per-request security filter runs on the
+  internal `FORWARD` even while its gateway invocation is active; the gateway's marker is restored afterward (D-163).
 - AC-AUD-27 (M9.7): An internal gateway route to an async-returning audience handler fails startup with TL0062; a
   non-gatewayed or loopback module with the same handler does not.
 - AC-AUD-28 (M9.7): Urlencoded form fields, rewritten by filters or not, reach the handler the same with internal and
@@ -188,7 +194,7 @@ every client request and permits its own keyed hop. The key never leaves the pro
 without gatewaying it accepts direct requests. For proxied hosts, the recommended setup passes through the client's
 `Authorization` and validates the token as an OAuth2 resource server at each host's `AudienceRequestMatcher`.
 SCG `TokenRelay` instead sends the gateway's OAuth2-client token. Mutual TLS or network policy is an adopter choice;
-Topolith supplies no gateway-signed cross-host header. Implements INV-8 and D-145.
+Topolith supplies no gateway-signed cross-host header. Implements INV-8, D-145 and D-160.
 
 - AC-AUD-22 (M9.8): Direct requests to gatewayed source paths return 404, internal and keyed loopback hops succeed,
   client-supplied key headers are stripped, and a fresh key is generated per start.

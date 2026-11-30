@@ -11,9 +11,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 
 /**
- * TL0028: exposure and the gateway are served by Spring MVC only, so an exposed or loopback module, or an enabled
- * gateway, on a reactive host fails startup (D-43, D-44, D-76, D-140). Imported only when a module is exposed or
- * loopback or a gateway is enabled. Eager, so lazy initialization cannot skip it.
+ * TL0028: exposure, audience routes and the gateway are served by Spring MVC only, so an exposed or loopback module,
+ * a listed audience an internal or loopback module declares, or an enabled gateway, on a reactive host fails startup
+ * (D-43, D-44, D-76, D-140, D-167). Imported only when one of them is present. Eager, so lazy initialization cannot skip it.
  */
 @Configuration(proxyBeanMethods = false)
 @Lazy(false)
@@ -25,6 +25,13 @@ class ReactiveExposureConfiguration {
                     + " are exposed or loopback, but this is a reactive (WebFlux) application and their routes need "
                     + "Spring MVC.", "Remove topolith.modules.<id>.expose.enabled, set a loopback module's mode to "
                     + "internal, or run the provider as a servlet application."));
+        }
+        if (!resolution.mappedAudiences().isEmpty()) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0028, "audience(s) "
+                    + resolution.mappedAudiences() + " are listed and declared by an internal or loopback module, but "
+                    + "this is a reactive (WebFlux) application and audience routes need Spring MVC.",
+                    "Remove topolith.audiences.<audience>.path, set the declaring modules' mode to none or external, "
+                    + "or run the host as a servlet application."));
         }
         Set<String> gateways = new TreeSet<>();
         resolution.gatewayRoutes().forEach(route -> gateways.add(route.audience()));

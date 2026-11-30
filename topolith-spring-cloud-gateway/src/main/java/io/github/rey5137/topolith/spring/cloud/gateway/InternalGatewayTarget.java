@@ -99,7 +99,8 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
                 return ServerResponse.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).build();
             }
             HttpServletRequest servlet = request.servletRequest();
-            String path = HttpGatewayTarget.sourcePath(request, route, prefix);
+            String path = HttpGatewayTarget.servletPrefix(request)
+                    + HttpGatewayTarget.sourcePath(request, route, prefix);
             RequestDispatcher dispatcher = servlet.getRequestDispatcher(path);
             if (dispatcher == null) {
                 return ServerResponse.status(HttpStatus.BAD_REQUEST).build(); // a path no container accepts

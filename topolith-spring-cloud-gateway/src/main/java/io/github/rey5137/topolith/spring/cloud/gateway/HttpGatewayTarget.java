@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.DispatcherServletMapping;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayTargets;
 import io.github.rey5137.topolith.spring.boot.internal.Outcomes;
@@ -111,17 +112,23 @@ final class HttpGatewayTarget implements GatewayTarget, ApplicationListener<Cont
     }
 
     /**
-     * The raw path within the application that {@code request} reaches at the target: the route's source prefix and
-     * the rest after the client prefix. A path a filter rewrote is kept whole.
+     * The raw path within the dispatcher servlet that {@code request} reaches at the target: the route's source
+     * prefix and the rest after the client prefix. The servlet path ({@code spring.mvc.servlet.path}) is no part of
+     * it, as Spring MVC parses the path (D-165). A path a filter rewrote is kept whole.
      */
     static String sourcePath(ServerRequest request, GatewayRoute route, PathContainer prefix) {
         String original = request.servletRequest().getRequestURI();
-        String contextPath = request.servletRequest().getContextPath();
         String rawPath = request.uri().getRawPath();
-        String withinApplication = !contextPath.isEmpty() && rawPath.startsWith(contextPath + "/")
-                ? rawPath.substring(contextPath.length()) : rawPath;
-        PathContainer path = PathContainer.parsePath(withinApplication);
-        return route.sourcePrefix() + (rawPath.equals(original) ? rest(path, prefix) : withinApplication);
+        String base = request.servletRequest().getContextPath() + servletPrefix(request);
+        String withinServlet = !base.isEmpty() && rawPath.startsWith(base + "/")
+                ? rawPath.substring(base.length()) : rawPath;
+        PathContainer path = PathContainer.parsePath(withinServlet);
+        return route.sourcePrefix() + (rawPath.equals(original) ? rest(path, prefix) : withinServlet);
+    }
+
+    /** The dispatcher servlet's path prefix ({@code spring.mvc.servlet.path}), {@code ""} when it serves the root. */
+    static String servletPrefix(ServerRequest request) {
+        return DispatcherServletMapping.servletPath(request.servletRequest()); // the router runs only in the dispatcher
     }
 
     /**

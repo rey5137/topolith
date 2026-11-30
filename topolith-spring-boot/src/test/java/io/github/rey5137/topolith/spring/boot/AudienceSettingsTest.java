@@ -53,6 +53,25 @@ class AudienceSettingsTest {
         fails(TopolithCode.TL0053, "topolith.audiences.mobile.path=" + path);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/a/../b", "/a//b", "/a;x", "/a%2Fb", "/a b", "/a#b",
+            "/./a", "/caf\u00e9"})
+    void ac_aud_09_non_literal_segments_fail(String path) throws Exception {
+        fails(TopolithCode.TL0053, "topolith.audiences.mobile.path=" + path);
+    }
+
+    @Test
+    void ac_aud_09_pchar_segments_and_trailing_slashes_are_valid() throws Exception {
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            runner(loader).withPropertyValues("topolith.audiences.mobile.path=/a-b/c_d.e~",
+                    "topolith.audiences.partner.path=/p/q//").run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertEquals("/a-b/c_d.e~", context.getBean(TopologyResolver.Resolution.class)
+                                .audiences().get("mobile"));
+                    });
+        }
+    }
+
     @Test
     void ac_aud_09_equal_nested_and_contract_prefixes_fail() throws Exception {
         fails(TopolithCode.TL0053, "topolith.audiences.mobile.path=/api",

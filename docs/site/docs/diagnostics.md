@@ -41,7 +41,7 @@ keeps running.
 | `TL0009` | Service-id discovery needs a missing Cloud integration. | failure | Add `spring-cloud-starter-loadbalancer`. |
 | `TL0026` | An external module has no usable client: no spring-web or `spring-boot-starter-restclient`, a provided contract cannot be loaded, or it carries no `@HttpExchange`. | failure | Add `spring-boot-starter-restclient`; annotate the contract or map a separate HTTP interface. |
 | `TL0027` | A contract's exceptions cannot cross HTTP: a contract method declares a checked exception outside its module's API packages, or an exception class in its API packages is not public, lacks a public `(String)` or no-arg constructor, or has a `@ResponseStatus` that is not 4xx or 5xx. Raised in every topology. | failure | Declare checked exceptions in the module's API packages; ensure API exception classes are public, have a public constructor and a 4xx or 5xx status. |
-| `TL0028` | A module is exposed in a reactive (WebFlux) application, which has no exposure support; or a reactive host uses loopback or enables a gateway. | failure | Set `expose.enabled=false`, disable loopback or the gateway as applicable, or use a servlet application. |
+| `TL0028` | A module is exposed in a reactive (WebFlux) application, which has no exposure support; or a reactive host uses loopback, lists an audience an internal or loopback module declares, or enables a gateway. | failure | Set `expose.enabled=false`, disable loopback or the gateway as applicable, or use a servlet application. |
 | `TL0029` | A `final` handler class (`@Controller`, `@RestController`, `@RequestMapping`) provides an internal module's contract, whatever beans the host has; turning observation off does not avoid it. | failure | Make the class non-final. |
 | `TL0040` | A contract's idempotency declarations do not match or are invalid: the descriptor's `idempotent` set differs from the `@Idempotent` annotations on the loaded provided contracts (or the module and API descriptors disagree), a contract places `@Idempotent` on a `default` method or overloads a method name with conflicting `@Idempotent` annotations, or `@Idempotent` is placed on a separate `remote.http-interface` instead of the contract. | failure | Put `@Idempotent` on the contract interface or its abstract methods in the API package with consistent overloads, and rebuild the API and module artifacts with the processor. |
 | `TL0041` | Per-group retry or circuit breaker is configured (`remote.retry.max-attempts` above `1` or `remote.circuit-breaker.enabled=true`) without `topolith-spring-cloud`'s resilience configuration on the classpath and active (not excluded) or, for a circuit breaker, without exactly one `CircuitBreakerFactory` bean of a supported implementation (`Resilience4JCircuitBreakerFactory`). | failure | Add `topolith-spring-cloud` (and a single supported factory such as `spring-cloud-starter-circuitbreaker-resilience4j` when `remote.circuit-breaker.enabled=true`), or turn the setting off. |
@@ -73,16 +73,16 @@ keeps running.
 | `TL0050` | `@Audience` is misplaced or has an invalid name. | failure | Apply it to an owned handler, controller or handler package and use valid names. |
 | `TL0051` | A mixed controller declares `@ExceptionHandler`. | warning | Separate its audience error advice. |
 | `TL0052` | An audience key name is invalid or a listed audience is undeclared. | failure | Correct the name and declare it in a topology module, or remove it. |
-| `TL0053` | An audience path is missing, or an audience or gateway path is invalid or clashes. | failure | Set valid, non-overlapping paths. |
+| `TL0053` | An audience path is missing, or an audience or gateway path is invalid or clashes, including a host route under a served client prefix. | failure | Set valid, non-overlapping paths. |
 | `TL0054` | A reserved audience source-path key is set. | failure | Remove the reserved key. |
 | `TL0055` | Gateway module configuration is stray. | failure | Configure a served module declaring the audience. |
 | `TL0056` | Gateway dependencies are missing. | failure | Add the named gateway dependencies. |
 | `TL0057` | A gateway filter name cannot be resolved. | failure | Register or correct the filter. |
-| `TL0058` | A built-in filter is unsupported on an internal target. | failure | Change the filter or target. |
+| `TL0058` | A built-in filter that picks the target URL is on a gateway route. | failure | Remove the filter. |
 | `TL0059` | Security excludes `FORWARD` for an internal target. | failure | Include `FORWARD` in dispatcher types. |
 | `TL0060` | Descriptor audiences disagree with classes. | failure | Rebuild the module descriptor. |
 | `TL0061` | An audience route lacks a `ModuleUnavailableException` handler. | warning | Add applicable advice. |
-| `TL0062` | Async internal audience handler. | failure | Use a synchronous handler or HTTP target. |
+| `TL0062` | Async internal audience handler (also logged on the runtime 502). | failure | Use a synchronous handler or HTTP target. |
 
 ## Boundaries
 

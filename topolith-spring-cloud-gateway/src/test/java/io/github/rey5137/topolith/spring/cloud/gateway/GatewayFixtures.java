@@ -66,6 +66,20 @@ final class GatewayFixtures {
         }
     }
 
+    /** Adds the {@code plain} module, declaring no audience, with its {@code PlainController} beside its descriptor. */
+    static void plain(Path root) throws Exception {
+        module(root, "plain", Set.of());
+        Path source = Path.of(OrderController.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path relative = Path.of((FIXTURE + ".plain").replace('.', '/'));
+        try (var files = Files.walk(source.resolve(relative))) {
+            for (Path entry : files.filter(Files::isRegularFile).toList()) {
+                Path target = root.resolve(source.relativize(entry));
+                Files.createDirectories(target.getParent());
+                Files.copy(entry, target);
+            }
+        }
+    }
+
     private static void module(Path root, String id, Set<String> audiences) throws IOException {
         Path file = root.resolve("META-INF/topolith/modules/" + id + ".properties");
         Files.createDirectories(file.getParent());

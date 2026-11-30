@@ -168,12 +168,17 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-156 | **Amends D-142. `gateway.max-body-size` limits only bodies a filter buffers, in every placement: a request body is counted from the route's first filter until the target is entered, a response body from the target's answer until the filters return; a urlencoded `POST` body the container parses into parameters while a filter reads counts by its declared length, or without one its fields' encoded size; past it the request answers 413 and the response 502, and the over-limit failure is unchecked so SCG `Retry` does not retry it. The internal target streams the request body from the final servlet request, lazily, and captures the target's whole response, unlimited, in segmented buffers; it publishes that body as SCG's client-response stream and returns a `GatewayServerResponse` with mutable headers.** An invalid or negative value fails with TL0052 (R-AUD-05) | A cap only in-process breaks placement parity (G-5); streaming the response in-process would commit it before response filters, `Retry` or `CircuitBreaker` run, or need an async dispatch that bypasses the `FORWARD` security chain; the capture is sized by the module, not the client. Supersedes RFC 0003 §5's "keep streaming" for internal responses | M9.7; owner |
 | D-157 | **An audience handler of an internal module that an enabled gateway route reaches, returning `DeferredResult`, `Callable`, `CompletionStage`, `WebAsyncTask`, `ResponseBodyEmitter` (or `SseEmitter`), `StreamingResponseBody`, a reactive type or a `ResponseEntity` of one, or declared as a Kotlin `suspend` function, fails startup with TL0062 naming the handler and the route. At runtime an internal target whose handler started asynchronous processing completes it and answers 502.** A non-gatewayed or loopback module is not checked (R-AUD-05) | A forward returns before asynchronous processing ends, so the captured response would be empty; reactive types and `suspend` functions are asynchronous in Spring MVC the same way | M9.7; owner |
 | D-158 | **The internal target's request headers are the final ones through SCG's request header filters, as SCG's proxy sends them to an HTTP target, the Host kept. Its parameters are those the HTTP target hop sees: the final query only while SCG's `FormFilter` bean is present, the body staying readable; otherwise the query plus the urlencoded fields of a `POST` body, parsed up to `server.tomcat.max-http-form-post-size` (oversized: 413). A `multipart/*` request to an internal target answers 415 and is logged. A target that sends an error or fails before committing gets the host's global error page (`server.error.path`) by an `ERROR` dispatch with the servlet error attributes, as Tomcat dispatches it after the HTTP hop, when an `ErrorPageRegistrar` registers error pages; without one the captured status stands, without Tomcat's error report body. Error pages registered per status or exception are not mirrored.** The internal target relies on Tomcat: its form size and its dispatcher-type request attributes (R-AUD-05) | Parity with the loopback hop, which SCG's proxy sends through its request header filters and whose container runs SCG's form filter and its error pages; Tomcat closes the response with `getWriter()` after every forward, so the writer's charset joins the Content-Type only once the writer is used before the commit; a multipart body cannot be parsed again from a consumed stream. SCG 5.1.0's form filter loses the last field value of a body `ModifyRequestBody` rewrote, in both placements, so tests pin cross-placement equality there | M9.7; owner |
-| D-159 | **TL0058 rejects on an internal route the built-in filters `Uri` and `RequestHeaderToRequestUri`; adopter filters are not checked.** Both set the URL SCG sends the request to, which an in-process target does not have (SCG's `lb` is no shortcut, so TL0057 already rejects it). Every other built-in family acts only on the `ServerRequest` or `ServerResponse` the internal target honours; the header, parameter, path, request and response body and `CircuitBreaker` families were run in both placements, and AC-AUD-20 (M9.8) runs every family (R-AUD-05) | No filter may silently do nothing in one placement (G-5) | M9.7; owner |
+| D-159 | **TL0058 rejects on every Topolith gateway route (D-166) the built-in filters `Uri` and `RequestHeaderToRequestUri`; adopter filters are not checked.** Both set the URL SCG sends the request to, which Topolith's target decides in every placement, so SCG's request-URL attribute is ignored (SCG's `lb` is no shortcut, so TL0057 already rejects it). Every other built-in family acts only on the `ServerRequest` or `ServerResponse` the internal target honours; the header, parameter, path, request and response body and `CircuitBreaker` families were run in both placements, and AC-AUD-20 (M9.8) runs every family (R-AUD-05) | No filter may silently do nothing in any placement (G-5); amended by D-166 | M9.7; owner |
 | D-160 | **Private loopback key and source-path gate (R-AUD-06)** | See D-160 below | M9.8 sub-step 1 |
 | D-161 | **Two-placement servlet test base (R-TEST-05)** | See D-161 below; amends D-80 | M9.8 sub-step 2 |
 | D-162 | **JDK HTTP client custom Host difference (R-AUD-05)** | See D-162 below | M9.8 sub-step 2 |
 | D-163 | **Once-per-request filter markers belong to a target hop (R-AUD-05)** | See D-163 below | M9.8 sub-step 3 |
 | D-164 | **Audience actuator table (R-VAL-05, AC-AUD-25)** | See D-164 below; extends D-35 | M9.9 |
+| D-165 | **Gateway paths resolve within the dispatcher servlet path (R-AUD-06)** | See D-165 below; extends D-82 | M9 gate; owner |
+| D-166 | **TL0058 on every Topolith gateway route (R-AUD-05)** | See D-166 below; amends D-159, D-162 | M9 gate; owner |
+| D-167 | **Audience routes are Spring MVC only (TL0028); audience filters resolve for `none` modules; literal path segments** | See D-167 below; amends D-139, TL0028 | M9 gate; owner |
+| D-168 | **A host route under a served gateway client prefix fails with TL0053** | See D-168 below; amends D-151 | M9 gate; owner |
+| D-169 | **Per-audience gateway request matcher, and servlet-path-safe matchers** | See D-169 below; extends D-139, D-165 | M9 gate; owner |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -193,7 +198,9 @@ in-process forwarding, loopback parity and token pass-through to external provid
 ### D-161 — Two-placement servlet test base (M9.8)
 
 `TopolithPlacementTest` is an `@Incubating` abstract base with inherited JUnit 6 `@ParameterizedClass` and
-`@EnumSource(INTERNAL, LOOPBACK)`. A subclass names one module in `super(id)` and uses `withPlacement(runner)`
+`@EnumSource(INTERNAL, LOOPBACK)` (`@ParameterizedClass` is experimental in JUnit; the base inherits that status
+under `@Incubating`). The helper does not enable the by-value proxy (R-TEST-04). Without junit-jupiter-params
+`withPlacement` throws an `IllegalStateException` naming it. A subclass names one module in `super(id)` and uses `withPlacement(runner)`
 to configure each test's `WebApplicationContextRunner`; `placement()` exposes the invocation's mode. This shares
 R-TEST-01's property selection and loopback remote-setting clearing without altering cached Spring test contexts.
 Every callback owns a fresh context that the runner closes. Other modules remain explicitly configured by the test.
@@ -214,7 +221,7 @@ differs from the target URI. This also applies to external HTTP targets. Topolit
 `jdk.httpclient.allowRestrictedHeaders` property or choose a different HTTP client to bypass that restriction.
 AC-AUD-20 pins the internal and loopback `SetRequestHostHeader` outputs explicitly; its other family comparisons
 retain equality. An adopter requiring a custom wire Host must configure an HTTP client that supports it. SCG's
-`Uri` remains a no-op on Topolith HTTP routes as well as failing internal startup with TL0058 (D-159).
+`Uri` and `RequestHeaderToRequestUri` fail startup with TL0058 on every Topolith gateway route (D-159, D-166).
 
 ### D-163 — Once-per-request filter markers belong to a target hop (M9.8)
 
@@ -237,6 +244,74 @@ Targets are `in-process`, `loopback`, a credential-stripped URL, `lb://<service-
 resolved operation names, audience list then module list, without arguments. Unserved modules have an empty list.
 Without listed audiences the object is empty; without the optional gateway module source paths remain available.
 The gateway module supplies resolved names through an internal boot type, preserving INV-7 (AC-AUD-25).
+
+### D-165 — Gateway paths resolve within the dispatcher servlet path (M9 gate)
+
+Gateway source rewriting, the internal dispatch and the bypass gate resolve a request's path within the dispatcher
+servlet path (`spring.mvc.servlet.path`) as Spring MVC and Spring Security parse it, so a non-root servlet path works for
+gateways as for contracts (D-82) and audience routes (R-AUD-02, R-AUD-05, R-AUD-06). The source path sent to a loopback
+target excludes the servlet path, which the loopback base URL already carries (D-82); the internal target dispatches to
+the servlet path followed by the source path, and the forwarded URI and headers carry both. The bypass gate matches
+source patterns on the path within the servlet path (AC-AUD-22). A path a filter rewrote that no longer starts with the
+client prefix is kept whole, as before; a rewritten path that carries the context and servlet path has them removed.
+
+### D-166 — TL0058 on every Topolith gateway route (M9 gate)
+
+TL0058 rejects `Uri` and `RequestHeaderToRequestUri` on every served Topolith gateway route, internal, loopback and
+external. Topolith's target decides the hop in every placement, so a filter that chooses the URL would be silently
+ignored. This amends D-159 (rejection was internal only) and D-162 (its last sentence recorded a no-op). Adopter filters
+are still not checked.
+
+### D-167 — Audience routes are Spring MVC only; audience filters and path segments checked (M9 gate)
+
+A reactive host that lists an audience (`topolith.audiences.<a>`) declared by an internal or loopback module fails with
+TL0028, since audience remapping is MVC only and the controllers would otherwise be mapped at their plain paths. This
+amends D-139 and the TL0028 row. A reactive host listing nothing, or only audiences of `none` or `external` modules,
+stays green; an exposed or loopback module's TL0028 message still comes first. `gateway.filters` of an enabled gateway
+audience are resolved (TL0057) even when every declaring module is `none`, and the result is discarded. Audience
+and gateway client paths need literal segments: each non-empty, an RFC 3986 `pchar` run without `%` or `;`, not `.` or
+`..`; trailing slashes stay tolerated. Violations are TL0053.
+
+### D-168 — A host route under a served client prefix fails TL0053 (M9 gate)
+
+Topolith's gateway `RouterFunction` is served by `RouterFunctionMapping` ahead of `RequestMappingHandlerMapping`, and
+ahead of or behind another `RouterFunction` by bean order, so a host route under a served client prefix would be
+silently shadowed or silently win (INV-4). Once every handler mapping exists (`RouteCoverageCheck`), TL0053 names both
+the route and the client prefix for: a `RequestMappingHandlerMapping` pattern; a `RouterFunction` bean other than
+Topolith's own `topolithGatewayRoutes` (predicate paths, nested paths joined), which includes SCG's property routes
+(`routes[*]`, `routes-map`, shortcut or expanded form) through its `gatewayCompositeRouterFunction` bean, reported once.
+A route is under a prefix when its leading literal segments (before the first `*`, `{` or `?`) equal or extend the
+prefix's, or when its pattern can match the prefix or a path below it (`PathPattern` against the prefix and
+`<prefix>/x`), so `/api/mobile/{id}`, `/api/**` and `/api/mobile/order*` clash with `/api/mobile/order`. A host
+catch-all (`/**`) or a client prefix of `/` therefore fails too. Not checked: Topolith's own mappings, which D-151
+already covers, namely audience handlers (the gateway's targets) and contract or listed routes under `/<id>`; actuator
+endpoints and static resources, which are not `RequestMappingHandlerMapping` entries; and routes built from custom
+predicates that do not expose a path. A plain, non-audience controller of an internal module is checked like a host
+controller, but D-44 leaves an unexposed module's plain handler unmapped and an exposed one lies under `/<id>`, so in
+practice only host routes and the other `RouterFunction`s can clash. Servlet hosts with a served gateway route only.
+
+### D-169 — Per-audience gateway request matcher; matchers within the servlet path (M9 gate)
+
+Per audience with a served gateway route, a `@Incubating` `AudienceRequestMatcher` bean
+`topolithAudienceGatewayRequestMatcher.<audience>` matches every served client prefix of that audience, including
+`gateway.modules.<id>.path` overrides, so a security chain protects the gateway hop with one matcher and a moved module
+cannot fall outside it. It reuses `AudienceRequestMatcher` through a second public constructor
+`(String audience, List<String> paths)`; no new class. No bean exists for a gateway that is not enabled or whose
+declaring modules are all `none` (INV-2), nor without Spring Security's web module or a servlet host. Registration is
+idempotent for AOT, like the source matcher. Both matchers now take the dispatcher servlet path (`spring.mvc.servlet.path`)
+as their base path, from the request's path mapping (D-165): before, a prefix was matched against the full path, so
+under a non-root servlet path the source matcher missed its own routes.
+
+Amendments in the gate. A request belongs to the dispatcher servlet by its configured path (Boot's
+`DispatcherServletPath`, read on the first request from the web application context, falling back to the servlet name
+`dispatcherServlet` only when none exists), not by name, so a renamed dispatcher keeps its matcher and gate: with a root
+path the mapping is the default or root one, otherwise a path mapping at that servlet path. A request another servlet
+serves (a path-mapped `/legacy/*`) or one without a mapping matches nothing, and the bypass gate (R-AUD-06) does not
+apply to it, since source routes exist only in the dispatcher; without the configured path the gate covers every mapped
+request. The `AudienceRequestMatcher` constructor rejects a null or empty path list. None routes are validated, not
+built: an audience's filters of a module in mode `none` are looked up, their arguments matched and converted (TL0057,
+TL0058), but no operation is invoked, so no circuit breaker or rate limiter is registered for a route never served; the
+audience's filters are checked once per audience. A factory that throws or returns null is caught only on a served route.
 
 ### D-49 — Separate HTTP interface (M2.5)
 

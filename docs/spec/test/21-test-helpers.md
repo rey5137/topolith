@@ -160,7 +160,8 @@ Implements INV-6, P-2, D-55, D-74, D-79 and D-119.
 
 A parity test is one test class run against a module in `internal`, `loopback` and `external` mode. In 0.1.0 the matrix
 is a shared abstract test class with one concrete subclass per mode, each selecting the mode through R-TEST-01's helper
-or its host's configuration (D-80, amended by D-161 for the two-placement servlet helper). The internal run enables
+or its host's configuration (D-80, amended by D-161 for the two-placement servlet helper, which does not enable the by-value proxy, so
+contract-call parity still needs the subclass matrix). The internal run enables
 the by-value proxy for the module under test (R-TEST-04), the loopback run uses a listening server
 (`RANDOM_PORT`, R-MODE-06), and
 the external run reaches a real provider or a `TopolithMockServer`. The samples run the shared payment tests of

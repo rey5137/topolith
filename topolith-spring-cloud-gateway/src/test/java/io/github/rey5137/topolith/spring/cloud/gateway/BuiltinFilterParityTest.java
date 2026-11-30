@@ -197,23 +197,12 @@ class BuiltinFilterParityTest extends TopolithPlacementTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"Uri=http://127.0.0.1:1/elsewhere", "RequestHeaderToRequestUri=X-Url"})
-    void ac_aud_20_target_selectors_fail_with_tl0058_internal_and_are_noops_over_http(String filter) throws Exception {
+    void ac_aud_20_target_selectors_fail_with_tl0058_in_both_placements(String filter) throws Exception {
         try (URLClassLoader loader = GatewayFixtures.loader(root, getClass().getClassLoader())) {
-            if (placement() == Mode.INTERNAL) {
-                new WebApplicationContextRunner().withClassLoader(loader)
-                        .withUserConfiguration(GatewayHost.class).withPropertyValues(properties(List.of(filter)))
-                        .withPropertyValues("topolith.modules.order.mode=internal")
-                        .run(context -> fails(context.getStartupFailure(), TopolithCode.TL0058, filter, "internal"));
-            } else {
-                serve(List.of(filter), context -> {
-                    int port = port(context);
-                    var response = send(port, request(port, "/api/mobile/order/parity")
-                            .header("X-Url", "http://127.0.0.1:1/elsewhere"));
-                    // Uri is also a no-op on HTTP routes: Topolith's declared target determines the hop (D-159).
-                    assertEquals(200, response.statusCode());
-                    assertEquals("payload", response.body());
-                });
-            }
+            withPlacement(new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                    .withClassLoader(loader).withUserConfiguration(GatewayHost.class)
+                    .withPropertyValues(properties(List.of(filter))))
+                    .run(context -> fails(context.getStartupFailure(), TopolithCode.TL0058, filter, "route"));
         }
     }
 
@@ -277,7 +266,7 @@ class BuiltinFilterParityTest extends TopolithPlacementTest {
         SEEN.forEach((name, variants) -> assertEquals(Set.of(Mode.INTERNAL, Mode.LOOPBACK), variants.keySet(), name));
     }
 
-    private static String[] properties(List<String> filters) {
+    static String[] properties(List<String> filters) {
         var properties = new ArrayList<>(List.of("server.port=0", "spring.liquibase.enabled=false",
                 "topolith.modules.user.mode=none", "topolith.modules.stock.mode=none",
                 "topolith.modules.ledger.mode=none",

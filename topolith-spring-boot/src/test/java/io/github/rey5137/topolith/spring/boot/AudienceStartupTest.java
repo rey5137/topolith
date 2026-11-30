@@ -29,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.assertj.AssertableWebApplicationContext;
 import org.springframework.boot.test.context.runner.ContextConsumer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -327,6 +328,39 @@ class AudienceStartupTest {
                 Files.copy(entry, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
         }
+    }
+
+    private void reactive(ContextConsumer<org.springframework.boot.test.context.assertj.AssertableReactiveWebApplicationContext> check,
+            String... properties) throws Exception {
+        descriptor("classification", Set.of("mobile"));
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new ReactiveWebApplicationContextRunner().withClassLoader(loader).withUserConfiguration(ErrorHost.class)
+                    .withPropertyValues("spring.liquibase.enabled=false", "spring.profiles.active=local",
+                            "topolith.modules.sample.mode=internal")
+                    .withPropertyValues(properties).run(check);
+        }
+    }
+
+    @Test
+    void ac_aud_26_a_listed_audience_of_an_internal_module_on_a_reactive_host_fails_with_tl0028() throws Exception {
+        reactive(context -> LoopbackTest.fails(context.getStartupFailure(), TopolithCode.TL0028, "mobile",
+                "audience routes need Spring MVC"), "topolith.audiences.mobile.path=/m");
+    }
+
+    @Test
+    void ac_aud_26_an_exposed_module_keeps_its_own_tl0028_message_before_the_audience_one() throws Exception {
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        reactive(context -> failure.set(context.getStartupFailure()), "topolith.audiences.mobile.path=/m",
+                "topolith.modules.sample.expose.enabled=true");
+        var thrown = LoopbackTest.fails(failure.get(), TopolithCode.TL0028, "are exposed or loopback");
+        assertFalse(thrown.getMessage().contains("audience routes"), thrown.getMessage());
+    }
+
+    @Test
+    void ac_aud_26_reactive_hosts_listing_no_mapped_audience_stay_green() throws Exception {
+        reactive(context -> assertNull(context.getStartupFailure()));
+        reactive(context -> assertNull(context.getStartupFailure()), "topolith.modules.sample.mode=none",
+                "topolith.audiences.mobile.path=/m");
     }
 
     private void classification(String profile, String mode, ContextConsumer<AssertableWebApplicationContext> check)

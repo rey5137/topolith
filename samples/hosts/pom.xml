@@ -15,6 +15,7 @@
         <module>monolith</module>
         <module>hybrid</module>
         <module>payment-host</module>
+        <module>gateway</module>
     </modules>
     <properties>
         <revision>0.1.0-SNAPSHOT</revision>

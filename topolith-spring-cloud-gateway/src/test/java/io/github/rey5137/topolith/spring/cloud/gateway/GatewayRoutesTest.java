@@ -65,6 +65,30 @@ class GatewayRoutesTest {
     }
 
     @Test
+    void ac_aud_25_endpoint_publishes_resolved_filters_in_execution_order() throws Exception {
+        serve(context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/actuator/topolith"));
+            assertEquals(200, response.statusCode());
+            var json = new tools.jackson.databind.json.JsonMapper().readTree(response.body());
+            var audience = json.path("audiences").path("mobile");
+            assertEquals("/mobile", audience.path("path").asText());
+            var modules = audience.path("modules");
+            assertEquals("loopback", modules.path("order").path("target").asText());
+            assertEquals("/api/mobile/order", modules.path("order").path("clientPrefix").asText());
+            assertEquals("/mobile/order", modules.path("order").path("sourcePrefix").asText());
+            assertEquals("[\"addRequestHeader\",\"setResponseHeader\"]",
+                    modules.path("order").path("filters").toString());
+            assertEquals("http://127.0.0.1:1", modules.path("user").path("target").asText());
+            assertFalse(modules.path("stock").path("served").asBoolean());
+            assertEquals("not served", modules.path("stock").path("target").asText());
+        }, "topolith.modules.user.remote.url=http://user:password@127.0.0.1:1",
+                "management.endpoints.web.exposure.include=topolith",
+                "topolith.audiences.mobile.gateway.filters[0]=AddRequestHeader=X-Audience, mobile",
+                "topolith.audiences.mobile.gateway.modules.order.filters[0]=SetResponseHeader=X-Module, order");
+    }
+
+    @Test
     void ac_aud_16_shortcuts_bind_zero_one_and_multiple_arguments_and_rewrite_path() throws Exception {
         serve(context -> {
             int port = port(context);

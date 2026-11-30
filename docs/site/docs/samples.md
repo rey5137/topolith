@@ -13,6 +13,7 @@ flowchart TB
         M["monolith<br/>user internal, payment internal"]
         Hy["hybrid<br/>user internal, payment external"]
         N["payment-host<br/>payment internal, user none"]
+        G["gateway<br/>user loopback, payment internal"]
     end
     U --> M
     P --> M
@@ -21,6 +22,8 @@ flowchart TB
     Hy -- "HTTP" --> PS["payment-service"]
     U --> N
     P --> N
+    U --> G
+    P --> G
     T["payment-tests<br/>shared test cases"] --> M
     T --> Hy
     T --> N
@@ -37,12 +40,38 @@ flowchart TB
 
 | Host | Modes | Purpose |
 |---|---|---|
+| `samples/hosts/gateway` | `user` loopback, `payment` internal | Two audience gateways with token pass-through. |
 | `samples/hosts/monolith` | `user` internal, `payment` internal | One process with both modules. |
 | `samples/hosts/hybrid` | `user` internal, `payment` external | `user` calls a separate `payment-service` over HTTP, by fixed URL or Consul. |
 | `samples/hosts/payment-host` | `payment` internal, `user` none | A deployable payment host; `user` leaves no beans, routes, tables or auto-configurations. |
 
 The hosts do not inherit Topolith's parent POM. They import only the platform BOM and enforce
 `dependencyConvergence` and `requireUpperBoundDeps`, as an outside adopter would.
+
+## Gateway host
+
+`samples/hosts/gateway` serves the user module's `mobile` and `partner` audiences through gateways at
+`/api/mobile/user/token` and `/api/partner/user/token`. User runs in loopback mode and payment runs internally.
+The source paths `/source/mobile/user/token` and `/source/partner/user/token` answer 404 to direct client requests.
+Each gateway has its own `X-Audience` response filter. See [gateway audiences](audiences.md) for the configuration.
+
+The sample echoes the incoming `Authorization` header unchanged to demonstrate token pass-through. After building,
+run the packaged host and send a demonstration token:
+
+```bash
+java -jar samples/hosts/gateway/target/sample-gateway-0.1.0-SNAPSHOT.jar
+curl -H 'Authorization: Bearer sample-client-token' http://localhost:8080/api/mobile/user/token
+curl -H 'Authorization: Bearer sample-client-token' http://localhost:8080/api/partner/user/token
+curl http://localhost:8080/actuator/topolith
+```
+
+Both token requests return `Bearer sample-client-token`; the actuator lists both audiences and the loopback target.
+The normal verification run needs no Docker for this host. Its tests repeat the token and table assertions with user
+internal, and check that user `none` leaves no audience handler or gateway route:
+
+```bash
+./mvnw -q verify -pl samples/hosts/gateway -am -Dsurefire.timeout=300
+```
 
 ## Shared tests
 

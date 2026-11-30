@@ -79,9 +79,13 @@ public class TopolithGatewayAutoConfiguration {
     }
 
     @Bean
+    ShortcutFilters topolithGatewayFilterNames(FilterBeanFactoryDiscoverer discoverer) {
+        return new ShortcutFilters(discoverer);
+    }
+
+    @Bean
     RouterFunction<ServerResponse> topolithGatewayRoutes(GatewayTargets targets, HttpGatewayTarget http,
-            InternalGatewayTarget internal, FilterBeanFactoryDiscoverer discoverer) {
-        ShortcutFilters filters = new ShortcutFilters(discoverer);
+            InternalGatewayTarget internal, ShortcutFilters filters) {
         return new TopolithGatewayRoutes(targets.routes(),
                 Map.of(Mode.INTERNAL, internal, Mode.LOOPBACK, http, Mode.EXTERNAL, http), filters::resolve);
     }

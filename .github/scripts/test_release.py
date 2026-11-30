@@ -106,6 +106,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual('false', central_cfg.find('m:autoPublish', POM_NS).text)
         excludes = [e.text for e in central_cfg.findall('m:excludeArtifacts/m:excludeArtifact', POM_NS)]
         self.assertIn('topolith-samples', excludes)
+        self.assertIn('sample-gateway', excludes)
 
         ci_text = CI_YML.read_text()
         self.assertIn('release-dry-run:', ci_text)

@@ -13,6 +13,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.GatewayFilterNames;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -39,7 +40,14 @@ import org.springframework.web.servlet.function.ServerResponse;
  * Resolves SCG MVC shortcuts using its public operation discovery and invocation classes (R-AUD-04), and rejects on an
  * internal route a built-in filter that cannot work in-process (TL0058, R-AUD-05).
  */
-final class ShortcutFilters {
+final class ShortcutFilters implements GatewayFilterNames {
+    private final Map<GatewayRoute, List<String>> names = new LinkedHashMap<>();
+
+    @Override
+    public List<String> names(GatewayRoute route) {
+        return List.copyOf(names.getOrDefault(route, List.of()));
+    }
+
     /**
      * The built-in filters an internal route rejects with TL0058 (D-159): each sets the URL SCG sends the request to,
      * which an in-process target does not have. Every other built-in family behaves the same in-process.
@@ -67,6 +75,7 @@ final class ShortcutFilters {
     }
 
     List<HandlerFilterFunction<ServerResponse, ServerResponse>> resolve(GatewayRoute route) {
+        names.put(route, new ArrayList<>());
         List<HandlerFilterFunction<ServerResponse, ServerResponse>> result = new ArrayList<>();
         String key = "topolith.audiences." + route.audience() + ".gateway";
         add(result, route, key + ".filters", route.audienceFilters(), false);
@@ -162,7 +171,8 @@ final class ShortcutFilters {
             invocationArgs.put(parameter.getName(), config);
         }
         var invoker = new ReflectiveOperationInvoker(operation, new ConversionServiceParameterValueMapper());
-        return invoker.invoke(new InvocationContext(invocationArgs,
+        HandlerFilterFunction<ServerResponse, ServerResponse> result = invoker.invoke(
+                new InvocationContext(invocationArgs,
                 new OperationArgumentResolver() {
                     @Override
                     public boolean canResolve(Class<?> type) {
@@ -174,5 +184,9 @@ final class ShortcutFilters {
                         return null;
                     }
                 }));
+        if (result != null) {
+            names.get(route).add(operation.getMethod().getName());
+        }
+        return result;
     }
 }

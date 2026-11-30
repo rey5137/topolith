@@ -6,9 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as 0.1.0. Gateway audiences (RFC 0003) are planned for this release and not yet listed below.
+Planned as 0.1.0.
 
 ### Added
+
+- **Gateway audiences (M9, RFC 0003; `@Incubating`).** `@Audience` handlers, descriptor audience names, host source
+  paths and per-audience SCG Server MVC gateways with internal, loopback and external targets; ordered audience/module
+  shortcut filters, bounded filter-buffered bodies, source-path bypass protection and client token pass-through.
+  `AudienceRequestMatcher` supports host security chains; `TopolithPlacementTest` checks internal/loopback parity.
+  The actuator publishes resolved audience paths, prefixes, targets and filter names. Includes TL0049–TL0062
+  diagnostics, a two-audience gateway sample and a gateway audiences guide.
 
 - **Module modes (`internal`, `external`, `none`).** Configure each module per host via `topolith.modules.<id>.mode`.
   Internal modules run in-process through a non-deferred import selector, external modules are consumed over HTTP
@@ -34,8 +41,8 @@ Planned as 0.1.0. Gateway audiences (RFC 0003) are planned for this release and 
   builder, context-owned `TopolithMockServer` with `@TopolithMock` injection and per-test reset, descriptor-driven
   `TopolithArchitecture` ArchUnit rules and `TopolithBaseline` frozen baseline generation.
 - **Platform BOM (`topolith-bom`), reference samples and documentation.** Platform bill of materials, reference
-  `user` and `payment` modules with monolith, hybrid and `payment-host` topologies, and user guides for getting
-  started, legacy adoption and configuration.
+  `user` and `payment` modules with monolith, hybrid, `payment-host` and gateway topologies, and user guides for
+  getting started, legacy adoption and configuration.
 
 - **Loopback and parity (`topolith.modules.<id>.mode=loopback`).** Exercise in-process implementations through HTTP,
   with by-value contract checks, configurable latency and fault injection, and an internal/loopback/external test

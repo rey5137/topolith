@@ -65,7 +65,9 @@ The Topolith actuator endpoint reports running module modes, restart-pending sta
 by D-11 and D-14; D-35 fixes the endpoint shape. Its `audiences` section reports each audience's source path and, for
 a gateway, each module's client prefix, resolved source prefix, target (in-process, loopback, URL or service id) and
 resolved filters; a `none` module is listed as not served (R-AUD-03, D-143). Consumers of the table use the resolved
-source prefix. No configuration for other gateways is generated in 0.1.0. Implements INV-4 and INV-9. Refresh criteria
-are AC-MODE-13, AC-EXT-22, AC-EXT-23 and AC-EXT-24; audience reporting is covered by AC-AUD-25.
+source prefix. No configuration for other gateways is generated in 0.1.0. Implements INV-4 and INV-9. With no listed
+audiences, `audiences` is an empty object; source paths are reported even without the optional gateway module on the
+classpath. Refresh criteria are AC-MODE-13, AC-EXT-22, AC-EXT-23 and AC-EXT-24; audience reporting is covered by AC-
+AUD-25.
 
 - AC-VAL-08 (M1.5): The actuator endpoint reports the running mode of each known module.

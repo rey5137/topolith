@@ -82,6 +82,7 @@ keeps running.
 | `TL0059` | Security excludes `FORWARD` for an internal target. | failure | Include `FORWARD` in dispatcher types. |
 | `TL0060` | Descriptor audiences disagree with classes. | failure | Rebuild the module descriptor. |
 | `TL0061` | An audience route lacks a `ModuleUnavailableException` handler. | warning | Add applicable advice. |
+| `TL0062` | Async internal audience handler. | failure | Use a synchronous handler or HTTP target. |
 
 ## Boundaries
 

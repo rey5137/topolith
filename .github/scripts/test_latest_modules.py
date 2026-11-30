@@ -5,7 +5,8 @@ from pathlib import Path
 WORKFLOW = Path(__file__).resolve().parents[1] / 'workflows' / 'latest-modules.yml'
 RELEASE = re.compile(r'release:\s*\n\s*types:\s*\[\s*published\s*\]')
 PUSH_MAIN = re.compile(r'push:\s*\n\s*branches:\s*\[\s*main\s*\]')
-HOSTS = ('samples/hosts', 'samples/hosts/monolith', 'samples/hosts/hybrid', 'samples/hosts/payment-host')
+HOSTS = ('samples/hosts', 'samples/hosts/monolith', 'samples/hosts/hybrid',
+         'samples/hosts/payment-host', 'samples/hosts/gateway')
 
 
 def run_steps(text):

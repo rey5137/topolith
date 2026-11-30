@@ -14,6 +14,12 @@ class RefreshMessageTest {
         assertEquals("failed host:8080", ExternalClientEndpoints.stripUserInfo("failed admin:secret@host:8080"));
         assertEquals("http://host:8080/x mail me@host.test key: value",
                 ExternalClientEndpoints.stripUserInfo("http://host:8080/x mail me@host.test key: value"));
+        assertEquals("https://example.test?mail=a@b.test",
+                ExternalClientEndpoints.stripUserInfo("https://example.test?mail=a@b.test"));
+        assertEquals("https://example.test#mail=a@b.test",
+                ExternalClientEndpoints.stripUserInfo("https://example.test#mail=a@b.test"));
+        assertEquals("https://example.test?mail=a@b.test",
+                ExternalClientEndpoints.stripUserInfo("https://admin:p@ss@example.test?mail=a@b.test"));
         assertEquals("no url here", ExternalClientEndpoints.stripUserInfo("no url here"));
     }
 }

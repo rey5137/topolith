@@ -246,7 +246,13 @@ class AudienceRoutesTest {
         run("internal", context -> {
             assertNull(context.getStartupFailure());
             assertEquals(409, get(context, "/mobile/sample/fail", false).statusCode());
-            assertFalse(context.getBean(CallObservationTest.Recorder.class).named("http.server.requests").isEmpty());
+            // The server observation stops after the response reaches the client.
+            var recorder = context.getBean(CallObservationTest.Recorder.class);
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (recorder.named("http.server.requests").isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertFalse(recorder.named("http.server.requests").isEmpty());
         });
     }
     @Test

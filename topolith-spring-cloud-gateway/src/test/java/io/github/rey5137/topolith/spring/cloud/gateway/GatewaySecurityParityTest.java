@@ -87,12 +87,15 @@ class GatewaySecurityParityTest extends TopolithPlacementTest {
                                     state.decisions, "exactly one authorization decision per reached hop");
                             assertEquals(reachedTarget ? List.of(placement() == Mode.INTERNAL
                                     ? DispatcherType.FORWARD : DispatcherType.REQUEST) : List.of(), state.dispatches);
-                            assertEquals(List.of(true), state.gatewayMarkers,
-                                    "the gateway's active once-per-request marker survives the target hop");
+                            // The gateway filter's finally block and both server observations run after the
+                            // response reaches the client.
                             long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-                            while (state.observations.size() < hops.size() && System.nanoTime() < deadline) {
+                            while ((state.gatewayMarkers.isEmpty() || state.observations.size() < hops.size())
+                                    && System.nanoTime() < deadline) {
                                 Thread.sleep(10);
                             }
+                            assertEquals(List.of(true), state.gatewayMarkers,
+                                    "the gateway's active once-per-request marker survives the target hop");
                             assertEquals(hops.size(), state.observations.size());
                             List<ServerObservation> observations = state.observations.stream()
                                     .sorted(Comparator.comparing(value -> value.tags().get("uri"))).toList();

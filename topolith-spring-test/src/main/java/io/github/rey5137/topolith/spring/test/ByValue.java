@@ -31,14 +31,13 @@ import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.aop.support.AopUtils;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.aot.AotDetector;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
-import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.config.SmartInstantiationAwareBeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -137,7 +136,7 @@ final class ByValue {
     }
 
     /** Wraps the contract beans of the selected internal modules; never a mock, never another mode's beans. */
-    static final class Processor implements BeanPostProcessor, BeanFactoryAware, Ordered {
+    static final class Processor implements SmartInstantiationAwareBeanPostProcessor, BeanFactoryAware, Ordered {
         private final Set<String> ids;
         private BeanFactory beans;
         private ByValueRecorder recorder;
@@ -185,33 +184,61 @@ final class ByValue {
         public int getOrder() { return Ordered.LOWEST_PRECEDENCE; }
 
         @Override
-        public Object postProcessAfterInitialization(Object bean, String beanName) {
+        public Class<?> determineBeanType(Class<?> beanClass, String beanName) {
+            if (beanClass.getName().contains("$MockitoMock$")) { return beanClass; }
+            DefaultPointcutAdvisor advisor = advisor(beanClass, beanName);
+            // An existing proxy may be frozen, in which case runtime needs this outer proxy.
+            return advisor == null ? beanClass
+                    : proxyFactory(beanClass, advisor).getProxyClass(beanClass.getClassLoader());
+        }
+
+        private DefaultPointcutAdvisor advisor(Class<?> type, String beanName) {
             if (!(beans instanceof DefaultListableBeanFactory factory) || !factory.containsSingleton(TOPOLOGY)) {
-                return bean;
+                return null;
             }
-            Class<?> type = AopProxyUtils.ultimateTargetClass(bean);
-            if (mock(bean, type)) { return bean; }
             Topology topology = factory.getBean(TOPOLOGY, Topology.class);
             String module = definitionOwner(factory, beanName, type);
             if (module == null) {
                 module = topology.ownerOfClass(ClassUtils.getUserClass(type).getName()).orElse(null);
             }
             if (module == null || topology.mode(module) != Mode.INTERNAL || !(ids.isEmpty() || ids.contains(module))) {
-                return bean;
+                return null;
             }
             List<Class<?>> contracts = contracts(topology, module, type);
-            if (contracts.isEmpty()) { return bean; }
-            eligible = true;
-            var advisor = new DefaultPointcutAdvisor(new Advice(module, contracts, topology.apiPackages(),
+            if (contracts.isEmpty()) { return null; }
+            return new DefaultPointcutAdvisor(new Advice(module, contracts, topology.apiPackages(),
                     () -> recorder()));
+        }
+
+        private static ProxyFactory proxyFactory(Class<?> type, DefaultPointcutAdvisor advisor) {
+            ProxyFactory proxy = new ProxyFactory();
+            proxy.setTargetClass(type);
+            proxy.setInterfaces(ClassUtils.getAllInterfacesForClass(type));
+            proxy.setProxyTargetClass(!type.isInterface() && !Modifier.isFinal(type.getModifiers()));
+            proxy.addAdvisor(advisor);
+            return proxy;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            Class<?> type = AopProxyUtils.ultimateTargetClass(bean);
+            DefaultPointcutAdvisor advisor = advisor(type, beanName);
+            if (advisor == null || mock(bean, type)) { return bean; }
+            eligible = true;
             if (bean instanceof Advised advised && !advised.isFrozen()) {
                 advised.addAdvisor(0, advisor);
                 return bean;
             }
-            boolean last = Modifier.isFinal(type.getModifiers()) && !AopUtils.isAopProxy(bean);
-            ProxyFactory proxy = new ProxyFactory(bean);
-            proxy.setProxyTargetClass(AopUtils.isCglibProxy(bean) || (!AopUtils.isAopProxy(bean) && !last));
-            proxy.addAdvisor(advisor);
+            Class<?> proxyType = bean.getClass();
+            // A factory's declared interface, rather than its concrete result, was available during AOT prediction.
+            if (AotDetector.useGeneratedArtifacts() && !(bean instanceof Advised)
+                    && beans instanceof DefaultListableBeanFactory factory
+                    && factory.containsBeanDefinition(beanName)) {
+                Class<?> declaredType = factory.getMergedBeanDefinition(beanName).getResolvableType().resolve();
+                if (declaredType != null && declaredType.isInterface()) { proxyType = declaredType; }
+            }
+            ProxyFactory proxy = proxyFactory(proxyType, advisor);
+            proxy.setTarget(bean);
             return proxy.getProxy(type.getClassLoader());
         }
 

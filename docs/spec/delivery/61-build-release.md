@@ -43,7 +43,10 @@ equivalent is deferred. The `publishes` check arrives with event declarations in
 - AC-BUILD-19 (M9.5): The package-scoped layering rule permits SCG Server MVC imports in the gateway base package
   and its subpackages; a fixture importing it elsewhere, including `spring.cloud`, fails the rule (D-147).
 - AC-BUILD-21 (M10.5): `topolith:verify` checks a hand-written descriptor's `package`, `provides`, `requires` and
-  `audiences` against compiled classes; matching hand-written and generated descriptors pass.
+  `audiences` against compiled classes; matching hand-written and generated descriptors pass. Referenced packages
+  owned by another module's API descriptor on the dependency classpath require that owner's id in `requires` or
+  `optional`; extra entries pass. If the root's compiled `package-info.class` carries `@TopolithModule`, its
+  `requires` must equal the descriptor's `requires` (D-185).
 - AC-BUILD-22 (M10.5): Each mismatched descriptor field fails `topolith:verify` with TL0066 identifying the field.
 - AC-BUILD-23 (M11.2): `topolith:verify` also checks `publishes` against compiled classes, failing with TL0066 on a
   mismatch and accepting a matching declaration.

@@ -1,0 +1,310 @@
+package io.github.rey5137.topolith.maven;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.jar.JarFile;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
+
+/** Reads metadata and symbolic references without loading application classes. */
+final class BytecodeIndex {
+    static final String MODULE = "Lio/github/rey5137/topolith/annotation/TopolithModule;";
+    static final String AUDIENCE = "Lio/github/rey5137/topolith/contract/Audience;";
+    private static final String CONSUMER = "Lio/github/rey5137/topolith/contract/ConsumerImplemented;";
+    private static final String CONTROLLER = "Lorg/springframework/stereotype/Controller;";
+    private static final String MAPPING = "Lorg/springframework/web/bind/annotation/RequestMapping;";
+    final Map<String, ClassNode> local = new HashMap<>();
+    private final Map<String, Set<String>> references = new HashMap<>();
+    private final Map<String, ClassNode> cache = new HashMap<>();
+    private final List<Path> classpath;
+    private final Map<Path, Map<String, ClassNode>> jars = new HashMap<>();
+
+    BytecodeIndex(Path output, List<Path> classpath) throws IOException {
+        this.classpath = classpath;
+        if (Files.isDirectory(output)) {
+            try (var paths = Files.walk(output)) {
+                for (Path path : paths.filter(p -> p.toString().endsWith(".class")).sorted().toList()) {
+                    byte[] bytes = Files.readAllBytes(path);
+                    ClassNode node = read(bytes);
+                    local.put(node.name, node);
+                    Set<String> packages = new TreeSet<>();
+                    references.put(node.name, packages);
+                    new ClassReader(bytes).accept(new ClassRemapper(new ClassNode(), new Remapper(Opcodes.ASM9) {
+                        @Override
+                        public String map(String name) {
+                            packages.add(pkg(name));
+                            return name;
+                        }
+                    }), 0);
+                }
+            }
+        }
+        cache.putAll(local);
+    }
+
+    private static ClassNode read(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
+        return node;
+    }
+
+    ClassNode get(String name) throws IOException {
+        if (cache.containsKey(name)) {
+            return cache.get(name);
+        }
+        for (Path entry : classpath) {
+            if (Files.isDirectory(entry)) {
+                Path file = entry.resolve(name + ".class");
+                if (Files.isRegularFile(file)) {
+                    ClassNode node = read(Files.readAllBytes(file));
+                    cache.put(name, node);
+                    return node;
+                }
+            } else if (Files.isRegularFile(entry)) {
+                Map<String, ClassNode> classes = jars.get(entry);
+                if (classes == null) {
+                    classes = new HashMap<>();
+                    try (JarFile jar = new JarFile(entry.toFile())) {
+                        for (var file : jar.stream().filter(e -> e.getName().endsWith(".class")).toList()) {
+                            try (var in = jar.getInputStream(file)) {
+                                classes.put(file.getName(), read(in.readAllBytes()));
+                            }
+                        }
+                    }
+                    jars.put(entry, classes);
+                }
+                ClassNode node = classes.get(name + ".class");
+                if (node != null) {
+                    cache.put(name, node);
+                    return node;
+                }
+            }
+        }
+        cache.put(name, null);
+        return null;
+    }
+
+    Set<String> references(String root, Set<String> apiPackages) {
+        Set<String> result = new TreeSet<>();
+        for (ClassNode node : local.values()) {
+            if (inside(node, root) || apiPackages.contains(pkg(node.name))) {
+                result.addAll(references.get(node.name));
+            }
+        }
+        return result;
+    }
+
+    static String pkg(String name) {
+        int slash = name.lastIndexOf('/');
+        return slash < 0 ? "" : name.substring(0, slash).replace('/', '.');
+    }
+
+    static boolean inside(ClassNode node, String root) {
+        String owner = pkg(node.name);
+        return owner.equals(root) || owner.startsWith(root + ".");
+    }
+
+    static boolean concrete(ClassNode node) {
+        return (node.access & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT)) == 0;
+    }
+
+    List<ClassNode> hierarchy(ClassNode node) throws IOException {
+        List<ClassNode> result = new ArrayList<>();
+        collect(node, new HashSet<>(), result);
+        return result;
+    }
+
+    private void collect(ClassNode node, Set<String> seen, List<ClassNode> result) throws IOException {
+        if (node == null || !seen.add(node.name)) {
+            return;
+        }
+        result.add(node);
+        for (String parent : node.interfaces) {
+            collect(get(parent), seen, result);
+        }
+        if (node.superName != null) {
+            collect(get(node.superName), seen, result);
+        }
+    }
+
+    Set<String> provides(String root, Set<String> apiPackages, Set<String> listed) throws IOException {
+        Set<String> found = new TreeSet<>(listed);
+        for (ClassNode node : local.values()) {
+            if (node.outerClass == null && inside(node, root) && concrete(node)
+                    && !apiPackages.contains(pkg(node.name))) {
+                for (ClassNode parent : hierarchy(node)) {
+                    if (contract(parent, apiPackages)) {
+                        found.add(parent.name.replace('/', '.'));
+                    }
+                }
+            }
+        }
+        Set<String> redundant = new HashSet<>();
+        for (String name : found) {
+            ClassNode node = get(name.replace('.', '/'));
+            if (node != null) {
+                for (ClassNode parent : hierarchy(node)) {
+                    String binaryName = parent.name.replace('/', '.');
+                    if (!name.equals(binaryName)) {
+                        redundant.add(binaryName);
+                    }
+                }
+            }
+        }
+        found.removeAll(redundant);
+        return found;
+    }
+
+    boolean contract(ClassNode node, Set<String> apiPackages) throws IOException {
+        if (node == null || (node.access & Opcodes.ACC_INTERFACE) == 0
+                || (node.access & Opcodes.ACC_ANNOTATION) != 0 || node.permittedSubclasses != null
+                || !apiPackages.contains(pkg(node.name)) || annotation(node, CONSUMER) != null) {
+            return false;
+        }
+        return accessible(node);
+    }
+
+    private boolean accessible(ClassNode node) throws IOException {
+        for (var inner : node.innerClasses) {
+            if (inner.name.equals(node.name) && inner.outerName != null) {
+                ClassNode outer = get(inner.outerName);
+                return outer != null && accessible(outer)
+                        && ((inner.access & Opcodes.ACC_PUBLIC) != 0
+                                || (outer.access & Opcodes.ACC_INTERFACE) != 0);
+            }
+        }
+        return (node.access & Opcodes.ACC_PUBLIC) != 0;
+    }
+
+    Set<String> audiences(String root) throws IOException {
+        Set<String> result = new TreeSet<>();
+        for (ClassNode node : local.values()) {
+            if (node.outerClass != null || !inside(node, root) || !concrete(node)) {
+                continue;
+            }
+            List<ClassNode> parents = hierarchy(node);
+            boolean controller = false;
+            for (ClassNode parent : parents) {
+                controller |= annotated(annotationList(parent), CONTROLLER, new HashSet<>());
+            }
+            if (!controller) {
+                continue;
+            }
+            Set<String> methods = new HashSet<>();
+            for (ClassNode parent : parents) {
+                for (MethodNode method : parent.methods) {
+                    if (method.name.startsWith("<")
+                            || parent != node && (method.access & Opcodes.ACC_PRIVATE) != 0
+                            || !methods.add(method.name + parameters(method))) {
+                        continue;
+                    }
+                    boolean mapped = false;
+                    AnnotationNode audience = null;
+                    for (ClassNode owner : parents) {
+                        for (MethodNode candidate : owner.methods) {
+                            if (candidate.name.equals(method.name)
+                                    && parameters(candidate).equals(parameters(method))) {
+                                mapped |= annotated(annotations(candidate.visibleAnnotations,
+                                        candidate.invisibleAnnotations), MAPPING, new HashSet<>());
+                                if (audience == null) {
+                                    audience = find(annotations(candidate.visibleAnnotations,
+                                            candidate.invisibleAnnotations), AUDIENCE);
+                                }
+                            }
+                        }
+                    }
+                    if (audience == null) {
+                        audience = annotation(node, AUDIENCE);
+                    }
+                    if (audience == null) {
+                        ClassNode info = get(pkg(node.name).replace('.', '/') + "/package-info");
+                        audience = info == null ? null : annotation(info, AUDIENCE);
+                    }
+                    if (mapped) {
+                        result.addAll(values(audience, "value"));
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String parameters(MethodNode method) {
+        return method.desc.substring(0, method.desc.indexOf(')') + 1);
+    }
+
+    private boolean annotated(List<AnnotationNode> annotations, String target, Set<String> seen) throws IOException {
+        for (AnnotationNode annotation : annotations) {
+            if (annotation.desc.equals(target)) {
+                return true;
+            }
+            if (seen.add(annotation.desc)) {
+                ClassNode type = get(annotation.desc.substring(1, annotation.desc.length() - 1));
+                if (type != null && annotated(annotationList(type), target, seen)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static AnnotationNode annotation(ClassNode node, String descriptor) {
+        return find(annotationList(node), descriptor);
+    }
+
+    private static List<AnnotationNode> annotationList(ClassNode node) {
+        return annotations(node.visibleAnnotations, node.invisibleAnnotations);
+    }
+
+    private static List<AnnotationNode> annotations(List<AnnotationNode> visible, List<AnnotationNode> invisible) {
+        List<AnnotationNode> result = new ArrayList<>();
+        if (visible != null) {
+            result.addAll(visible);
+        }
+        if (invisible != null) {
+            result.addAll(invisible);
+        }
+        return result;
+    }
+
+    private static AnnotationNode find(List<AnnotationNode> annotations, String descriptor) {
+        return annotations.stream().filter(a -> a.desc.equals(descriptor)).findFirst().orElse(null);
+    }
+
+    static String value(AnnotationNode annotation, String key) {
+        if (annotation != null && annotation.values != null) {
+            for (int i = 0; i < annotation.values.size(); i += 2) {
+                if (annotation.values.get(i).equals(key)) {
+                    return String.valueOf(annotation.values.get(i + 1));
+                }
+            }
+        }
+        return "";
+    }
+
+    static Set<String> values(AnnotationNode annotation, String key) {
+        Set<String> result = new TreeSet<>();
+        if (annotation != null && annotation.values != null) {
+            for (int i = 0; i < annotation.values.size(); i += 2) {
+                if (annotation.values.get(i).equals(key) && annotation.values.get(i + 1) instanceof List<?> values) {
+                    values.forEach(value -> result.add((String) value));
+                }
+            }
+        }
+        return result;
+    }
+}

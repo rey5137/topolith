@@ -3,6 +3,8 @@ package io.github.rey5137.topolith.spring.boot;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -14,6 +16,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedEntityClasses;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 
 import org.springframework.aot.generate.ValueCodeGenerator;
@@ -50,6 +53,14 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
         RecordedTopology recorded = AotTopologySettings.capture(resolution, environment);
         DescriptorDiscovery.Found found = DescriptorDiscovery.discover(factory.getBeanClassLoader());
         RecordedDescriptors descriptors = capture(factory.getBeanClassLoader(), resolution, found);
+        List<Diagnostic> problems = new ArrayList<>();
+        AudienceClasses.check(resolution, factory.getBeanClassLoader(), problems);
+        if (!problems.isEmpty()) {
+            throw new TopolithException(problems);
+        }
+        Map<String, List<String>> entityClasses = factory.containsBeanDefinition("topolithEntityCheck")
+                ? JpaModulesAutoConfiguration.entityClasses(resolution.topology(), factory.getBeanClassLoader(),
+                        environment) : Map.of();
         AotTopologySettings.eagerLoad(environment, recorded);
         return (generation, code) -> {
             TopologyRuntimeHints.register(generation.getRuntimeHints(), factory.getBeanClassLoader(), resolution,
@@ -70,6 +81,15 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
                             values.generateCode(descriptors.importOwners()),
                             values.generateCode(descriptors.listed())));
             code.addInitializer(initializer.toMethodReference());
+            if (!entityClasses.isEmpty()) {
+                var entities = code.getMethods().add("registerRecordedEntityClasses", method -> method
+                        .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                        .addParameter(DefaultListableBeanFactory.class, "beanFactory")
+                        .addStatement("beanFactory.registerSingleton($S, new $T($L))",
+                                RecordedEntityClasses.BEAN_NAME,
+                                RecordedEntityClasses.class, values.generateCode(entityClasses)));
+                code.addInitializer(entities.toMethodReference());
+            }
         };
     }
 

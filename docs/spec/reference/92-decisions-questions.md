@@ -1057,6 +1057,16 @@ naming the module, recorded value and runtime value. These lookups never enumera
 `package-info.class`, or recompute listed sets. A native image uses only the generated snapshot for descriptor
 membership and listed-audience drift checks. Owner review decision, 2026-12-01; AC-AOT-02, AC-AOT-07, AC-AOT-08.
 
+The class-only audience consistency checks run in AOT processing before snapshot generation, including TL0050 and
+TL0060, independently of active beans. A generated host skips their module class scan while keeping runtime handler
+ownership, route classification and TL0061 warnings. Contract-exception validation also runs before recording the
+fixed topology, without repeating the API class scan at AOT runtime. The optional JPA entity check generates each
+internal module's entity names and compares them with runtime factory metamodels, preserving TL0007 and TL0021
+without package scanning. A missing module package directory contributes no audience declarations; consistency
+checks still compare that empty set with the descriptor. Every non-`none` module contributes native resource hints
+for `db/modules/<id>/**`, covering Flyway scripts and Liquibase changelogs at their fixed module locations.
+A `none` module contributes no entity names or migration resource hints. M10.6e; owner-approved native defect scope.
+
 ### D-187 — Pre-generated contract proxies (M10.6d)
 
 An AOT-only adapter predicts `ContractTransactionBoundary` proxies after Spring's existing prediction chain,

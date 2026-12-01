@@ -32,6 +32,10 @@ is its module's own Spring advice, not a Topolith advice type. If Spring's `Exce
 handler for `ModuleUnavailableException` on an audience controller or an applicable `ControllerAdviceBean`, startup
 logs warning TL0061 naming the audience and handler; a host resolver may still handle it. Implements D-138 and D-144.
 
+An AOT build checks internal module classes against the descriptor before generating the snapshot (D-186), including
+inactive handlers and declarations without active beans. AOT runtime does not repeat that class scan; ownership,
+classification and handler warnings, including TL0061, still run against the runtime handler beans.
+
 - AC-AUD-01 (M9.2): Method, class and package declarations obey replacement precedence, empty opt-out, valid names,
   runtime retention and multiple audiences; an invalid annotation name fails startup with TL0050.
 - AC-AUD-02 (M9.3): A contract method with a direct or inherited audience fails with TL0049; an explicit empty

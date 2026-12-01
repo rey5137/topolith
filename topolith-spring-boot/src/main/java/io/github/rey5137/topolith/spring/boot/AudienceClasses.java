@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -170,7 +171,14 @@ final class AudienceClasses {
         try {
             String path = module.packageName().replace('.', '/');
             String descriptorRoot = DescriptorDiscovery.root(module.source(), DescriptorDiscovery.MODULES);
-            for (Resource resource : resolver.getResources(descriptorRoot + path + "/**/*.class")) {
+            Resource[] resources;
+            try {
+                resources = resolver.getResources(descriptorRoot + path + "/**/*.class");
+            } catch (FileNotFoundException e) {
+                if (!resolver.getResource(descriptorRoot + path + "/").exists()) return result;
+                throw e;
+            }
+            for (Resource resource : resources) {
                 AnnotationMetadata metadata = readers.getMetadataReader(resource).getAnnotationMetadata();
                 String name = metadata.getClassName();
                 if (seen.add(name)

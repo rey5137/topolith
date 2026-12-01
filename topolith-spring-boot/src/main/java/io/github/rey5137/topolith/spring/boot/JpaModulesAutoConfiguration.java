@@ -13,6 +13,8 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.TopologyResolver.Resolution;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedEntityClasses;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManagerFactory;
@@ -56,6 +58,13 @@ import org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypesScanne
 @ConditionalOnClass(name = {"org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes",
         "jakarta.persistence.EntityManager", "org.springframework.boot.persistence.autoconfigure.EntityScanPackages"})
 class JpaModulesAutoConfiguration {
+    static Map<String, List<String>> entityClasses(Topology topology, ClassLoader loader, Environment environment) {
+        Map<String, List<String>> names = new TreeMap<>();
+        for (String id : topology.internal()) {
+            names.put(id, List.copyOf(entities(topology, id, loader, environment)));
+        }
+        return Map.copyOf(names);
+    }
 
     @Bean("persistenceManagedTypes")
     @ConditionalOnMissingBean({PersistenceManagedTypes.class, LocalContainerEntityManagerFactoryBean.class,
@@ -224,7 +233,7 @@ class JpaModulesAutoConfiguration {
                         + "managed types, or set topolith.modules." + owner + ".mode to internal."));
             });
             for (String id : new TreeSet<>(topology.internal())) {
-                for (String className : entities(topology, id, classLoader, environment)) {
+                for (String className : entityClasses(topology, id)) {
                     int count = managedBy.getOrDefault(className, 0);
                     if (count != 1) {
                         found.add(unmanaged(className, id, count));
@@ -234,6 +243,14 @@ class JpaModulesAutoConfiguration {
             if (!found.isEmpty()) {
                 throw new TopolithException(found);
             }
+        }
+
+        private List<String> entityClasses(Topology topology, String id) {
+            if (beanFactory instanceof ConfigurableListableBeanFactory factory
+                    && factory.containsSingleton(RecordedTopology.BEAN_NAME)) {
+                return factory.getBean(RecordedEntityClasses.BEAN_NAME, RecordedEntityClasses.class).modules().get(id);
+            }
+            return entities(topology, id, classLoader, environment);
         }
 
         @Override

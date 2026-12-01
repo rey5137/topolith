@@ -10,6 +10,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceRefresh;
 import org.springframework.core.Ordered;
 
@@ -45,8 +46,13 @@ public class TopolithAutoConfiguration {
     @Bean
     @Lazy(false)
     TopolithRefresh topolithRefresh(Environment environment, Topology topology, TopolithRefreshStatus status,
-            ObjectProvider<ExternalClientEndpoints> endpoints, ObjectProvider<ResilienceRefresh> resilience) {
-        return new TopolithRefresh(environment, topology, status, endpoints, resilience);
+            ObjectProvider<ExternalClientEndpoints> endpoints, ObjectProvider<ResilienceRefresh> resilience,
+            ObjectProvider<RecordedTopology> recorded) {
+        TopolithRefresh refresh = new TopolithRefresh(environment, topology, status, endpoints, resilience);
+        if (recorded.getIfAvailable() != null) {
+            refresh.freeze();
+        }
+        return refresh;
     }
 
     /** Eager, so lazy initialization cannot skip the readiness checks (D-24). */

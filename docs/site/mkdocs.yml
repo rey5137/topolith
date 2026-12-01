@@ -65,6 +65,7 @@ nav:
   - Guides:
       - Legacy adoption: guide/legacy-adoption.md
       - Testing: testing.md
+      - AOT and native builds: native.md
       - Samples: samples.md
   - Reference:
       - Configuration: guide/configuration.md

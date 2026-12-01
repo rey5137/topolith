@@ -6,10 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as 0.1.0. Native images and mode-aware events (RFC 0004) are planned for this release and not yet
-listed below.
+Planned as 0.1.0. Mode-aware events (RFC 0004) are planned for this release and not yet listed below.
 
 ### Added
+
+- **AOT and native builds (M10, RFC 0004).** Recorded topology with fail-fast drift detection (TL0063), generated
+  listed contract sets (TL0064), native runtime hints and a refresh-off guard (TL0065). The `topolith:verify` Maven
+  goal checks descriptors against compiled declarations and bytecode (TL0066). Opt-in monolith AOT/native profiles
+  and dedicated CI jobs run the payment contract suite, with AOT-compatible by-value test support and per-module
+  Flyway/Liquibase migration runners. The docs site
+  explains build commands, fixed service ids and native exceptions, including the open CGLIB transaction-boundary
+  policy. The monolith payment suite passes under JVM AOT, including audience security matchers.
 
 - **Gateway audiences (M9, RFC 0003; `@Incubating`).** `@Audience` handlers, descriptor audience names, host source
   paths and per-audience SCG Server MVC gateways with internal, loopback and external targets; ordered audience/module

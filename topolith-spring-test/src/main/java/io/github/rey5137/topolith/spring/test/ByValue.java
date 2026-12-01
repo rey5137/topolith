@@ -33,6 +33,7 @@ import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.aot.AotDetector;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
@@ -78,13 +79,22 @@ final class ByValue {
             }
         });
         Set<String> selected = Set.copyOf(ids);
-        context.addBeanFactoryPostProcessor(new Unknown(selected));
-        Processor processor = new Processor(selected);
-        var definition = BeanDefinitionBuilder.rootBeanDefinition(Processor.class, () -> processor)
-                .setRole(BeanDefinition.ROLE_INFRASTRUCTURE).getBeanDefinition();
-        beans.registerBeanDefinition(Processor.class.getName(), definition);
+        if (!AotDetector.useGeneratedArtifacts()) {
+            context.addBeanFactoryPostProcessor(new Unknown(selected));
+        }
+        // Test customizers run again before the generated initializer at AOT runtime.
+        if (!AotDetector.useGeneratedArtifacts()) {
+            var definition = BeanDefinitionBuilder.rootBeanDefinition(Processor.class)
+                    .addConstructorArgValue(selected)
+                    .setRole(BeanDefinition.ROLE_INFRASTRUCTURE).getBeanDefinition();
+            beans.registerBeanDefinition(Processor.class.getName(), definition);
+        }
         context.addApplicationListener((ApplicationListener<ContextRefreshedEvent>) event -> {
-            processor.checkConverter(beans, recorder);
+            // At AOT runtime the regular factory post-processors reconstruct the recorded topology.
+            if (AotDetector.useGeneratedArtifacts()) {
+                new Unknown(selected).postProcessBeanFactory(beans);
+            }
+            beans.getBean(Processor.class).checkConverter(beans, recorder);
         });
     }
 
@@ -442,7 +452,9 @@ final class ByValue {
             };
         }
 
-        /** A declared exception as the caller's translation rebuilds it; anything else as thrown (D-55, D-116, D-117). */
+        /**
+         * A declared exception as the caller's translation rebuilds it; anything else as thrown (D-55, D-116, D-117).
+         */
         private Throwable rebuilt(Throwable thrown, Method method) {
             if (!(thrown instanceof Exception) || thrown instanceof ModuleUnavailableException) { return thrown; }
             Class<?> type = DeclaredExceptions.declared(thrown.getClass(), apiPackages);

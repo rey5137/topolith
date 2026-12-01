@@ -183,6 +183,8 @@ def allowed_sample_path(rel_path):
         return False
     if rel_path.endswith('/pom.xml'):
         return True
+    if rel_path == 'samples/hosts/monolith/src/aot/resources/application.properties':
+        return True
     return '/src/main/' in rel_path or '/src/test/' in rel_path
 
 

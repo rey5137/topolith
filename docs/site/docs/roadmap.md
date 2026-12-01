@@ -13,6 +13,8 @@
 - Declared idempotency and per-group retry and circuit breakers.
 - Hardening for contract routes, persistence registration, migrations, HTTP errors and packaged applications.
 - The transaction boundary for internal contract calls.
+- [AOT and native build support](native.md), recorded topology, generated listed sets and runtime hints.
+- The `topolith:verify` Maven goal for checking descriptors against compiled declarations and bytecode.
 - A reference adopter in `samples/` whose monolith, hybrid and `none` hosts pass the same payment tests.
 
 ## What comes after
@@ -24,18 +26,24 @@
 | 0.5 | Legacy adoption tooling: an adopt goal for the checklist, per-module configuration files and data-ownership checks. |
 | Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups and a Backstage catalog export and a Consul registrar SPI. |
 
-## Not in 0.1
+## Native exceptions and restrictions
 
-- The Maven goal that verifies a hand-written descriptor against bytecode. Startup still validates descriptors.
-- Native images and the build-time topology guard. Carried to 0.2: startup reads a module declaration's listed
-  contracts from its `package-info.class` as a class-path resource, which a native image does not have, so the AOT
-  work registers resource hints for those files or writes the listed set into the generated code.
+- `ContractTransactionBoundary` can choose a class-based proxy for a non-final contract bean or an existing CGLIB
+  proxy. Runtime CGLIB generation is unsupported in a native image; the policy for these beans remains an owner
+  decision. Interface proxy hints do not settle it.
+- AOT and native hosts require `spring.cloud.refresh.enabled=false`; Spring Cloud settings cannot refresh.
+- LoadBalancer service ids are fixed at build time through eager-load clients. Rebuild to change them.
+- `topolith:verify` has no Gradle equivalent yet. Hand-written descriptors must match the compiled declaration.
+
+The monolith JVM AOT payment suite passes with the generated test context. Native execution is validated in CI;
+see the [build guide](native.md) for the commands and restrictions.
 
 ## Tested environments
 
 Tests start the packaged monolith JAR and its extracted layout, and exercise split Gradle-style class and resource
-directories and a restart-style child class loader. A real Gradle build, WAR packaging, DevTools restart loader,
-JVM AOT processing and AspectJ load-time weaving are deferred. With a hand-written Gradle descriptor in resources,
+directories and a restart-style child class loader. A real Gradle build, WAR packaging, a DevTools restart loader and
+AspectJ load-time weaving are deferred. JVM AOT and native payment contract jobs are configured separately. Native
+execution is validated in CI. With a hand-written Gradle descriptor in resources,
 startup scans no module classes; ArchUnit still checks the build. Deferred integration fixtures also include MyBatis
 registration failures, real persistence types in contract checks, resilience adapter failures and refresh without
 Spring Cloud Commons, bulkhead validation, conflicting relaxed module IDs, client customizer ordering and nested tests.

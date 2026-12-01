@@ -87,6 +87,15 @@ class LiquibaseModulesAutoConfiguration {
             this.liquibase = liquibase;
         }
 
+        static ModuleLiquibase create(String id, String own, String host, ConfigurableListableBeanFactory factory,
+                Environment environment) {
+            ClassLoader loader = factory.getBeanClassLoader();
+            String changeLog = ModuleMigrations.location(id) + "/" + ModuleMigrations.migrations(loader, id).master();
+            return new ModuleLiquibase(own == null
+                    ? ModuleChangelogsRegistrar.moduleLiquibase(factory, environment, id, changeLog, host)
+                    : ModuleChangelogsRegistrar.ownLiquibase(factory.getBean(own, DataSource.class), id, changeLog));
+        }
+
         @Override
         public void setBeanName(String name) {
             liquibase.setBeanName(name);
@@ -130,12 +139,13 @@ class LiquibaseModulesAutoConfiguration {
                 if (tool != Tool.LIQUIBASE) {
                     return;
                 }
-                String changeLog = ModuleMigrations.location(id) + "/"
-                        + ModuleMigrations.migrations(loader, id).master();
                 String own = ModuleMigrations.dataSource(id, ownDataSources);
-                RootBeanDefinition definition = new RootBeanDefinition(ModuleLiquibase.class,
-                        () -> new ModuleLiquibase(own == null ? moduleLiquibase(factory, environment, id, changeLog,
-                                hostLiquibase) : ownLiquibase(factory.getBean(own, DataSource.class), id, changeLog)));
+                RootBeanDefinition definition = new RootBeanDefinition(ModuleLiquibase.class);
+                definition.setFactoryMethodName("create");
+                definition.setAutowireMode(RootBeanDefinition.AUTOWIRE_CONSTRUCTOR);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(0, id);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(1, own);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(2, hostLiquibase);
                 definition.setDefaultCandidate(false);
                 definition.setDependsOn(ModuleMigrations.dependsOn(topology, id, runners, host));
                 registry.registerBeanDefinition(Tool.LIQUIBASE.runnerName(id), definition);

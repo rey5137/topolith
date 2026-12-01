@@ -14,7 +14,8 @@ status. It also carries RFC 0001 §10's "0.2: Parity and loopback" row (the §6 
 proxy, latency and fault injection, the mode matrix and Observation tags) and the retry, circuit-breaker and
 idempotency work D-16 deferred (D-74), and the answers RFC 0002 gives to the questions still open before 0.1.0
 (D-110 through D-126, built in M8.2 through M8.8), and RFC 0003's gateway audiences on servlet hosts (D-138 through
-D-146, built in M9). It implements INV-1 through INV-10 and D-1 through D-25 to the extent not deferred below.
+D-146, built in M9), and RFC 0004's native images and mode-aware events (D-170 through D-184, built in M10 and
+M11). It implements INV-1 through INV-10 and D-1 through D-25 to the extent not deferred below.
 
 Release criteria include AC-BUILD-01, AC-EXT-09, AC-TEST-05, AC-TEST-06, AC-TEST-14 and AC-TEST-15; refresh is covered
 by AC-MODE-13 and AC-EXT-18 through AC-EXT-24.
@@ -23,7 +24,8 @@ by AC-MODE-13 and AC-EXT-18 through AC-EXT-24.
 
 The 0.1.0 milestones are M0 spec and bootstrap, M1 modules and activation, M2 external mode, M3 boundaries, M4
 reference adopter and release tooling, M5 parity and loopback, M6 call context and observability, M7 resilience, M8
-hardening and documentation and M9 gateway audiences (D-74, D-133, D-146); the tag and publication await a later
+hardening and documentation, M9 gateway audiences, M10 native images and AOT and M11 mode-aware events (D-74, D-133,
+D-146, D-184); the tag and publication await a later
 decision. Implements P-3 and P-4.
 
 - AC-ROAD-01 (M1.5): A two-module host covers internal and none combinations without non-internal contributions.
@@ -85,7 +87,7 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | Q-22: 4xx without a problem, JDK exceptions | D-117 | R-EXT-04, R-EXT-12 | M8.5 |
 | Q-24: waiting for the remote version check | D-118 | R-VAL-04, R-TEST-06 | M8.7 |
 | Q-26: by-value proxy on by default, `warn` valve | D-119 | R-TEST-04 | M8.7 |
-| Q-27: loopback and events | D-120 | R-MODE-06 | decision only (0.3) |
+| Q-27: loopback and events | D-120 | R-MODE-06 | built in M11 (D-177) |
 | Q-28: session-token relay, unauthenticated relay warning | D-121 | R-EXT-13 | M8.8 |
 | Q-29: context carriers | D-122 | R-EXT-12 | M8.8 |
 | Q-30: Micrometer's `error` tag | D-123 | R-EXT-11 | M8.7 |
@@ -99,8 +101,6 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
   (D-74); their rules are R-EXT-11 through R-EXT-13 (M6.1, D-86 through D-95). Loopback, latency and fault
   injection, the by-value (mutation) proxy and the mode matrix are in scope (R-MODE-06, R-EXT-09, R-EXT-10, R-TEST-04,
   R-TEST-05), as are D-2 and the M3.1 contract-type checks.
-- RFC §3.3, §7 and §10: mode-aware events, cross-process event adapters and lost-event validation are 0.3; a loopback
-  module's events then follow D-120.
 - RFC 0002: a declared exception's payload beyond its message (Q-21 option C) is later; a second supported
   circuit-breaker implementation and its selection key (D-124) are later; both can be added without breaking 0.1.0.
 - RFC §9 and §10: topology file generation, Helm/Kubernetes generation and extraction reports are 0.4.
@@ -115,6 +115,7 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 - RFC 0003 §9 (D-146): a per-module audience source path override, a gateway audience on its own port, OpenAPI groups
   per audience, WebSocket and SSE through the gateway, reactive gateways hosting modules and generated configuration
   for other gateways are later.
-- RFC §9 and D-5: native images and the AOT topology-drift guard are outside 0.1.
+- RFC 0004 (D-174): an AOT or native host does not refresh Spring Cloud settings, and its LoadBalancer service ids are
+  fixed at build time. The `topolith:verify` goal has no Gradle equivalent yet (D-173).
 - RFC §10: runtime topology changes, in-JVM isolation of unmodified services and a built-in saga engine are not
   planned.

@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as 0.1.0.
+Planned as 0.1.0. Native images and mode-aware events (RFC 0004) are planned for this release and not yet
+listed below.
 
 ### Added
 

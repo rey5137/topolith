@@ -4,8 +4,9 @@ The working plan: how each milestone breaks into slices. `docs/spec/delivery/62-
 definitions and exit criteria once M0.1 writes it; until then, RFC 0001 §10 does. This file holds what to build, never
 progress: status is read from git (`mN-<name>` branches, slice commits, `mN-verified` tags).
 
-Milestones M0–M9 make up release **0.1.0**: M0–M4 cover RFC 0001 §10's "0.1 (MVP)"; M5–M7 add its "0.2: Parity and
-loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003's gateway audiences (D-146). Later releases are planned as milestones
+Milestones M0–M11 make up release **0.1.0**: M0–M4 cover RFC 0001 §10's "0.1 (MVP)"; M5–M7 add its "0.2: Parity and
+loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003's gateway audiences (D-146); M10 and M11 add RFC
+0004's native images and mode-aware events (D-184). Later releases are planned as milestones
 only when 0.1.0 ships.
 
 ---
@@ -192,3 +193,45 @@ contract-wire classification, activation, module boundary, placement parity, byp
 **Exit:** a module's audience routes behave the same through the gateway whether the module is internal, loopback or
 external, a `none` module leaves no audience or gateway route, and every RFC 0003 TL code is raised by a test; 0.1.0
 not yet published (D-133).
+
+## 11. M10 — Native images and AOT
+
+Builds RFC 0004 Part N (D-170 to D-174). It goes before M11 because events add types that need hints.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M10.1 | Spec: new child file `api/16-aot.md` (R-AOT-01 recorded topology and drift, R-AOT-02 generated sets and hints, and their ACs); R-BUILD amended for the verify goal and `topolith-maven-plugin`; D-5's deferrals removed from the roadmap; TL0063 onward for AOT drift, AOT host without a generated listed set, AOT build with refresh on and verify-goal mismatch in `reference/90` with their `TopolithCode` constants | M10 rules, ACs and TL rows written |
+| M10.2 | AOT processor records each module's mode, `expose` set, audiences and external `service-id` in generated code; the runtime drift check; refresh on fails the build; each `service-id` added to `spring.cloud.loadbalancer.eager-load.clients` (N-1) | M10.2-owned ACs; INV-2 test for `none` modules |
+| M10.3 | D-128's listed `provides` set and descriptor content as generated code; a native host never reads `package-info.class`; an AOT host with a hand-written descriptor and no generated set fails the build (N-2) | M10.3-owned ACs |
+| M10.4 | `RuntimeHintsRegistrar` for every module that is not `none`: descriptor resources, by-value proxies, `Resilience4jAdapter`'s reflective reads, Jackson binding for contract types, declared exceptions and ProblemDetail mapping, actuator payloads; a test on the generated hint files that a `none` module adds none (N-3) | M10.4-owned ACs |
+| M10.5 | New `topolith-maven-plugin` with `topolith:verify` bound to `verify`, checking a hand-written descriptor's `package`, `provides`, `requires` and `audiences` against compiled classes (`publishes` follows in M11.2) (N-4) | M10.5-owned ACs |
+| M10.6 | CI: a JVM job running the monolith's payment contract tests with `spring.aot.enabled=true`, and a native job (runner with at least 7 GB) building `samples/hosts/monolith` and running them against the binary; native exceptions listed in the docs-site roadmap; docs-site page, CHANGELOG (N-5) | Both jobs green; docs site and CHANGELOG cover M10 |
+
+**Model:** `opus` / `high` for M10.1, M10.2, M10.3 and M10.4 (activation at build time, INV-2 and INV-9, descriptor
+content).
+
+**Exit:** the monolith sample passes its payment contract tests as a native binary and under JVM AOT, a topology that
+differs from the recorded one fails startup, a `none` module contributes no hint, and every M10 TL code is raised by a
+test; 0.1.0 not yet published (D-133).
+
+## 12. M11 — Mode-aware events
+
+Builds RFC 0004 Part E (D-175 to D-183).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M11.1 | Spec: new child file `api/15-events.md` (R-EVT-01 to R-EVT-06 and their ACs); R-DESC `publishes` and `listens`, R-MODE-06 (D-120 applied) and R-VAL-04 (the handshake) amended; `topolith-events` in R-BUILD-01 and the layering rules; the event TL codes in `reference/90` with their `TopolithCode` constants | M11 rules, ACs and TL rows written |
+| M11.2 | `@TopolithEvent`; the processor records `publishes` and `listens`; misplaced marker, listener on an undeclared module's event and non-round-trip event type fail; cross-module listeners must be after-commit async in every mode; `topolith:verify` checks `publishes`; hints for event types (E-1, E-2) | M11.2-owned ACs |
+| M11.3 | `EventTransport` SPI and `topolith.events.transport` selection; the `EventListenerFactory` decorator (inbound-only crossing listeners, externalizer never fed an inbound copy); the inbound path (D-90 context, local-transaction republish); the in-memory test transport with duplicates and reordering; E-8's startup failures; placement-parity test internal against loopback (E-3, E-4, E-6, E-8, E-9) | M11.3-owned ACs; INV-2 test for `none` modules |
+| M11.4 | New `topolith-events`: the Modulith adapter (Topolith's `EventExternalizationConfiguration`, persistent registry required, a host-defined configuration fails unless composed), Kafka and AMQP inbound with Testcontainers tests (E-5, E-6) | M11.4-owned ACs; no subscription, consumer group or destination for a `none` module |
+| M11.5 | Cloud Stream adapter in `topolith-spring-cloud`: an `EventExternalizationTransport` over `StreamBridge` and a functional consumer inbound, tested on the test binder and against each supported Modulith version (E-5, E-6) | M11.5-owned ACs |
+| M11.6 | The version handshake reports externalized events and transport; the listener-side warning once per event (E-7) | M11.6-owned ACs |
+| M11.7 | The hybrid sample host gains an `OrderPlaced`-style event from payment to user over Kafka, also run in the monolith and the native job; docs-site page, the roadmap's 0.2 and 0.3 rows folded into 0.1.0, CHANGELOG | The event crosses payment→user the same way in monolith and hybrid; docs site and CHANGELOG cover M11 |
+
+**Model:** `opus` / `high` for M11.1 to M11.6 (public annotation, SPI and descriptor shape, the handshake wire format,
+listener activation, placement parity).
+
+**Exit:** an event crosses payment→user the same way in monolith and hybrid (RFC 0001 §10), a loopback event is
+delivered once through the transport, a `none` module leaves no hint, subscription, consumer group, destination or
+listener, the native job passes with events, and every RFC 0004 TL code is raised by a test; 0.1.0 not yet published
+(D-133).

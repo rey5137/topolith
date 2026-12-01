@@ -195,6 +195,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-183 | **`topolith-spring-test` ships an in-memory `EventTransport` that JSON round-trips every envelope through the real inbound path and can inject duplicates and reordering; by-value checks apply to events in internal mode (D-119); the Kafka and AMQP adapters get Testcontainers tests and the Cloud Stream adapter its test binder** (RFC 0004 E-9) | The placement test and the mode matrix cover crossing events without a broker | RFC 0004, 2026-12-01; owner |
 | D-184 | **Native images and mode-aware events ship in 0.1.0 as M10 (native and AOT) then M11 (events); RFC 0001 §10's 0.2 and 0.3 rows for them fold into 0.1.0** | Events add types that need hints, so native goes first; 0.1.0 is not tagged (D-133). Amends D-5, D-19, D-120 | RFC 0004, 2026-12-01; owner |
 | D-185 | **Verify dependencies from compiled references; see below** | Optional annotation | M10.5; owner |
+| D-186 | **Generated descriptor snapshot; see below** | R-AOT-02 | M10.3; builder |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1030,6 +1031,30 @@ module must appear in the descriptor's `requires` or `optional`. Each missing ow
 If the descriptor root's `package-info.class` carries `@TopolithModule`, read its CLASS-retained annotation from
 bytecode and require its `requires` to equal the descriptor's `requires`. A difference fails with TL0066 naming
 `requires`. A hand-written descriptor needs no annotation. Owner decision, 2026-12-01; AC-BUILD-21, AC-BUILD-22.
+
+### D-186 — Generated descriptor snapshot (M10.3)
+
+Generated initialization registers an immutable `RecordedDescriptors` singleton beside `RecordedTopology`.
+It holds each module and API descriptor's canonical content keyed by its original source, the import ownership
+map keyed by class name, and the D-128 listed sets for internal and loopback modules. Descriptor metadata remains
+available for topology validation in every mode; a `none` or `external` module's declaration is never read and gets no
+listed-set entry.
+A matching `@TopolithModule` with empty `provides` generates an empty set; an absent or differently named declaration
+fails AOT processing with TL0064. Canonical content uses the existing descriptor writer without changing its format.
+
+At runtime, the generated `RecordedTopology` singleton selects the AOT path, including on the JVM, and requires its
+companion `RecordedDescriptors` singleton; its absence fails with TL0063 and requests an AOT rebuild. Resolution parses
+the recorded descriptor content in memory and uses the recorded listed sets without descriptor scanning or declaration
+reads. Root ownership is rebuilt from runtime URLs by looking up each recorded module's descriptor by its known name;
+build-time roots are not portable to packaged JVM hosts or native images. The usual listed-contract checks and
+ownership consumers use that resolution unchanged.
+
+On a JVM AOT host (`!NativeDetector.inNativeImage()`), startup also looks up module and API descriptor resources by
+known id: recorded ids and ids named in runtime module settings or standalone configuration. Their presence and listed
+audiences are compared with `RecordedTopology`, alongside the runtime topology settings; any drift fails with TL0063
+naming the module, recorded value and runtime value. These lookups never enumerate descriptor directories, read
+`package-info.class`, or recompute listed sets. A native image uses only the generated snapshot for descriptor
+membership and listed-audience drift checks. Owner review decision, 2026-12-01; AC-AOT-02, AC-AOT-07, AC-AOT-08.
 
 ## Open questions
 

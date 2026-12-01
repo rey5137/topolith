@@ -26,6 +26,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.ListedContracts;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceSettings;
 
@@ -38,6 +39,7 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertySource;
@@ -94,19 +96,22 @@ final class TopologyResolver {
 
     static Resolution resolve(BeanFactory beanFactory, Environment environment, ClassLoader loader) {
         if (!(beanFactory instanceof SingletonBeanRegistry registry)) {
-            return compute(environment, loader);
+            return compute(environment, loader, null, null);
         }
         synchronized (registry) {
             if (registry.containsSingleton(RESOLUTION_BEAN)) {
                 return (Resolution) registry.getSingleton(RESOLUTION_BEAN);
             }
-            boolean aot = registry.containsSingleton(RecordedTopology.BEAN_NAME);
-            if (aot) {
-                AotTopologySettings.check((RecordedTopology) registry.getSingleton(RecordedTopology.BEAN_NAME),
-                        environment, loader);
+            RecordedTopology recorded = (RecordedTopology) registry.getSingleton(RecordedTopology.BEAN_NAME);
+            RecordedDescriptors descriptors = recorded == null ? null
+                    : (RecordedDescriptors) registry.getSingleton(RecordedDescriptors.BEAN_NAME);
+            if (recorded != null && descriptors == null) {
+                throw new TopolithException(new Diagnostic(TopolithCode.TL0063,
+                        "AOT generated descriptor snapshot missing; rebuild the AOT host.",
+                        "Rebuild the AOT host to generate its companion descriptor snapshot."));
             }
-            Resolution resolution = compute(environment, loader);
-            if (aot) {
+            Resolution resolution = compute(environment, loader, recorded, descriptors);
+            if (recorded != null) {
                 ExternalClientProperties.register(environment, resolution.topology());
             }
             registry.registerSingleton(RESOLUTION_BEAN, resolution);
@@ -141,10 +146,25 @@ final class TopologyResolver {
         return declared;
     }
 
-    private static Resolution compute(Environment environment, ClassLoader loader) {
+    private static Resolution compute(Environment environment, ClassLoader loader, RecordedTopology recorded,
+            RecordedDescriptors descriptors) {
         Environment env = environment == null ? new StandardEnvironment() : environment;
         ClassLoader classLoader = loader == null ? Thread.currentThread().getContextClassLoader() : loader;
-        DescriptorDiscovery.Found found = DescriptorDiscovery.discover(classLoader);
+        DescriptorDiscovery.Found found = descriptors == null ? DescriptorDiscovery.discover(classLoader)
+                : DescriptorDiscovery.recorded(descriptors, classLoader);
+        if (recorded != null) {
+            DescriptorDiscovery.Found runtime = found;
+            if (!NativeDetector.inNativeImage()) {
+                Set<String> ids = new TreeSet<>(recorded.modes().keySet());
+                ids.addAll(declaredModes(env).keySet());
+                String standalone = standalone(env);
+                if (standalone != null) {
+                    ids.add(standalone);
+                }
+                runtime = DescriptorDiscovery.runtime(classLoader, ids);
+            }
+            AotTopologySettings.check(recorded, env, runtime);
+        }
         Topology topology = Topology.resolve(found.modules(), found.apis(), declaredModes(env), standalone(env));
         List<Diagnostic> problems = new ArrayList<>();
         Binder binder = Binder.get(env);
@@ -210,10 +230,14 @@ final class TopologyResolver {
         found.modules().forEach(module -> versions.put(module.id(), module.apiVersion()));
         Map<String, String> hostVersions = new TreeMap<>();
         found.apis().forEach(api -> hostVersions.put(api.id(), api.apiVersion()));
-        // the contracts an internal or loopback module's declaration lists (D-110), read only for those (INV-2)
+        // The generated snapshot replaces declaration reads under AOT (D-186); JVM reads only active modules (INV-2).
         Map<String, Set<String>> listed = new TreeMap<>();
-        found.modules().stream().filter(module -> topology.internal().contains(module.id()))
-                .forEach(module -> listed.put(module.id(), ModuleDeclarations.listed(classLoader, module)));
+        if (descriptors == null) {
+            found.modules().stream().filter(module -> topology.internal().contains(module.id()))
+                    .forEach(module -> listed.put(module.id(), ModuleDeclarations.listed(classLoader, module)));
+        } else {
+            listed.putAll(descriptors.listed());
+        }
         // the listed audiences an internal or loopback module declares: this host would map them, MVC only (D-167)
         Set<String> mapped = new TreeSet<>();
         found.modules().stream().filter(module -> topology.internal().contains(module.id()))

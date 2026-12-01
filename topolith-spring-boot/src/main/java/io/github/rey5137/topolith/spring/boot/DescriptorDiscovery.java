@@ -11,7 +11,9 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.Descriptors;
@@ -19,6 +21,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -61,6 +64,62 @@ final class DescriptorDiscovery {
         List<ApiDescriptor> apis = Descriptors.parseApis(apiFiles);
         Map<String, List<String>> idsByRoot = idsByRoot(modules);
         return new Found(modules, apis, importOwners(loader, idsByRoot), rootOwners(idsByRoot));
+    }
+
+    static Found recorded(RecordedDescriptors recorded, ClassLoader loader) {
+        List<ModuleDescriptor> modules = Descriptors.parseModules(streams(recorded.modules()));
+        Map<String, List<String>> idsByRoot = new TreeMap<>();
+        for (ModuleDescriptor module : modules) {
+            try {
+                Set<String> roots = new TreeSet<>();
+                for (URL resource : Collections.list(loader.getResources(MODULES + module.id() + ".properties"))) {
+                    roots.add(root(resource.toString(), MODULES));
+                }
+                roots.forEach(root -> idsByRoot.computeIfAbsent(root, key -> new ArrayList<>()).add(module.id()));
+            } catch (IOException e) {
+                throw new TopolithException(unreadable(MODULES + module.id() + ".properties", e));
+            }
+        }
+        return new Found(modules, Descriptors.parseApis(streams(recorded.apis())), recorded.importOwners(),
+                rootOwners(idsByRoot));
+    }
+
+    /** Known-name lookups for JVM AOT drift checks; topology resolution still uses generated content. */
+    static Found runtime(ClassLoader loader, Set<String> ids) {
+        List<Diagnostic> problems = new ArrayList<>();
+        Map<String, InputStream> modules = read(loader, MODULES, ids, problems);
+        Map<String, InputStream> apis = read(loader, APIS, ids, problems);
+        if (!problems.isEmpty()) {
+            throw new TopolithException(problems);
+        }
+        return new Found(Descriptors.parseModules(modules), Descriptors.parseApis(apis), Map.of(), Map.of());
+    }
+
+    private static Map<String, InputStream> read(ClassLoader loader, String directory, Set<String> ids,
+            List<Diagnostic> problems) {
+        Map<String, InputStream> files = new TreeMap<>();
+        for (String id : ids) {
+            String name = directory + id + ".properties";
+            try {
+                for (URL resource : Collections.list(loader.getResources(name))) {
+                    try (InputStream input = resource.openStream()) {
+                        files.putIfAbsent(resource.toString(), new ByteArrayInputStream(input.readAllBytes()));
+                    } catch (IOException e) {
+                        problems.add(unreadable(resource.toString(), e));
+                    }
+                }
+            } catch (IOException e) {
+                problems.add(unreadable(name, e));
+            }
+        }
+        return files;
+    }
+
+    private static Map<String, InputStream> streams(Map<String, String> content) {
+        Map<String, InputStream> streams = new TreeMap<>();
+        content.forEach((source, value) -> streams.put(source,
+                new ByteArrayInputStream(value.getBytes(StandardCharsets.ISO_8859_1))));
+        return streams;
     }
 
     private static Map<String, String> rootOwners(Map<String, List<String>> idsByRoot) {

@@ -1,10 +1,19 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
 import javax.lang.model.element.Modifier;
 
+import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 
 import org.springframework.aot.generate.ValueCodeGenerator;
@@ -39,6 +48,7 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
                     "Set " + AotTopologySettings.REFRESH + " to false before building the AOT host."));
         }
         RecordedTopology recorded = AotTopologySettings.capture(resolution, environment);
+        RecordedDescriptors descriptors = capture(factory.getBeanClassLoader(), resolution);
         AotTopologySettings.eagerLoad(environment, recorded);
         return (generation, code) -> {
             ValueCodeGenerator values = ValueCodeGenerator.withDefaults();
@@ -50,8 +60,38 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
                             values.generateCode(recorded.exposed()), values.generateCode(recorded.audiences()),
                             values.generateCode(recorded.serviceIds()))
                     .addStatement("beanFactory.registerSingleton($S, topology)",
-                            RecordedTopology.BEAN_NAME));
+                            RecordedTopology.BEAN_NAME)
+                    .addStatement("beanFactory.registerSingleton($S, new $T($L, $L, $L, $L))",
+                            RecordedDescriptors.BEAN_NAME, RecordedDescriptors.class,
+                            values.generateCode(descriptors.modules()), values.generateCode(descriptors.apis()),
+                            values.generateCode(descriptors.importOwners()),
+                            values.generateCode(descriptors.listed())));
             code.addInitializer(initializer.toMethodReference());
         };
+    }
+
+    private static RecordedDescriptors capture(ClassLoader loader, TopologyResolver.Resolution resolution) {
+        DescriptorDiscovery.Found found = DescriptorDiscovery.discover(loader);
+        Map<String, String> modules = new TreeMap<>();
+        Map<String, String> apis = new TreeMap<>();
+        Map<String, Set<String>> listed = new TreeMap<>();
+        try {
+            for (var module : found.modules()) {
+                StringWriter content = new StringWriter();
+                Descriptors.write(module, content);
+                modules.put(module.source(), content.toString());
+                if (resolution.topology().internal().contains(module.id())) {
+                    listed.put(module.id(), ModuleDeclarations.listedForAot(loader, module));
+                }
+            }
+            for (var api : found.apis()) {
+                StringWriter content = new StringWriter();
+                Descriptors.write(api, content);
+                apis.put(api.source(), content.toString());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return new RecordedDescriptors(modules, apis, found.importOwners(), listed);
     }
 }

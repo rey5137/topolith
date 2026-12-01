@@ -52,6 +52,7 @@ final class TopologyRuntimeHints {
         Set<String> apiPackages = new TreeSet<>();
         found.modules().stream().filter(module -> active.contains(module.id())).forEach(module -> {
             hints.resources().registerPattern(DescriptorDiscovery.MODULES + module.id() + ".properties");
+            hints.resources().registerPattern(ModuleMigrations.path(module.id()) + "/**");
             apiPackages.addAll(module.apiPackages());
         });
         found.apis().stream().filter(api -> active.contains(api.id())).forEach(api -> {

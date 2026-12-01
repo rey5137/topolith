@@ -4,6 +4,7 @@ import java.util.List;
 
 import io.github.rey5137.topolith.contract.Audience;
 import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -24,7 +25,10 @@ final class AudienceCheck {
             List<HandlerMethod> handlers, Ownership ownership, List<Diagnostic> problems) {
         ClassLoader loader = beans instanceof ConfigurableListableBeanFactory factory
                 ? factory.getBeanClassLoader() : ClassUtils.getDefaultClassLoader();
-        AudienceClasses.check(resolution, loader, problems);
+        if (!(beans instanceof ConfigurableListableBeanFactory factory
+                && factory.containsSingleton(RecordedTopology.BEAN_NAME))) {
+            AudienceClasses.check(resolution, loader, problems);
+        }
         for (HandlerMethod handler : handlers) {
             Class<?> type = ClassUtils.getUserClass(handler.getBeanType());
             String classOwner = resolution.topology().ownerOfClass(type.getName()).orElse(null);

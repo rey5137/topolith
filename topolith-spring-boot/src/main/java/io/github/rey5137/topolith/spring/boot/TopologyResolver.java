@@ -219,7 +219,10 @@ final class TopologyResolver {
                 .addAll(module.apiPackages()));
         Set<String> served = new TreeSet<>(topology.internal());
         served.addAll(topology.idsOf(Mode.EXTERNAL));
-        ContractExceptions.check(served, contracts, apiPackages, classLoader, problems);
+        if (recorded == null) {
+            // Compiled API types are validated before recording the fixed AOT topology (R-AOT-02).
+            ContractExceptions.check(served, contracts, apiPackages, classLoader, problems);
+        }
         if (!problems.isEmpty()) {
             throw new TopolithException(problems);
         }

@@ -48,9 +48,16 @@ Under AOT, D-128's listed `provides` set and each descriptor's content are writt
 never reads `package-info.class`. An AOT host with a hand-written descriptor and no generated listed set fails the
 build with TL0064 naming the module, rather than dropping the listed-contract checks at runtime. Implements D-171.
 
+Class-only audience declaration checks (including TL0050 and TL0060) run during AOT processing, independently of
+active handler beans; generated hosts retain the handler and route checks at runtime without scanning module
+classes. Contract-exception validation likewise runs against the fixed topology before recording it, without an API
+class scan at AOT runtime. The optional JPA entity check records internal modules' entity names at build time and
+uses those names to check the runtime entity-manager factories, retaining TL0007 and TL0021. Implements D-186.
+
 A `RuntimeHintsRegistrar` registers the following for every module whose mode is not `none` (D-172):
 
 - descriptor resources, retained for the actuator even though descriptor content is generated;
+- module migration resources under `db/modules/<id>/**`, including Flyway scripts and Liquibase changelogs;
 - JDK proxies for the by-value proxy; Spring's HTTP service registry already hints external client proxies because
   Topolith's registrar runs at build time;
 - the members read reflectively by `Resilience4jAdapter` for TL0003: `AbstractCircuitBreakerFactory.getConfigurations`
@@ -70,11 +77,13 @@ in R-AOT-01. Implements D-174; user documentation and the changelog are covered 
 
 - AC-AOT-07 (M10.3): AOT generates the listed `provides` set and descriptor content; native runtime uses them without
   reading `package-info.class`, while retaining the listed-contract validation and ownership behavior of D-128.
+  Audience and contract-exception validation run at build time without runtime class scanning; JPA entity ownership
+  uses generated entity names against runtime factories.
 - AC-AOT-08 (M10.3): An AOT build using a hand-written descriptor without a generated listed set fails with TL0064
   naming the module.
 - AC-AOT-09 (M10.4): Every non-`none` module, including an external module, has descriptor resource hints for actuator
-  access and JDK proxy hints for by-value contracts; external HTTP client proxy hints are present through Spring's
-  build-time HTTP service registration.
+  access, module migration resource hints and JDK proxy hints for by-value contracts; external HTTP client proxy hints
+  are present through Spring's build-time HTTP service registration.
 - AC-AOT-10 (M10.4): Generated hints include `AbstractCircuitBreakerFactory.getConfigurations` and
   `Resilience4JCircuitBreakerFactory.circuitBreakerCustomizers`, so native resilience validation does not fail with
   TL0041 for missing reflective access.

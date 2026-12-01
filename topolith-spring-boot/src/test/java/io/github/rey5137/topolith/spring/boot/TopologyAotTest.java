@@ -24,6 +24,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.errorfixture.clock.api.ClockContract;
 import io.github.rey5137.topolith.spring.boot.errorfixture.host.ErrorHost;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedEntityClasses;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceSettings;
 import io.micrometer.observation.ObservationRegistry;
@@ -72,6 +73,95 @@ public class TopologyAotTest {
                     TopologyResolver.Resolution.class);
             assertEquals(Set.of("sample"), resolution.topology().internal());
             assertEquals(Set.of(), resolution.listed("sample"));
+        });
+    }
+
+    @Test
+    void ac_aud_24_generated_context_does_not_need_module_class_resources() throws IOException {
+        generated(Map.of("topolith.modules.sample.mode", "internal"), Map.of(), null, false, Set.of(), root -> {
+            for (String name : List.of("AotModuleConfiguration", "AotModuleConfiguration$MobileController",
+                    "AotModuleConfiguration$PartnerController")) {
+                Files.delete(root.resolve(MODULE.replace('.', '/') + "/" + name + ".class"));
+            }
+            return root;
+        }, (build, runtime) -> assertNull(runtime.getStartupFailure(), () -> "" + runtime.getStartupFailure()));
+    }
+
+    @Test
+    void ac_aud_24_aot_processing_checks_descriptor_even_without_handler_beans() throws IOException {
+        audienceBuild(MODULE, List.of("AotModuleConfiguration$MobileController"), "internal",
+                List.of(TopolithCode.TL0060), "sample", "mobile");
+    }
+
+    @Test
+    void ac_aud_01_aot_processing_checks_invalid_names_without_handler_beans() throws IOException {
+        audienceBuild("io.github.rey5137.topolith.spring.boot.audiencefixture.badname", List.of("BadController"),
+                "internal", List.of(TopolithCode.TL0050, TopolithCode.TL0050, TopolithCode.TL0050), "Invalid");
+    }
+
+    @Test
+    void ac_aud_03_aot_processing_checks_misplaced_annotations_without_handler_beans() throws IOException {
+        audienceBuild("io.github.rey5137.topolith.spring.boot.audiencefixture.nonhandler", List.of("BadController"),
+                "internal", List.of(TopolithCode.TL0050), "helper");
+    }
+
+    @Test
+    void ac_aud_24_none_module_contributes_no_aot_declaration_check() throws IOException {
+        audienceBuild(MODULE, List.of("AotModuleConfiguration$MobileController"), "none", List.of());
+    }
+
+    private void audienceBuild(String modulePackage, List<String> classes, String mode, List<TopolithCode> codes,
+            String... details) throws IOException {
+        Path root = Fixtures.dir(temp, "audience-build");
+        Fixtures.module(root, "sample", modulePackage, List.of(modulePackage + ".api"));
+        ModuleDeclarationsAotTest.declaration(root, modulePackage, "sample", Set.of());
+        for (String name : classes) {
+            String resource = modulePackage.replace('.', '/') + "/" + name + ".class";
+            Path target = root.resolve(resource);
+            Files.createDirectories(target.getParent());
+            try (InputStream input = getClass().getClassLoader().getResourceAsStream(resource)) {
+                Files.copy(input, target);
+            }
+        }
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withPropertyValues("topolith.modules.sample.mode=" + mode, "spring.cloud.refresh.enabled=false")
+                    .withInitializer(context -> context.addBeanFactoryPostProcessor(factory -> {
+                        TopologyResolver.resolve(factory, context.getEnvironment(), loader);
+                        new TopologyAotProcessor().processAheadOfTime(factory);
+                    })).run(context -> {
+                        if (codes.isEmpty()) {
+                            assertNull(context.getStartupFailure());
+                            assertTrue(loader.requested(modulePackage).isEmpty());
+                        } else {
+                            failure(context.getStartupFailure(), codes, details);
+                        }
+                    });
+        }
+    }
+
+    @Test
+    void ac_aot_07_generated_resolution_does_not_scan_api_exception_classes() throws IOException {
+        aot(Map.of("topolith.modules.sample.mode", "internal"), (build, runtime) -> {
+            ClassLoader loader = new AotRuntimeLoader(runtime.getClassLoader()) {
+                @Override
+                public java.util.Enumeration<URL> getResources(String name) throws IOException {
+                    if (name.startsWith(MODULE.replace('.', '/') + "/api")) {
+                        throw new AssertionError("AOT runtime scanned API classes: " + name);
+                    }
+                    return super.getResources(name);
+                }
+            };
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withPropertyValues("topolith.modules.sample.mode=internal", "spring.cloud.refresh.enabled=false")
+                    .withInitializer(context -> {
+                        context.getBeanFactory().registerSingleton(RecordedTopology.BEAN_NAME,
+                                runtime.getBean(RecordedTopology.class));
+                        context.getBeanFactory().registerSingleton(RecordedDescriptors.BEAN_NAME,
+                                runtime.getBean(RecordedDescriptors.class));
+                        context.addBeanFactoryPostProcessor(factory ->
+                                TopologyResolver.resolve(factory, context.getEnvironment(), loader));
+                    }).run(context -> assertNull(context.getStartupFailure()));
         });
     }
 
@@ -145,6 +235,7 @@ public class TopologyAotTest {
             build.setClassLoader(loader);
             build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build",
                     Map.of("topolith.modules.clock.mode", "internal", "spring.cloud.refresh.enabled", "false")));
+            build.registerBean("topolithEntityCheck", JpaModulesAutoConfiguration.EntityCheck.class);
             TopologyResolver.resolve(build.getBeanFactory(), build.getEnvironment(), loader);
             TestGenerationContext generation = new TestGenerationContext(TopologyAotTest.class);
             String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
@@ -165,7 +256,8 @@ public class TopologyAotTest {
                                             + "HibernateJpaAutoConfiguration",
                                     "topolith.modules.clock.mode=internal", "test.clock.provider=" + provider)
                             .withInitializer(runtime -> {
-                                for (String name : List.of(RecordedTopology.BEAN_NAME, RecordedDescriptors.BEAN_NAME)) {
+                                for (String name : List.of(RecordedTopology.BEAN_NAME, RecordedDescriptors.BEAN_NAME,
+                                        RecordedEntityClasses.BEAN_NAME)) {
                                     runtime.getBeanFactory().registerSingleton(name,
                                             recorded.getBeanFactory().getSingleton(name));
                                 }
@@ -517,11 +609,15 @@ public class TopologyAotTest {
     }
 
     private static void failure(Throwable failure, TopolithCode code, String... details) {
+        failure(failure, List.of(code), details);
+    }
+
+    private static void failure(Throwable failure, List<TopolithCode> codes, String... details) {
         while (failure != null && !(failure instanceof TopolithException)) {
             failure = failure.getCause();
         }
         assertNotNull(failure);
-        assertEquals(List.of(code), ((TopolithException) failure).diagnostics().stream().map(d -> d.code()).toList());
+        assertEquals(codes, ((TopolithException) failure).diagnostics().stream().map(d -> d.code()).toList());
         for (String detail : details) {
             assertTrue(failure.getMessage().contains(detail), failure.getMessage());
         }

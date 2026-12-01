@@ -68,6 +68,16 @@ class TopologyRuntimeHintsTest {
                 RuntimeHintsPredicates.proxies().forInterfaces(RestClient.Builder.class).test(hints));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback", "external"})
+    void ac_aot_09_non_none_module_migration_resources_are_hinted(String mode) throws IOException {
+        RuntimeHints hints = aot(mode, true, true);
+        for (String file : List.of("V1__payment.sql", "db.changelog-master.yaml", "changes/first.sql")) {
+            assertTrue(RuntimeHintsPredicates.resource().forResource("db/modules/active/" + file).test(hints));
+            assertFalse(RuntimeHintsPredicates.resource().forResource("db/modules/disabled/" + file).test(hints));
+        }
+    }
+
     @Test
     void ac_aot_09_external_api_only_contract_gets_resources_and_proxy_without_a_module_descriptor()
             throws IOException {
@@ -257,11 +267,13 @@ class TopologyRuntimeHintsTest {
         assertTrue(reflection.contains(ActiveContract.MessageFailure.class.getName()), "active exception binding");
         assertTrue(resources.contains(DescriptorDiscovery.MODULES + "active.properties"), "active module resource");
         assertTrue(resources.contains(DescriptorDiscovery.APIS + "active.properties"), "active API resource");
+        assertTrue(resources.contains("db/modules/active"), "active module migration resources");
         assertTrue(proxies.contains(ActiveContract.class.getName()), "active contract proxy");
         assertTrue(proxies.contains(DecoratingProxy.class.getName()), "Spring AOP proxy shape");
         files.forEach((name, content) -> {
             assertFalse(content.contains(DISABLED_PACKAGE), name + " contains a none module type or proxy");
             assertFalse(content.contains("disabled.properties"), name + " contains a none module descriptor");
+            assertFalse(content.contains("db/modules/disabled"), name + " contains none module migrations");
         });
     }
 
@@ -273,6 +285,9 @@ class TopologyRuntimeHintsTest {
             Consumer<AnnotationConfigApplicationContext> configure) throws IOException {
         Path active = Fixtures.dir(temp, "active");
         descriptor(active, "active", ACTIVE_PACKAGE, ActiveContract.class, implementation);
+        for (String file : List.of("V1__payment.sql", "db.changelog-master.yaml", "changes/first.sql")) {
+            Fixtures.resource(active, "db/modules/active/" + file, "migration fixture");
+        }
         Map<String, Object> settings = new HashMap<>();
         settings.put("spring.cloud.refresh.enabled", "false");
         settings.put("topolith.modules.active.mode", mode);
@@ -283,6 +298,9 @@ class TopologyRuntimeHintsTest {
         if (disabled) {
             Path absent = Fixtures.dir(temp, "disabled");
             descriptor(absent, "disabled", DISABLED_PACKAGE, DisabledContract.class, true);
+            for (String file : List.of("V1__payment.sql", "db.changelog-master.yaml", "changes/first.sql")) {
+                Fixtures.resource(absent, "db/modules/disabled/" + file, "migration fixture");
+            }
             settings.put("topolith.modules.disabled.mode", "none");
             settings.put("topolith.modules.disabled.remote.url", "http://localhost:8091");
             settings.put("topolith.modules.disabled.remote.service-id", "leftover-service");

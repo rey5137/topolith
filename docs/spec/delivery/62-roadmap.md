@@ -119,8 +119,11 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
   for other gateways are later.
 - RFC 0004 (D-174): an AOT or native host does not refresh Spring Cloud settings, and its LoadBalancer service ids are
   fixed at build time. The `topolith:verify` goal has no Gradle equivalent yet (D-173).
-- Native exception candidate (M10.4): `ContractTransactionBoundary` can select a class-based proxy for a non-final
-  contract bean or an existing CGLIB proxy. Runtime CGLIB generation is unsupported in a native image; the native
-  policy for these beans is still an owner decision. Interface proxy hints do not settle that choice.
+- Contract proxies (D-187): AOT pre-generates class-based `ContractTransactionBoundary` and `ByValue` proxies,
+  including possible frozen CGLIB wrappers, and registers JDK proxy hints. Concrete inner contract providers, including
+  constructor arguments with inferred module ownership, are supported. Boundary providers from interface-returning
+  factories remain a native limit; declare the concrete provider type (generated factory ownership can fail TL0044).
+  `ByValue` uses declared interfaces at AOT runtime; plain JVM proxy shape can differ with unchanged contract behavior
+  (INV-6). Final handler providers still fail with TL0029. Type or proxy-chain changes require an AOT rebuild.
 - RFC §10: runtime topology changes, in-JVM isolation of unmodified services and a built-in saga engine are not
   planned.

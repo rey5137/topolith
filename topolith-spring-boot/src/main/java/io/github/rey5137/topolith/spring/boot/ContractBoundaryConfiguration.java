@@ -18,6 +18,11 @@ class ContractBoundaryConfiguration {
     }
 
     @Bean
+    static ContractBoundaryAotProcessor topolithContractBoundaryAotProcessor() {
+        return new ContractBoundaryAotProcessor();
+    }
+
+    @Bean
     static ListedContractsCheck topolithListedContractsCheck() {
         return new ListedContractsCheck();
     }

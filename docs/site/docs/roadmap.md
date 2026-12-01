@@ -28,9 +28,12 @@
 
 ## Native exceptions and restrictions
 
-- `ContractTransactionBoundary` can choose a class-based proxy for a non-final contract bean or an existing CGLIB
-  proxy. Runtime CGLIB generation is unsupported in a native image; the policy for these beans remains an owner
-  decision. Interface proxy hints do not settle it.
+- AOT pre-generates class-based `ContractTransactionBoundary` and `ByValue` proxies, including possible frozen
+  CGLIB wrappers, and registers JDK proxy hints. Concrete inner contract providers, including constructor arguments
+  with inferred module ownership, are supported. Boundary providers from interface-returning factories remain a native
+  limit; declare the concrete provider type (generated factory ownership can fail `TL0044`). `ByValue` uses declared
+  interfaces at AOT runtime; a plain JVM can use a class proxy with the same contract behavior. Final handler providers
+  still fail with `TL0029`. Rebuild after changing declared types or proxy chains.
 - AOT and native hosts require `spring.cloud.refresh.enabled=false`; Spring Cloud settings cannot refresh.
 - LoadBalancer service ids are fixed at build time through eager-load clients. Rebuild to change them.
 - `topolith:verify` has no Gradle equivalent yet. Hand-written descriptors must match the compiled declaration.

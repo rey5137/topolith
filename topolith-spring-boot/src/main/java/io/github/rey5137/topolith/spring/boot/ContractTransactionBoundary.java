@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.Advisor;
+import org.springframework.aop.SpringProxy;
 import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
@@ -91,9 +93,30 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         return Ordered.LOWEST_PRECEDENCE;
     }
 
-    @Override
-    public Object postProcessAfterInitialization(Object bean, String beanName) {
-        Class<?> type = AopProxyUtils.ultimateTargetClass(bean);
+    Class<?> determineBeanType(Class<?> beanClass, String beanName) {
+        if (!(beanFactory instanceof ConfigurableListableBeanFactory configurable)
+                || !configurable.containsSingleton(TopologyResolver.RESOLUTION_BEAN)) {
+            return beanClass;
+        }
+        // An interface-returning factory does not reveal the concrete class or its final/handler status at AOT.
+        if (beanClass.isInterface()) {
+            return beanClass;
+        }
+        boolean cglib = SpringProxy.class.isAssignableFrom(beanClass)
+                && beanClass.getName().contains(ClassUtils.CGLIB_CLASS_SEPARATOR);
+        boolean aop = SpringProxy.class.isAssignableFrom(beanClass) && (Proxy.isProxyClass(beanClass) || cglib);
+        Class<?> type = ClassUtils.getUserClass(beanClass);
+        boolean last = Modifier.isFinal(type.getModifiers()) && !aop;
+        List<Advisor> advisors = advisors(type, beanName, last);
+        if (advisors.isEmpty()) {
+            return beanClass;
+        }
+        boolean classBased = cglib || (!aop && !last && !beanClass.isInterface());
+        // An existing Advised may be frozen at runtime. Generate its outer proxy as well as the reusable type.
+        return proxyFactory(beanClass, classBased, advisors).getProxyClass(beanClass.getClassLoader());
+    }
+
+    private List<Advisor> advisors(Class<?> type, String beanName, boolean last) {
         TopologyResolver.Resolution resolution = beanFactory.getBean(TopologyResolver.RESOLUTION_BEAN,
                 TopologyResolver.Resolution.class);
         String definition = definitionOwner(beanName, resolution);
@@ -102,21 +125,20 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         Set<String> names = module == null ? Set.of() : resolution.contracts().getOrDefault(module, Set.of());
         if (module == null) {
             if (resolution.listed().values().stream().allMatch(Set::isEmpty)) {
-                return bean;
+                return List.of();
             }
             module = definitionOwner(beanName, resolution);
             names = module == null ? Set.of() : resolution.listed().getOrDefault(module, Set.of());
             if (names.isEmpty()) {
-                return bean;
+                return List.of();
             }
         }
         List<Class<?>> contracts = contracts(names, type);
         boolean observed = resolution.topology().mode(module) == Mode.INTERNAL;
         boolean transactional = hasTransactionManager();
         if (contracts.isEmpty() || !(observed || transactional)) {
-            return bean;
+            return List.of();
         }
-        boolean last = Modifier.isFinal(type.getModifiers()) && !AopUtils.isAopProxy(bean);
         if (last && handler(type)) {
             throw new TopolithException(new Diagnostic(TopolithCode.TL0029, "provider bean '" + beanName
                     + "' of module '" + module + "' is a final handler ("
@@ -132,17 +154,37 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         if (transactional) {
             advisors.add(new DefaultPointcutAdvisor(new Boundary(module, provided)));
         }
+        return advisors;
+    }
+
+    private static ProxyFactory proxyFactory(Class<?> type, boolean classBased, List<Advisor> advisors) {
+        ProxyFactory factory = new ProxyFactory();
+        factory.setTargetClass(type);
+        factory.setInterfaces(ClassUtils.getAllInterfacesForClass(type));
+        factory.setProxyTargetClass(classBased);
+        advisors.forEach(factory::addAdvisor);
+        return factory;
+    }
+
+    @Override
+    public Object postProcessAfterInitialization(Object bean, String beanName) {
+        Class<?> type = AopProxyUtils.ultimateTargetClass(bean);
+        boolean last = Modifier.isFinal(type.getModifiers()) && !AopUtils.isAopProxy(bean);
+        List<Advisor> advisors = advisors(type, beanName, last);
+        if (advisors.isEmpty()) {
+            return bean;
+        }
         if (bean instanceof Advised advised && !advised.isFrozen()) {
             for (int i = advisors.size() - 1; i >= 0; i--) {
                 advised.addAdvisor(0, advisors.get(i));
             }
             return bean;
         }
-        ProxyFactory factory = new ProxyFactory(bean);
         // a final non-handler (a lambda, a JDK proxy class) gets the interface proxy; a frozen CGLIB proxy stays
         // class-based
-        factory.setProxyTargetClass(AopUtils.isCglibProxy(bean) || (!AopUtils.isAopProxy(bean) && !last));
-        advisors.forEach(factory::addAdvisor);
+        boolean classBased = AopUtils.isCglibProxy(bean) || (!AopUtils.isAopProxy(bean) && !last);
+        ProxyFactory factory = proxyFactory(bean.getClass(), classBased, advisors);
+        factory.setTarget(bean);
         return factory.getProxy(type.getClassLoader());
     }
 

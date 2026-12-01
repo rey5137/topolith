@@ -93,7 +93,20 @@ as well as generated ones. There is no Gradle verify goal yet.
 
 ## Native exceptions
 
-`ContractTransactionBoundary` may select a class-based proxy for a non-final contract bean or an existing CGLIB
-proxy. Native images do not support runtime CGLIB generation; the policy for those beans remains an open owner
-decision. Interface proxy hints do not resolve this exception. See the [roadmap](roadmap.md) for the native
-restrictions and [diagnostics](diagnostics.md) for `TL0063` through `TL0066`.
+Spring AOT pre-generates class-based `ContractTransactionBoundary` and `ByValue` proxies, including the outer
+wrappers frozen CGLIB proxies may need, and registers JDK proxy interface hints. Non-final class-based contract
+providers are supported without runtime CGLIB generation. An unfrozen existing proxy receives advisors directly;
+an extra pre-generated wrapper is harmless.
+
+Concrete inner contract providers, including constructor arguments with inferred module ownership, are supported.
+AOT predicts their boundary proxy from Spring's supplied bean type without looking up an inner bean by name.
+
+Boundary providers from interface-returning factories remain a native limit. Their concrete final/handler status
+is unknown during AOT, and generated definitions can lose the factory's module ownership and fail with `TL0044`.
+Declare the concrete provider type. The boundary's JVM registration, ordering and runtime proxy policy are unchanged.
+
+`ByValue` uses the declared interfaces at AOT runtime for an interface-returning factory without an existing Spring
+proxy. A plain JVM may use a class proxy from the concrete factory result; callers use the contract interface and
+get the same contract behavior (D-187, INV-6). Final handler providers still fail with `TL0029`; make them non-final.
+Rebuild after changing declared types or proxy chains. A `none` module contributes no contract proxy or hint.
+See the [roadmap](roadmap.md) for other native restrictions and [diagnostics](diagnostics.md) for AOT diagnostics.

@@ -196,6 +196,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-184 | **Native images and mode-aware events ship in 0.1.0 as M10 (native and AOT) then M11 (events); RFC 0001 §10's 0.2 and 0.3 rows for them fold into 0.1.0** | Events add types that need hints, so native goes first; 0.1.0 is not tagged (D-133). Amends D-5, D-19, D-120 | RFC 0004, 2026-12-01; owner |
 | D-185 | **Verify dependencies from compiled references; see below** | Optional annotation | M10.5; owner |
 | D-186 | **Generated descriptor snapshot; see below** | R-AOT-02 | M10.3; builder |
+| D-187 | **Pre-generated contract proxies; see below** | R-AOT-02, INV-6 | M10.6d; owner |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1055,6 +1056,36 @@ audiences are compared with `RecordedTopology`, alongside the runtime topology s
 naming the module, recorded value and runtime value. These lookups never enumerate descriptor directories, read
 `package-info.class`, or recompute listed sets. A native image uses only the generated snapshot for descriptor
 membership and listed-audience drift checks. Owner review decision, 2026-12-01; AC-AOT-02, AC-AOT-07, AC-AOT-08.
+
+### D-187 — Pre-generated contract proxies (M10.6d)
+
+An AOT-only adapter predicts `ContractTransactionBoundary` proxies after Spring's existing prediction chain,
+including `ByValue.Processor`, so Spring generates CGLIB classes and registers JDK proxy interface hints at build
+time. Prediction uses the runtime interfaces, advisors and class-proxy rule. The boundary's JVM registration,
+ordering and proxy strategy are unchanged; the adapter contributes no runtime advice. A `none` module contributes
+neither contract proxy classes nor hints (INV-2).
+
+Concrete inner contract providers, including constructor arguments, are supported. Their prediction starts from
+Spring's `RegisteredBean` type rather than looking up an inner name as a top-level bean; inferred module ownership
+determines the boundary proxy. Spring's named-bean prediction chain requires top-level definitions, so inner
+providers use their supplied concrete type directly.
+
+Prediction cannot inspect an existing `Advised` bean's frozen state. Both processors conservatively pre-generate the
+outer proxy that a frozen bean could require; an unfrozen bean still receives the advisors on its existing proxy.
+Extra generated classes are harmless. The existing proxy's class is also available from its creating processor.
+
+Interface-returning factories remain a native limit for the boundary: prediction cannot know the concrete
+class's final/handler status, and generated definitions can lose the factory's module ownership (TL0044).
+Declare the concrete provider type for boundary pre-generation. Resolving general AOT factory ownership is outside
+this decision; the boundary does not change runtime proxy policy to compensate.
+
+`ByValue.Processor` uses the declared interface type at AOT runtime when the bean has no existing `Advised` proxy,
+with JDK proxy hints for those interfaces. A plain JVM may instead choose a class proxy from the concrete factory
+result. This is an INV-6 parity note: callers use the contract interface, and contract behavior is unchanged.
+
+This supports non-final class-based contract providers and frozen CGLIB wrappers in native images without runtime
+CGLIB generation. Final handler providers remain unsupported and fail with TL0029 (D-89); changing a factory's
+declared type or the proxy chain requires an AOT rebuild. Owner decision, 2026-12-01; R-AOT-02, AC-AOT-15.
 
 ## Open questions
 

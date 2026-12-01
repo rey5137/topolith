@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.spring.cloud;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,7 +25,7 @@ class Resilience4jRuntimeHintsTest {
                 Resilience4jAdapter.CONFIGURATIONS).test(hints));
         assertTrue(RuntimeHintsPredicates.reflection().onFieldAccess(Resilience4JCircuitBreakerFactory.class,
                 Resilience4jAdapter.CUSTOMIZERS).test(hints));
-        assertEquals(2, hints.reflection().typeHints().count());
+        assertEquals(3, hints.reflection().typeHints().count());
     }
 
     @ParameterizedTest
@@ -31,11 +33,24 @@ class Resilience4jRuntimeHintsTest {
         "org.springframework.cloud.circuitbreaker.resilience4j",
         "org.springframework.cloud.client.circuitbreaker"
     })
-    void ac_aot_10_absent_optional_factories_contribute_no_hints(String hiddenPackage) throws Exception {
+    void ac_aot_10_absent_optional_factories_contribute_only_present_type_hints(String hiddenPackage)
+            throws Exception {
         try (FilteredClassLoader loader = new FilteredClassLoader(hiddenPackage)) {
             RuntimeHints hints = hints(loader);
 
-            assertEquals(0, hints.reflection().typeHints().count());
+            List<String> expected = hiddenPackage.equals("org.springframework.cloud.circuitbreaker.resilience4j")
+                    ? List.of("org.springframework.cloud.client.circuitbreaker.AbstractCircuitBreakerFactory",
+                            "org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory")
+                    : List.of(
+                            "org.springframework.cloud.circuitbreaker.resilience4j.Resilience4JCircuitBreakerFactory");
+            assertEquals(expected,
+                    hints.reflection().typeHints().map(type -> type.getType().getName()).sorted().toList());
+            hints.reflection().typeHints().forEach(type -> {
+                assertEquals(0, type.fields().count());
+                assertEquals(0, type.methods().count());
+                assertEquals(0, type.constructors().count());
+                assertTrue(type.getMemberCategories().isEmpty());
+            });
             assertEquals(0, hints.proxies().jdkProxyHints().count());
             assertEquals(0, hints.resources().resourcePatternHints().count());
         }

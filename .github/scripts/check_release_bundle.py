@@ -16,6 +16,7 @@ PUBLISHED_ARTIFACTS = {
     'topolith-spring-cloud': 'jar',
     'topolith-spring-cloud-gateway': 'jar',
     'topolith-processor': 'jar',
+    'topolith-maven-plugin': 'maven-plugin',
     'topolith-spring-test': 'jar',
 }
 
@@ -96,7 +97,7 @@ def check_bundle(staging_dir, expected_version=EXPECTED_VERSION):
 
         base = f'{artifact_id}-{expected_version}'
         expected_primary = [f'{base}.pom']
-        if packaging == 'jar':
+        if packaging in ('jar', 'maven-plugin'):
             expected_primary.extend([
                 f'{base}.jar',
                 f'{base}-sources.jar',

@@ -48,7 +48,9 @@ Native execution remains a CI-only check.
 An AOT build records each module's mode, exposure, audience configuration and external LoadBalancer service id.
 A `none` module records only its mode and contributes no beans or runtime hints. At JVM AOT startup, Topolith
 compares runtime descriptors and settings with that snapshot. Drift fails startup with `TL0063`; rebuild the host
-when changing the recorded topology. Native startup uses only the generated descriptor snapshot.
+when changing the recorded topology. Native startup uses only the generated descriptor snapshot. Both JVM AOT and
+native startup check runtime mode settings individually, then restore modes from the recorded topology without
+reflectively binding module mode objects. Runtime mode settings must still be present and match the recorded values.
 
 Endpoint URLs, timeouts, retry and circuit-breaker settings can be selected at startup within the recorded wiring.
 They cannot refresh in a running AOT or native host. Disable Spring Cloud refresh before processing:

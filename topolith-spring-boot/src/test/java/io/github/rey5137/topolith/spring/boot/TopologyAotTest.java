@@ -1,10 +1,12 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Writer;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -13,13 +15,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.errorfixture.clock.api.ClockContract;
+import io.github.rey5137.topolith.spring.boot.errorfixture.host.ErrorHost;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceSettings;
+import io.micrometer.observation.ObservationRegistry;
+import liquibase.integration.spring.SpringLiquibase;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aot.test.generate.TestGenerationContext;
@@ -39,6 +48,8 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.support.SpringFactoriesLoader;
 import org.springframework.core.test.tools.CompileWithForkedClassLoader;
 import org.springframework.core.test.tools.TestCompiler;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,6 +64,207 @@ public class TopologyAotTest {
 
     @TempDir
     Path temp;
+
+    @Test
+    void ac_aot_07_runtime_uses_generated_content_without_scanning_or_package_info_reads() throws IOException {
+        aot(Map.of("topolith.modules.sample.mode", "internal"), (build, runtime) -> {
+            TopologyResolver.Resolution resolution = runtime.getBean(TopologyResolver.RESOLUTION_BEAN,
+                    TopologyResolver.Resolution.class);
+            assertEquals(Set.of("sample"), resolution.topology().internal());
+            assertEquals(Set.of(), resolution.listed("sample"));
+        });
+    }
+
+    @Test
+    void ac_aot_07_none_module_migration_ownership_uses_runtime_resource_roots() throws IOException {
+        Path runtimeRoot = temp.resolve("runtime-module");
+        generated(Map.of("topolith.modules.sample.mode", "none"), Map.of(), null, false, Set.of(),
+                root -> {
+                    Fixtures.resource(root, "db/migration/V1__legacy.sql", "select 1;");
+                    Fixtures.resource(root, "db/master.yaml", "databaseChangeLog: []\n");
+                    return Files.move(root, runtimeRoot);
+                }, (build, runtime) -> {
+                    assertNull(runtime.getStartupFailure());
+                    TopologyResolver.Resolution resolution = runtime.getBean(TopologyResolver.RESOLUTION_BEAN,
+                            TopologyResolver.Resolution.class);
+                    assertEquals(Map.of(runtimeRoot.toFile().toURI().toString(), "sample"), resolution.rootOwners());
+                    assertEquals(Set.of(), resolution.topology().internal());
+                    ApplicationContextRunner migrations = new ApplicationContextRunner()
+                            .withClassLoader(runtime.getClassLoader()).withUserConfiguration(MigrationHost.class)
+                            .withPropertyValues("topolith.modules.sample.mode=none",
+                                    "spring.cloud.refresh.enabled=false")
+                            .withInitializer(context -> {
+                                for (String name : List.of(RecordedTopology.BEAN_NAME, RecordedDescriptors.BEAN_NAME)) {
+                                    context.getBeanFactory().registerSingleton(name,
+                                            runtime.getBeanFactory().getSingleton(name));
+                                }
+                            });
+                    migrations.withBean(Flyway.class, () -> Flyway.configure(runtime.getClassLoader())
+                                    .locations("classpath:db/migration").load())
+                            .run(context -> failure(context.getStartupFailure(), TopolithCode.TL0020,
+                                    "artifact of module 'sample'"));
+                    migrations.withBean(SpringLiquibase.class, () -> {
+                        SpringLiquibase liquibase = new SpringLiquibase();
+                        liquibase.setChangeLog("classpath:db/master.yaml");
+                        liquibase.setShouldRun(false);
+                        return liquibase;
+                    }).run(context -> failure(context.getStartupFailure(), TopolithCode.TL0020,
+                            "artifact of module 'sample'"));
+                });
+    }
+
+    @Test
+    void ac_aot_07_generated_listed_contract_still_requires_a_provider() throws IOException {
+        generatedClock("missing", new CallObservationTest.Recorder(), context ->
+                failure(context.getStartupFailure(), TopolithCode.TL0044,
+                        "module 'clock' lists " + ClockContract.class.getName() + " in provides", "Declare one @Bean"));
+    }
+
+    @Test
+    void ac_aot_07_generated_listed_contract_keeps_boundary_and_observation_ownership() throws IOException {
+        CallObservationTest.Recorder recorder = new CallObservationTest.Recorder();
+        generatedClock("outside", recorder, context -> {
+            assertNull(context.getStartupFailure());
+            TransactionTemplate caller = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            caller.setName("caller");
+            ClockContract clock = context.getBean(ClockContract.class);
+            assertEquals("inactive:null", caller.execute(status -> clock.now()));
+            assertEquals(1, recorder.calls().size());
+            assertEquals("clock", recorder.calls().get(0).getLowCardinalityKeyValue("module.id").getValue());
+            assertEquals(ClockContract.class.getName(),
+                    recorder.calls().get(0).getLowCardinalityKeyValue("contract").getValue());
+        });
+    }
+
+    private void generatedClock(String provider, CallObservationTest.Recorder recorder,
+            Consumer<AssertableApplicationContext> check) throws IOException {
+        Path root = Fixtures.dir(temp, "clock");
+        ContractExceptionsTest.contracts(root, "clock", ClockContract.class);
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root);
+                AnnotationConfigApplicationContext build = new AnnotationConfigApplicationContext()) {
+            build.setClassLoader(loader);
+            build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build",
+                    Map.of("topolith.modules.clock.mode", "internal", "spring.cloud.refresh.enabled", "false")));
+            TopologyResolver.resolve(build.getBeanFactory(), build.getEnvironment(), loader);
+            TestGenerationContext generation = new TestGenerationContext(TopologyAotTest.class);
+            String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
+                    .canonicalName();
+            generation.writeGeneratedContent();
+            TestCompiler.forSystem().with(generation).compile(compiled -> {
+                try (GenericApplicationContext recorded = new GenericApplicationContext()) {
+                    ApplicationContextInitializer<GenericApplicationContext> generated = compiled.getInstance(
+                            ApplicationContextInitializer.class, initializer);
+                    generated.initialize(recorded);
+                    new ApplicationContextRunner().withClassLoader(new AotRuntimeLoader(loader))
+                            .withUserConfiguration(ErrorHost.class)
+                            .withBean(ObservationRegistry.class, recorder::registry)
+                            .withPropertyValues("spring.liquibase.enabled=false",
+                                    "spring.data.jpa.repositories.enabled=false",
+                                    "spring.autoconfigure.exclude="
+                                            + "org.springframework.boot.hibernate.autoconfigure."
+                                            + "HibernateJpaAutoConfiguration",
+                                    "topolith.modules.clock.mode=internal", "test.clock.provider=" + provider)
+                            .withInitializer(runtime -> {
+                                for (String name : List.of(RecordedTopology.BEAN_NAME, RecordedDescriptors.BEAN_NAME)) {
+                                    runtime.getBeanFactory().registerSingleton(name,
+                                            recorded.getBeanFactory().getSingleton(name));
+                                }
+                            }).run(check::accept);
+                }
+            });
+        }
+    }
+
+    @Test
+    void ac_aot_07_generated_code_records_internal_listed_contracts_and_descriptor_content() throws IOException {
+        recordsDescriptors("internal");
+    }
+
+    @Test
+    void ac_aot_07_generated_code_records_loopback_listed_contracts_and_descriptor_content() throws IOException {
+        recordsDescriptors("loopback");
+    }
+
+    private void recordsDescriptors(String mode) throws IOException {
+        String contract = MODULE + ".api.ListedContract";
+        generated(Map.of("topolith.modules.sample.mode", mode), Map.of(), null, false, Set.of(contract),
+                (build, runtime) -> {
+                    assertNull(runtime.getStartupFailure());
+                    RecordedDescriptors recorded = runtime.getBean(RecordedDescriptors.class);
+                    assertEquals(Map.of("sample", Set.of(contract)), recorded.listed());
+                    assertEquals(recorded.listed(), TopologyResolver.resolve(runtime.getBeanFactory(),
+                            runtime.getEnvironment(), runtime.getClassLoader()).listed());
+                    DescriptorDiscovery.Found found = DescriptorDiscovery.discover(build.getClassLoader());
+                    assertEquals(found.modules(), recorded.modules().entrySet().stream()
+                            .map(entry -> Descriptors.parseModule(entry.getKey(), new ByteArrayInputStream(
+                                    entry.getValue().getBytes(StandardCharsets.US_ASCII)))).toList());
+                    assertEquals(found.apis(), recorded.apis().entrySet().stream()
+                            .map(entry -> Descriptors.parseApi(entry.getKey(), new ByteArrayInputStream(
+                                    entry.getValue().getBytes(StandardCharsets.US_ASCII)))).toList());
+                    assertEquals(found.importOwners(), recorded.importOwners());
+                    assertFalse(build.containsBean(RecordedDescriptors.BEAN_NAME));
+                });
+    }
+
+    @Test
+    void ac_aot_07_none_generates_no_listed_set_or_declaration_read() throws IOException {
+        aot(Map.of("topolith.modules.sample.mode", "none"), (build, runtime) -> {
+            assertTrue(runtime.getBean(RecordedDescriptors.class).listed().isEmpty());
+            assertFalse(runtime.containsBean("aotModuleBean"));
+        });
+    }
+
+    @Test
+    void ac_aot_07_external_generates_no_listed_set_or_declaration_read() throws IOException {
+        aot(Map.of("topolith.modules.sample.mode", "external",
+                "topolith.modules.sample.remote.url", "http://localhost:8090"), (build, runtime) -> {
+                    assertTrue(runtime.getBean(RecordedDescriptors.class).listed().isEmpty());
+                    assertFalse(runtime.containsBean("aotModuleBean"));
+                });
+    }
+
+    @Test
+    void ac_aot_08_hand_written_descriptor_fails_aot_processing_with_module_named_tl0064() throws IOException {
+        Path root = Fixtures.dir(temp, "hand-written");
+        Fixtures.module(root, "hand-written", "com.example.handwritten", List.of("com.example.handwritten.api"));
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            for (String mode : List.of("internal", "loopback")) {
+                new ApplicationContextRunner().withClassLoader(loader)
+                        .withPropertyValues("topolith.modules.hand-written.mode=" + mode,
+                                "spring.cloud.refresh.enabled=false")
+                        .withInitializer(context -> context.addBeanFactoryPostProcessor(factory -> {
+                            TopologyResolver.resolve(factory, context.getEnvironment(), loader);
+                            new TopologyAotProcessor().processAheadOfTime(factory);
+                        }))
+                        .run(context -> failure(context.getStartupFailure(), TopolithCode.TL0064,
+                                "module 'hand-written'", "@TopolithModule"));
+            }
+        }
+    }
+
+    @Test
+    void ac_aot_07_recorded_descriptors_are_deeply_immutable() {
+        Map<String, String> modules = new HashMap<>(Map.of("module", "content"));
+        Map<String, String> apis = new HashMap<>(Map.of("api", "content"));
+        Map<String, String> imports = new HashMap<>(Map.of("configuration", "sample"));
+        Set<String> contracts = new HashSet<>(Set.of("contract"));
+        Map<String, Set<String>> listed = new HashMap<>(Map.of("sample", contracts));
+        RecordedDescriptors recorded = new RecordedDescriptors(modules, apis, imports, listed);
+        modules.clear();
+        apis.clear();
+        imports.clear();
+        contracts.clear();
+        listed.clear();
+        assertEquals(Map.of("module", "content"), recorded.modules());
+        assertEquals(Map.of("api", "content"), recorded.apis());
+        assertEquals(Map.of("configuration", "sample"), recorded.importOwners());
+        assertEquals(Map.of("sample", Set.of("contract")), recorded.listed());
+        assertThrows(UnsupportedOperationException.class, () -> recorded.modules().clear());
+        assertThrows(UnsupportedOperationException.class, () -> recorded.apis().clear());
+        assertThrows(UnsupportedOperationException.class, () -> recorded.importOwners().clear());
+        assertThrows(UnsupportedOperationException.class, () -> recorded.listed().clear());
+        assertThrows(UnsupportedOperationException.class, () -> recorded.listed().get("sample").clear());
+    }
 
     @Test
     void ac_aot_01_generated_code_records_internal_mode_exposure_and_listed_audiences() throws Exception {
@@ -174,24 +386,29 @@ public class TopologyAotTest {
     }
 
     private void membership(boolean present, boolean api) throws IOException {
-        Path root = Fixtures.dir(temp, "membership");
-        if (present) {
-            if (api) {
-                Fixtures.api(root, "sample", MODULE + ".api");
-            } else {
-                Fixtures.module(root, "sample", MODULE, List.of());
-            }
-        }
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
-            Map<String, String> modes = present ? Map.of() : Map.of("sample", "internal");
-            new ApplicationContextRunner().withClassLoader(loader).withUserConfiguration(Host.class)
-                    .withPropertyValues("topolith.modules.sample.mode=internal")
-                    .withInitializer(context -> context.getBeanFactory().registerSingleton(RecordedTopology.BEAN_NAME,
-                            new RecordedTopology(modes, Set.of(), Map.of(), Map.of())))
-                    .run(context -> failure(context.getStartupFailure(), TopolithCode.TL0063, "sample",
-                            "recorded '" + (present ? "<absent>" : "internal") + "'",
-                            "runtime '" + (present ? "internal" : "<absent>") + "'"));
-        }
+        generated(Map.of("topolith.modules.sample.mode", "internal"),
+                present ? Map.of("topolith.modules.added.mode", "internal") : Map.of(), null, false, Set.of(),
+                root -> {
+                    if (!present) {
+                        Files.delete(root.resolve("META-INF/topolith/modules/sample.properties"));
+                    } else if (api) {
+                        Fixtures.api(root, "added", Fixtures.BASE + ".added.api");
+                    } else {
+                        Fixtures.module(root, "added", Fixtures.BASE + ".added", List.of());
+                    }
+                    return root;
+                }, (build, runtime) -> failure(runtime.getStartupFailure(), TopolithCode.TL0063,
+                        present ? "added" : "sample", "recorded '" + (present ? "<absent>" : "internal") + "'",
+                        "runtime '" + (present ? "internal" : "<absent>") + "'"));
+    }
+
+    @Test
+    void ac_aot_02_missing_generated_descriptor_snapshot_fails_with_tl0063() {
+        new ApplicationContextRunner().withUserConfiguration(Host.class)
+                .withInitializer(context -> context.getBeanFactory().registerSingleton(RecordedTopology.BEAN_NAME,
+                        new RecordedTopology(Map.of("sample", "internal"), Set.of(), Map.of(), Map.of())))
+                .run(context -> failure(context.getStartupFailure(), TopolithCode.TL0063,
+                        "generated descriptor snapshot missing", "rebuild the AOT host"));
     }
 
     @Test
@@ -321,9 +538,24 @@ public class TopologyAotTest {
     private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings,
             Set<String> runtimeAudiences, boolean removeMode,
             BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
+        generated(settings, runtimeSettings, runtimeAudiences, removeMode, Set.of(), check);
+    }
+
+    private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings,
+            Set<String> runtimeAudiences, boolean removeMode, Set<String> provides,
+            BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
+        generated(settings, runtimeSettings, runtimeAudiences, removeMode, provides, root -> root, check);
+    }
+
+    private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings,
+            Set<String> runtimeAudiences, boolean removeMode, Set<String> provides, RuntimeResources resources,
+            BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
         Map<String, Object> properties = new HashMap<>(settings);
         properties.putIfAbsent("spring.cloud.refresh.enabled", "false");
         Path root = Fixtures.dir(temp, "module");
+        Set<String> declared = new HashSet<>(provides);
+        declared.add(MODULE + ".api.OmittedContract");
+        ModuleDeclarationsAotTest.declaration(root, MODULE, "sample", declared);
         for (String name : List.of("AotModuleConfiguration", "AotModuleConfiguration$MobileController",
                 "AotModuleConfiguration$PartnerController")) {
             String resource = MODULE.replace('.', '/') + "/" + name + ".class";
@@ -338,14 +570,35 @@ public class TopologyAotTest {
         try (Writer writer = Files.newBufferedWriter(descriptor)) {
             Descriptors.write(ModuleDescriptor.builder("sample").packageName(MODULE)
                     .apiPackages(List.of(MODULE + ".api")).apiVersion("1.0.0")
-                    .audiences(Set.of("mobile", "partner")).build(), writer);
+                    .provides(provides).audiences(Set.of("mobile", "partner")).build(), writer);
         }
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root);
+        if (!provides.isEmpty()) {
+            Path api = root.resolve("META-INF/topolith/apis/sample.properties");
+            Files.createDirectories(api.getParent());
+            try (Writer writer = Files.newBufferedWriter(api)) {
+                Descriptors.write(ModuleDescriptor.builder("sample").packageName(MODULE)
+                        .apiPackages(List.of(MODULE + ".api")).apiVersion("1.0.0").provides(provides).build().api(),
+                        writer);
+            }
+        }
+        ClassLoader parent = getClass().getClassLoader();
+        if (Set.of("none", "external").contains(settings.get("topolith.modules.sample.mode"))) {
+            parent = new ClassLoader(parent) {
+                @Override
+                public java.util.Enumeration<URL> getResources(String name) throws IOException {
+                    if (name.equals(MODULE.replace('.', '/') + "/package-info.class")) {
+                        throw new AssertionError("Inactive module declaration was read: " + name);
+                    }
+                    return super.getResources(name);
+                }
+            };
+        }
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(parent, root);
                 AnnotationConfigApplicationContext build = new AnnotationConfigApplicationContext()) {
             build.setClassLoader(loader);
             build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
-            if (settings.get("topolith.modules.sample.mode").equals("loopback")) {
-                // Exercise recording separately from the servlet server required for loopback activation.
+            if (settings.get("topolith.modules.sample.mode").equals("loopback") || !provides.isEmpty()) {
+                // Exercise generated recording without activating contract providers or the loopback server.
                 TopologyResolver.resolve(build.getBeanFactory(), build.getEnvironment(), loader);
             } else {
                 build.register(Host.class);
@@ -361,22 +614,69 @@ public class TopologyAotTest {
                             .audiences(runtimeAudiences).build(), writer);
                 }
             }
-            TestCompiler.forSystem().with(generation).compile(compiled -> {
-                new ApplicationContextRunner(GenericApplicationContext::new).withClassLoader(loader)
-                        .withInitializer(runtime -> {
-                            Map<String, Object> values = new HashMap<>(properties);
-                            values.putAll(runtimeSettings);
-                            if (removeMode) {
-                                values.remove("topolith.modules.sample.mode");
-                            }
-                            runtime.getEnvironment().getPropertySources()
-                                    .addFirst(new MapPropertySource("runtime", values));
-                            ApplicationContextInitializer<GenericApplicationContext> generated = compiled.getInstance(
-                                    ApplicationContextInitializer.class, initializer);
-                            generated.initialize((GenericApplicationContext) runtime);
-                        }).run(runtime -> check.accept(build, runtime));
-            });
+            Path runtimeRoot = resources.change(root);
+            try (Fixtures.RecordingLoader runtimeLoader =
+                    new Fixtures.RecordingLoader(loader.getParent(), runtimeRoot)) {
+                TestCompiler.forSystem().with(generation).compile(compiled -> {
+                    new ApplicationContextRunner(GenericApplicationContext::new)
+                            .withClassLoader(new AotRuntimeLoader(runtimeLoader))
+                            .withInitializer(runtime -> {
+                                Map<String, Object> values = new HashMap<>(properties);
+                                values.putAll(runtimeSettings);
+                                if (removeMode) {
+                                    values.remove("topolith.modules.sample.mode");
+                                }
+                                runtime.getEnvironment().getPropertySources()
+                                        .addFirst(new MapPropertySource("runtime", values));
+                                ApplicationContextInitializer<GenericApplicationContext> generated =
+                                        compiled.getInstance(ApplicationContextInitializer.class, initializer);
+                                generated.initialize((GenericApplicationContext) runtime);
+                            }).run(runtime -> check.accept(build, runtime));
+                });
+            }
         }
+    }
+
+    private interface RuntimeResources {
+        Path change(Path root) throws IOException;
+    }
+
+    private static class AotRuntimeLoader extends ClassLoader {
+        AotRuntimeLoader(ClassLoader parent) {
+            super(parent);
+        }
+
+        @Override
+        public URL getResource(String name) {
+            check(name);
+            return super.getResource(name);
+        }
+
+        @Override
+        public java.util.Enumeration<URL> getResources(String name) throws IOException {
+            check(name);
+            return super.getResources(name);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            check(name);
+            return super.getResourceAsStream(name);
+        }
+
+        private static void check(String name) {
+            // The architecture check may locate a known descriptor root; discovery enumerates these directories.
+            if (name.endsWith("package-info.class") || name.equals(DescriptorDiscovery.MODULES)
+                    || name.equals(DescriptorDiscovery.APIS)) {
+                throw new AssertionError("AOT runtime scanned declaration or descriptor resources: " + name);
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import({TopolithAutoConfiguration.class, FlywayModulesAutoConfiguration.class,
+            LiquibaseModulesAutoConfiguration.class})
+    public static class MigrationHost {
     }
 
     @Configuration(proxyBeanMethods = false)

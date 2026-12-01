@@ -33,14 +33,23 @@ final class ModuleDeclarations {
      * sorted; empty when no {@code package-info.class} of its package carries a declaration with its id.
      */
     static Set<String> listed(ClassLoader loader, ModuleDescriptor module) {
+        return listed(loader, module, false);
+    }
+
+    static Set<String> listedForAot(ClassLoader loader, ModuleDescriptor module) {
+        return listed(loader, module, true);
+    }
+
+    private static Set<String> listed(ClassLoader loader, ModuleDescriptor module, boolean required) {
         Set<String> listed = new TreeSet<>();
+        boolean declared = false;
         String path = module.packageName().replace('.', '/') + "/package-info.class";
         String current = path;
         try {
             for (URL url : Collections.list(loader.getResources(path))) {
                 current = url.toString();
                 try (InputStream in = url.openStream()) {
-                    read(new ClassReader(in), module.id(), listed);
+                    declared |= read(new ClassReader(in), module.id(), listed);
                 }
             }
         } catch (IOException | RuntimeException e) {
@@ -52,11 +61,18 @@ final class ModuleDeclarations {
             failure.initCause(e);
             throw failure;
         }
+        if (required && !declared) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0064,
+                    "AOT processing cannot generate the listed provides set for module '" + module.id()
+                            + "': no matching @TopolithModule declaration was found in " + path + ".",
+                    "Rebuild module '" + module.id() + "' with a @TopolithModule declaration before building "
+                            + "the AOT host."));
+        }
         listed.retainAll(module.provides());
         return listed;
     }
 
-    private static void read(ClassReader reader, String id, Set<String> into) {
+    private static boolean read(ClassReader reader, String id, Set<String> into) {
         Set<String> provides = new TreeSet<>();
         String[] declared = new String[1];
         reader.accept(new ClassVisitor(SpringAsmInfo.ASM_VERSION) {
@@ -90,6 +106,8 @@ final class ModuleDeclarations {
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         if (id.equals(declared[0])) {
             into.addAll(provides);
+            return true;
         }
+        return false;
     }
 }

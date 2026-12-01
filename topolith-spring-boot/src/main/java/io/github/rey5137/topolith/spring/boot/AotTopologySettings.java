@@ -58,10 +58,9 @@ final class AotTopologySettings {
                 new MapPropertySource(EAGER_SOURCE, Map.of(EAGER_CLIENTS, List.copyOf(clients))));
     }
 
-    static void check(RecordedTopology recorded, Environment environment, ClassLoader loader) {
+    static void check(RecordedTopology recorded, Environment environment, DescriptorDiscovery.Found found) {
         Binder binder = Binder.get(environment);
         Map<String, Set<String>> audiences = new TreeMap<>();
-        DescriptorDiscovery.Found found = DescriptorDiscovery.discover(loader);
         Set<String> known = new TreeSet<>();
         found.modules().forEach(module -> {
             known.add(module.id());

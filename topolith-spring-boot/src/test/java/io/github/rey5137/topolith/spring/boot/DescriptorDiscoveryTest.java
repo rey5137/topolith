@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.zip.CRC32;
@@ -20,6 +21,7 @@ import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -106,6 +108,89 @@ class DescriptorDiscoveryTest {
             // A JAR written without directory entries shows no descriptor to a wildcard classpath* lookup.
             assertTrue(found.modules().stream().noneMatch(module -> module.id().equals("bare")));
         }
+    }
+
+    @Test
+    void ac_aot_07_recorded_ownership_rebases_from_plain_jar_to_nested_runtime_jar() throws Exception {
+        Path build = Files.write(temp.resolve("build.jar"), jar(true, userFiles()));
+        RecordedDescriptors recorded;
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {build.toUri().toURL()}, null)) {
+            String source = loader.getResource(DescriptorDiscovery.MODULES + "user.properties").toString();
+            recorded = new RecordedDescriptors(Map.of(source, new String(module("user", USER, USER_API),
+                    StandardCharsets.UTF_8)), Map.of(), Map.of(OUTSIDE + ".ColocatedAutoConfiguration", "user"),
+                    Map.of());
+        }
+        Path app = temp.resolve("runtime.jar");
+        try (OutputStream file = Files.newOutputStream(app); ZipOutputStream out = new ZipOutputStream(file)) {
+            // Snapshot resolution must not read native runtime content, even if it cannot be parsed.
+            stored(out, "BOOT-INF/lib/user.jar", jar(false, Map.of(DescriptorDiscovery.MODULES + "user.properties",
+                    "invalid descriptor".getBytes(StandardCharsets.UTF_8))));
+        }
+        Handlers.register();
+        URL runtime = JarUrl.create(app.toFile(), "BOOT-INF/lib/user.jar");
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {runtime}, null) {
+            @Override
+            public java.util.Enumeration<URL> getResources(String name) throws IOException {
+                assertEquals(DescriptorDiscovery.MODULES + "user.properties", name);
+                return super.getResources(name);
+            }
+        }) {
+            DescriptorDiscovery.Found found = DescriptorDiscovery.recorded(recorded, loader);
+            assertEquals(Map.of(runtime.toString(), "user"), found.rootOwners());
+            assertEquals(recorded.importOwners(), found.importOwners());
+            assertEquals("user", found.modules().get(0).id());
+            assertTrue(found.modules().get(0).source().contains("build.jar"));
+        }
+    }
+
+    @Test
+    void ac_aot_07_recorded_runtime_roots_with_multiple_modules_have_no_owner() throws Exception {
+        Path root = Fixtures.dir(temp, "shared");
+        Fixtures.module(root, "user", USER, List.of());
+        Fixtures.module(root, "payment", Fixtures.BASE + ".payment", List.of());
+        RecordedDescriptors recorded = new RecordedDescriptors(Map.of(
+                "file:/build/META-INF/topolith/modules/user.properties",
+                new String(module("user", USER, USER_API), StandardCharsets.UTF_8),
+                "file:/build/META-INF/topolith/modules/payment.properties",
+                new String(module("payment", Fixtures.BASE + ".payment", Fixtures.BASE + ".payment.api"),
+                        StandardCharsets.UTF_8)), Map.of(), Map.of(), Map.of());
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            assertEquals(Map.of(), DescriptorDiscovery.recorded(recorded, loader).rootOwners());
+        }
+    }
+
+    @Test
+    void ac_aot_07_known_descriptor_lookup_failures_have_tl0013() throws Exception {
+        RecordedDescriptors recorded = new RecordedDescriptors(Map.of(
+                "file:/build/META-INF/topolith/modules/user.properties",
+                new String(module("user", USER, USER_API), StandardCharsets.UTF_8)), Map.of(), Map.of(), Map.of());
+        ClassLoader denied = new ClassLoader(null) {
+            @Override
+            public java.util.Enumeration<URL> getResources(String name) throws IOException {
+                throw new IOException("denied " + name);
+            }
+        };
+        TopolithException rootsFailure = assertThrows(TopolithException.class,
+                () -> DescriptorDiscovery.recorded(recorded, denied));
+        assertEquals(TopolithCode.TL0013, rootsFailure.code());
+        assertTrue(rootsFailure.getMessage().contains("denied META-INF/topolith/modules/user.properties"));
+        TopolithException lookupFailure = assertThrows(TopolithException.class,
+                () -> DescriptorDiscovery.runtime(denied, Set.of("user")));
+        assertEquals(TopolithCode.TL0013, lookupFailure.code());
+        assertTrue(lookupFailure.getMessage().contains("denied META-INF/topolith/modules/user.properties"));
+        URL missing = temp.resolve("missing.properties").toUri().toURL();
+        ClassLoader unreadable = new ClassLoader(null) {
+            @Override
+            public java.util.Enumeration<URL> getResources(String name) {
+                return name.equals(DescriptorDiscovery.MODULES + "user.properties")
+                        ? java.util.Collections.enumeration(List.of(missing))
+                        : java.util.Collections.emptyEnumeration();
+            }
+        };
+        TopolithException contentFailure = assertThrows(TopolithException.class,
+                () -> DescriptorDiscovery.runtime(unreadable, Set.of("user")));
+        assertEquals(TopolithCode.TL0013, contentFailure.code());
+        assertTrue(contentFailure.getMessage().contains("missing.properties"));
     }
 
     @Test

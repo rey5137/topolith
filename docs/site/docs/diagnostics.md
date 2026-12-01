@@ -84,6 +84,15 @@ keeps running.
 | `TL0061` | An audience route lacks a `ModuleUnavailableException` handler. | warning | Add applicable advice. |
 | `TL0062` | Async internal audience handler (also logged on the runtime 502). | failure | Use a synchronous handler or HTTP target. |
 
+## AOT and descriptor verification
+
+| Code | Meaning | Severity | Fix |
+|---|---|---|---|
+| `TL0063` | AOT topology drift. | failure | Restore settings or rebuild. |
+| `TL0064` | An AOT host lacks a generated listed `provides` set. | failure | Rebuild the AOT host. |
+| `TL0065` | An AOT build has Spring Cloud refresh enabled. | failure | Disable refresh before building. |
+| `TL0066` | Descriptor verify-goal mismatch. | failure | Regenerate descriptors. |
+
 ## Boundaries
 
 | Code | Meaning | Severity | Fix |

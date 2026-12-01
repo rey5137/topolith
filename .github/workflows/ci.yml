@@ -34,6 +34,43 @@ jobs:
       - run: python3 .github/scripts/ac_audit.py
       - run: ./mvnw -B -ntp verify
 
+  aot-jvm:
+    name: Payment contracts (JVM AOT)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: >-
+          ./mvnw -B -ntp -pl samples/hosts/monolith -am -Paot clean verify
+          -Dtest=MonolithPaymentTest -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.timeout=300
+
+  native:
+    name: Payment contracts (native)
+    # Public repositories get 16 GB on ubuntu-latest, above the required 7 GB native-build minimum.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: graalvm/setup-graalvm@v1.6.7
+        with:
+          distribution: graalvm-community
+          java-version: '25'
+          cache: maven
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # The native profile caps each image builder with -J-Xmx4500m.
+      - run: >-
+          ./mvnw -B -ntp -pl samples/hosts/monolith -am -Paot,native clean verify
+          -Dtest=MonolithPaymentTest -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.timeout=300
+
   getting-started:
     runs-on: ubuntu-latest
     timeout-minutes: 20

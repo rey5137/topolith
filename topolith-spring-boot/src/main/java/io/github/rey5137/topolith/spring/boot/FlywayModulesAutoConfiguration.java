@@ -79,6 +79,14 @@ class FlywayModulesAutoConfiguration {
             this.flyway = flyway;
         }
 
+        static ModuleFlyway create(String id, String own, String host, ConfigurableListableBeanFactory factory,
+                Environment environment) {
+            ClassLoader loader = factory.getBeanClassLoader();
+            return new ModuleFlyway(own == null
+                    ? ModuleMigrationsRegistrar.moduleFlyway(factory, environment, loader, id, host)
+                    : ModuleMigrationsRegistrar.ownFlyway(factory.getBean(own, DataSource.class), loader, id));
+        }
+
         @Override
         public void afterPropertiesSet() {
             flyway.migrate();
@@ -113,9 +121,12 @@ class FlywayModulesAutoConfiguration {
                     return;
                 }
                 String own = ModuleMigrations.dataSource(id, ownDataSources);
-                RootBeanDefinition definition = new RootBeanDefinition(ModuleFlyway.class, () -> new ModuleFlyway(
-                        own == null ? moduleFlyway(factory, environment, loader, id, hostFlyway)
-                                : ownFlyway(factory.getBean(own, DataSource.class), loader, id)));
+                RootBeanDefinition definition = new RootBeanDefinition(ModuleFlyway.class);
+                definition.setFactoryMethodName("create");
+                definition.setAutowireMode(RootBeanDefinition.AUTOWIRE_CONSTRUCTOR);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(0, id);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(1, own);
+                definition.getConstructorArgumentValues().addIndexedArgumentValue(2, hostFlyway);
                 definition.setDefaultCandidate(false);
                 definition.setDependsOn(ModuleMigrations.dependsOn(topology, id, runners, host));
                 registry.registerBeanDefinition(Tool.FLYWAY.runnerName(id), definition);

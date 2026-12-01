@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.contract.Audience;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
+import org.springframework.aot.AotDetector;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -186,6 +187,9 @@ class ExposureConfiguration implements WebMvcConfigurer {
         @Bean
         static BeanFactoryPostProcessor topolithAudienceMatchers() {
             return factory -> {
+                if (AotDetector.useGeneratedArtifacts()) {
+                    return; // The generated initializer already registered the matcher definitions.
+                }
                 var resolution = factory.getBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class);
                 var registry = (BeanDefinitionRegistry) factory;
                 resolution.audiences().forEach((name, path) -> {
@@ -198,7 +202,7 @@ class ExposureConfiguration implements WebMvcConfigurer {
                     definition.getConstructorArgumentValues().addIndexedArgumentValue(1, path);
                     registry.registerBeanDefinition(beanName, definition);
                 });
-                // one matcher per audience that serves a module: none for a disabled gateway or all-none modules (INV-2)
+                // One matcher per serving audience; none for a disabled gateway or all-none modules (INV-2).
                 Map<String, List<String>> clients = new TreeMap<>();
                 resolution.gatewayRoutes().stream().filter(GatewayRoute::served).forEach(route ->
                         clients.computeIfAbsent(route.audience(), key -> new ArrayList<>())

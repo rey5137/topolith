@@ -91,8 +91,8 @@ class LoopbackConfiguration {
 
     /**
      * {@link PriorityOrdered}, so the resolver is in place before Spring's bean-override post-processor (an Ordered
-     * one) picks the target of a {@code @MockitoBean} or {@code @MockitoSpyBean} by type (AC-TEST-19). The resolution
-     * singleton is registered while the configuration classes are parsed, which precedes every other post-processor.
+     * one) picks the target of a {@code @MockitoBean} or {@code @MockitoSpyBean} by type (AC-TEST-19). At AOT runtime,
+     * configuration parsing is skipped, so resolve the generated topology before other post-processors need it.
      */
     static final class Startup implements BeanFactoryPostProcessor, PriorityOrdered, ApplicationContextAware {
         private ApplicationContext context;
@@ -109,7 +109,8 @@ class LoopbackConfiguration {
 
         @Override
         public void postProcessBeanFactory(ConfigurableListableBeanFactory factory) {
-            Topology topology = factory.getBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class)
+            Topology topology = TopologyResolver.resolve(factory, context.getEnvironment(),
+                    factory.getBeanClassLoader())
                     .topology();
             checkServer(context, context.getEnvironment(), topology.idsOf(Mode.LOOPBACK));
             LoopbackCandidateResolver.install(factory);
@@ -123,8 +124,8 @@ class LoopbackConfiguration {
      */
     @Bean
     static BeanFactoryPostProcessor topolithLoopbackProviderCheck() {
-        return factory -> checkProviders(factory, factory.getBean(TopologyResolver.RESOLUTION_BEAN,
-                TopologyResolver.Resolution.class).topology().idsOf(Mode.LOOPBACK));
+        return factory -> checkProviders(factory, TopologyResolver.resolve(factory, factory.getBean(Environment.class),
+                factory.getBeanClassLoader()).topology().idsOf(Mode.LOOPBACK));
     }
 
     /**
@@ -144,7 +145,8 @@ class LoopbackConfiguration {
                     }
                     Class<?> type = factory.getType(name, false);
                     String marker = factory.getBeanDefinition(name).isPrimary() ? "@Primary"
-                            : type != null && MergedAnnotations.from(type, SearchStrategy.TYPE_HIERARCHY).isPresent(PRIORITY) ? "@Priority" : null;
+                            : type != null && MergedAnnotations.from(type, SearchStrategy.TYPE_HIERARCHY)
+                                    .isPresent(PRIORITY) ? "@Priority" : null;
                     if (marker != null) {
                         throw new TopolithException(new Diagnostic(TopolithCode.TL0003, "provider bean '" + name
                                 + "' of loopback module '" + id + "' is " + marker + ", so a by-type lookup from "

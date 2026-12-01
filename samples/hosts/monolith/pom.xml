@@ -12,6 +12,9 @@
     <artifactId>sample-monolith</artifactId>
     <name>Topolith Sample Monolith</name>
     <description>Both modules internal</description>
+    <properties>
+        <native-maven-plugin.version>1.1.18</native-maven-plugin.version>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>io.github.rey5137</groupId>
@@ -113,4 +116,80 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- AC-AOT-15: clean removes test classes from earlier, non-AOT builds before the scoped compilation. -->
+        <!-- snippet:start monolith-aot-profile -->
+        <profile>
+            <id>aot</id>
+            <build>
+                <resources>
+                    <resource><directory>src/main/resources</directory></resource>
+                    <resource><directory>src/aot/resources</directory></resource>
+                </resources>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <testIncludes><testInclude>**/MonolithPaymentTest.java</testInclude></testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <includes><include>**/MonolithPaymentTest.java</include></includes>
+                            <systemPropertyVariables>
+                                <spring.aot.enabled>true</spring.aot.enabled>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>aot</id>
+                                <goals><goal>process-aot</goal><goal>process-test-aot</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- snippet:end monolith-aot-profile -->
+        <!-- Use together with -Paot; the native test goal runs the payment suite in a native JUnit image. -->
+        <!-- snippet:start monolith-native-profile -->
+        <profile>
+            <id>native</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>${native-maven-plugin.version}</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <mainClass>io.github.rey5137.topolith.samples.hosts.monolith.MonolithApplication</mainClass>
+                            <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+                            <buildArgs><buildArg>-J-Xmx4500m</buildArg></buildArgs>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>native-app</id>
+                                <phase>package</phase>
+                                <goals><goal>compile-no-fork</goal></goals>
+                            </execution>
+                            <execution>
+                                <id>native-payment-tests</id>
+                                <phase>integration-test</phase>
+                                <goals><goal>test</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- snippet:end monolith-native-profile -->
+    </profiles>
 </project>

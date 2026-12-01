@@ -77,7 +77,7 @@
         <dependency>
             <groupId>com.bucket4j</groupId>
             <artifactId>bucket4j_jdk17-caffeine</artifactId>
-            <version>8.22.0</version>
+            <version>8.23.0</version>
             <scope>test</scope>
         </dependency>
         <dependency>

@@ -52,6 +52,7 @@ public final class TopolithRefresh implements BeanClassLoaderAware {
     private final Map<String, Map<String, String>> runningLoopback = new HashMap<>();
     private final Map<String, Map<String, String>> runningAuth = new HashMap<>();
     private ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+    private boolean frozen;
 
     TopolithRefresh(Environment environment, Topology topology, TopolithRefreshStatus status,
             ObjectProvider<ExternalClientEndpoints> endpoints, ObjectProvider<ResilienceRefresh> resilience) {
@@ -73,8 +74,16 @@ public final class TopolithRefresh implements BeanClassLoaderAware {
         this.classLoader = classLoader;
     }
 
+    /** An AOT host reads runtime settings at startup only (AC-AOT-03). */
+    void freeze() {
+        frozen = true;
+    }
+
     /** Applies the changed property keys; keys outside {@code topolith.modules.<id>.} are ignored. */
     public synchronized void apply(Set<String> changedKeys) {
+        if (frozen) {
+            return;
+        }
         Map<String, Set<String>> changed = new TreeMap<>();
         for (String key : changedKeys) {
             int dot = key.startsWith(PREFIX) ? key.indexOf('.', PREFIX.length()) : -1;

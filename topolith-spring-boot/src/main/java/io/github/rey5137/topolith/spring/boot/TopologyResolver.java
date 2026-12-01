@@ -26,6 +26,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.ListedContracts;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.internal.ResilienceSettings;
 
 import org.springframework.beans.factory.BeanFactory;
@@ -99,7 +100,15 @@ final class TopologyResolver {
             if (registry.containsSingleton(RESOLUTION_BEAN)) {
                 return (Resolution) registry.getSingleton(RESOLUTION_BEAN);
             }
+            boolean aot = registry.containsSingleton(RecordedTopology.BEAN_NAME);
+            if (aot) {
+                AotTopologySettings.check((RecordedTopology) registry.getSingleton(RecordedTopology.BEAN_NAME),
+                        environment, loader);
+            }
             Resolution resolution = compute(environment, loader);
+            if (aot) {
+                ExternalClientProperties.register(environment, resolution.topology());
+            }
             registry.registerSingleton(RESOLUTION_BEAN, resolution);
             registry.registerSingleton(TOPOLOGY_BEAN, resolution.topology());
             return resolution;

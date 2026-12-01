@@ -146,17 +146,35 @@ final class TopologyResolver {
         return declared;
     }
 
+    /** Restore recorded modes while retaining extra runtime declarations for the topology's normal validation. */
+    private static Map<String, String> recordedModes(Environment env, RecordedTopology recorded) {
+        Map<String, String> modes = new HashMap<>(recorded.modes());
+        Binder binder = Binder.get(env);
+        try {
+            // Bind only JDK types: native resolution needs no ModeOnly reflection.
+            binder.bind(MODES, Bindable.mapOf(String.class, Object.class)).ifBound(bound ->
+                    bound.keySet().forEach(id -> {
+                        if (!modes.containsKey(id)) {
+                            modes.put(id, binder.bind(MODES + "." + id + ".mode", String.class).orElse(null));
+                        }
+                    }));
+        } catch (BindException e) {
+            throw new TopolithException(notAMode(e));
+        }
+        return modes;
+    }
+
     private static Resolution compute(Environment environment, ClassLoader loader, RecordedTopology recorded,
             RecordedDescriptors descriptors) {
         Environment env = environment == null ? new StandardEnvironment() : environment;
         ClassLoader classLoader = loader == null ? Thread.currentThread().getContextClassLoader() : loader;
         DescriptorDiscovery.Found found = descriptors == null ? DescriptorDiscovery.discover(classLoader)
                 : DescriptorDiscovery.recorded(descriptors, classLoader);
+        Map<String, String> modes = recorded == null ? declaredModes(env) : recordedModes(env, recorded);
         if (recorded != null) {
             DescriptorDiscovery.Found runtime = found;
             if (!NativeDetector.inNativeImage()) {
-                Set<String> ids = new TreeSet<>(recorded.modes().keySet());
-                ids.addAll(declaredModes(env).keySet());
+                Set<String> ids = new TreeSet<>(modes.keySet());
                 String standalone = standalone(env);
                 if (standalone != null) {
                     ids.add(standalone);
@@ -165,7 +183,7 @@ final class TopologyResolver {
             }
             AotTopologySettings.check(recorded, env, runtime);
         }
-        Topology topology = Topology.resolve(found.modules(), found.apis(), declaredModes(env), standalone(env));
+        Topology topology = Topology.resolve(found.modules(), found.apis(), modes, standalone(env));
         List<Diagnostic> problems = new ArrayList<>();
         Binder binder = Binder.get(env);
         Set<String> discovered = new TreeSet<>();

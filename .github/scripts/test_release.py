@@ -22,13 +22,14 @@ def load_check_module():
     return module
 
 
-def make_fake_pom(group_id, artifact_id, version, license_name='Apache License, Version 2.0'):
+def make_fake_pom(group_id, artifact_id, version, license_name='Apache License, Version 2.0', packaging='jar'):
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>{group_id}</groupId>
   <artifactId>{artifact_id}</artifactId>
   <version>{version}</version>
+  <packaging>{packaging}</packaging>
   <name>{artifact_id}</name>
   <description>Fake POM for {artifact_id}</description>
   <url>https://github.com/rey5137/topolith</url>
@@ -56,14 +57,15 @@ def make_fake_pom(group_id, artifact_id, version, license_name='Apache License, 
 def populate_valid_bundle(staging_dir, version='0.1.0'):
     module = load_check_module()
     group_dir = Path(staging_dir) / 'io' / 'github' / 'rey5137'
-    for artifact_id, packaging in module.PUBLISHED_ARTIFACTS.items():
+    artifacts = dict(module.PUBLISHED_ARTIFACTS, **{'topolith-maven-plugin': 'maven-plugin'})
+    for artifact_id, packaging in artifacts.items():
         vdir = group_dir / artifact_id / version
         vdir.mkdir(parents=True, exist_ok=True)
         base = f'{artifact_id}-{version}'
         pom_file = vdir / f'{base}.pom'
-        pom_file.write_text(make_fake_pom('io.github.rey5137', artifact_id, version))
+        pom_file.write_text(make_fake_pom('io.github.rey5137', artifact_id, version, packaging=packaging))
         files = [f'{base}.pom']
-        if packaging == 'jar':
+        if packaging in ('jar', 'maven-plugin'):
             for suffix in ('.jar', '-sources.jar', '-javadoc.jar'):
                 f = vdir / f'{base}{suffix}'
                 f.write_bytes(b'fake-jar-bytes')
@@ -75,6 +77,26 @@ def populate_valid_bundle(staging_dir, version='0.1.0'):
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_ac_build_13_maven_plugin_requires_signed_jar_sources_javadoc_and_pom(self):
+        checker = load_check_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            populate_valid_bundle(tmp)
+            checker.check_bundle(tmp)
+            self.assertEqual('maven-plugin', checker.PUBLISHED_ARTIFACTS['topolith-maven-plugin'])
+            version_dir = Path(tmp) / 'io/github/rey5137/topolith-maven-plugin/0.1.0'
+            base = 'topolith-maven-plugin-0.1.0'
+            for artifact in ('.pom', '.jar', '-sources.jar', '-javadoc.jar'):
+                for companion in ('', '.asc', '.md5', '.sha1', '.sha256', '.sha512'):
+                    path = version_dir / f'{base}{artifact}{companion}'
+                    with self.subTest(file=path.name):
+                        content = path.read_bytes()
+                        path.unlink()
+                        try:
+                            with self.assertRaisesRegex(ValueError, r'missing (artifact file|signature|checksum)'):
+                                checker.check_bundle(tmp)
+                        finally:
+                            path.write_bytes(content)
+
     def test_ac_build_13_root_pom_release_profile_and_ci_dry_run(self):
         tree = ET.parse(ROOT_POM)
         root = tree.getroot()

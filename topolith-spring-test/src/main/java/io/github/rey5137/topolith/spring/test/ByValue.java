@@ -46,6 +46,7 @@ import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
 import org.springframework.core.ResolvableType;
 import org.springframework.test.util.AopTestUtils;
@@ -219,7 +220,13 @@ final class ByValue {
          * inline spy keeps the provider's own class, so the class name alone does not show it.
          */
         private static boolean mock(Object bean, Class<?> type) {
+            return mock(bean, type, NativeDetector.inNativeImage());
+        }
+
+        static boolean mock(Object bean, Class<?> type, boolean nativeImage) {
             if (type.getName().contains("$MockitoMock$")) { return true; }
+            // Mockito's plugin proxies cannot initialize in native images, where mocks are unsupported.
+            if (nativeImage) { return false; }
             if (!ClassUtils.isPresent("org.mockito.Mockito", type.getClassLoader())) { return false; }
             try {
                 Object target = bean;

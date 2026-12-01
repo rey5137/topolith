@@ -602,6 +602,32 @@ class TopolithByValueTest {
         });
     }
 
+    @Test
+    void ac_aot_15_native_mock_detection_skips_mockito_lookup() {
+        boolean[] lookedUp = {false};
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.startsWith("org.mockito.")) {
+                    lookedUp[0] = true;
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        Object bean = Proxy.newProxyInstance(loader, new Class<?>[]{Runnable.class}, (proxy, method, args) -> null);
+        assertFalse(ByValue.Processor.mock(bean, bean.getClass(), true));
+        assertFalse(lookedUp[0]);
+        assertFalse(ByValue.Processor.mock(bean, bean.getClass(), false));
+        assertTrue(lookedUp[0]);
+    }
+
+    @Test
+    void ac_aot_15_native_mock_detection_keeps_the_class_name_check() {
+        var mock = new fixture.invoice.InvoicesFake$MockitoMock$1();
+        assertTrue(ByValue.Processor.mock(mock, mock.getClass(), true));
+    }
+
     @TopolithByValue("invoice")
     static class Selected { }
 

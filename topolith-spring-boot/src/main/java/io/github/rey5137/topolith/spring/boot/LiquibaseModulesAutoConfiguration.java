@@ -22,8 +22,10 @@ import liquibase.changelog.ChangeSet;
 import liquibase.changelog.DatabaseChangeLog;
 import liquibase.exception.LiquibaseException;
 import liquibase.integration.spring.SpringLiquibase;
+import liquibase.integration.spring.SpringResourceAccessor;
 import liquibase.parser.ChangeLogParserFactory;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import liquibase.resource.ResourceAccessor;
 import liquibase.ui.UIServiceEnum;
 
 import org.springframework.beans.BeansException;
@@ -46,6 +48,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
 import org.springframework.context.ResourceLoaderAware;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.core.type.AnnotationMetadata;
@@ -72,7 +75,7 @@ class LiquibaseModulesAutoConfiguration {
 
     @Bean
     static BeanPostProcessor topolithLiquibaseChangelogCheck(Environment environment) {
-        return new ChangelogCheck(environment);
+        return new ChangelogCheck(environment, NativeDetector.inNativeImage());
     }
 
     /**
@@ -234,13 +237,22 @@ class LiquibaseModulesAutoConfiguration {
      * {@code include} and {@code includeAll} resolve) yields a change set from {@code db/modules/} or from a module's
      * artifact.
      */
-    private static final class ChangelogCheck implements BeanPostProcessor, BeanFactoryAware, BeanClassLoaderAware {
+    static final class ChangelogCheck
+            implements BeanPostProcessor, BeanFactoryAware, BeanClassLoaderAware, ResourceLoaderAware {
         private final Environment environment;
+        private final boolean nativeImage;
         private BeanFactory beanFactory;
         private ClassLoader classLoader;
+        private ResourceLoader resourceLoader;
 
-        ChangelogCheck(Environment environment) {
+        ChangelogCheck(Environment environment, boolean nativeImage) {
             this.environment = environment;
+            this.nativeImage = nativeImage;
+        }
+
+        @Override
+        public void setResourceLoader(ResourceLoader resourceLoader) {
+            this.resourceLoader = resourceLoader;
         }
 
         @Override
@@ -320,7 +332,8 @@ class LiquibaseModulesAutoConfiguration {
 
         private void includes(String changeLog, String path, Resolution resolution, List<Diagnostic> found)
                 throws IOException, LiquibaseException {
-            ClassLoaderResourceAccessor accessor = new ClassLoaderResourceAccessor(classLoader);
+            ResourceAccessor accessor = nativeImage ? new SpringResourceAccessor(resourceLoader)
+                    : new ClassLoaderResourceAccessor(classLoader);
             DatabaseChangeLog parsed = ChangeLogParserFactory.getInstance().getParser(path, accessor)
                     .parse(path, new ChangeLogParameters(), accessor);
             Set<String> files = new TreeSet<>();

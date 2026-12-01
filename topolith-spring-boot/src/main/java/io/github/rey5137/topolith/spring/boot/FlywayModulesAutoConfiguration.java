@@ -40,7 +40,9 @@ import org.springframework.context.EnvironmentAware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.type.AnnotationMetadata;
 
 /**
@@ -50,7 +52,7 @@ import org.springframework.core.type.AnnotationMetadata;
  * {@code flyway_schema_history_<id>}. It runs after every host runner (Flyway or Liquibase) and after the runners of
  * the modules it requires, whichever their tool, even when the host switched its own Flyway off. A module with exactly
  * one DataSource of its own and no runner of its own gets the same runner on that DataSource instead (D-112). A host
- * location that reaches a module's scripts is TL0020. Only this file touches Flyway.
+ * location that reaches a module's scripts is TL0020.
  */
 @AutoConfiguration(afterName = {
         "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
@@ -81,10 +83,16 @@ class FlywayModulesAutoConfiguration {
 
         static ModuleFlyway create(String id, String own, String host, ConfigurableListableBeanFactory factory,
                 Environment environment) {
+            return createForRuntime(id, own, host, factory, environment, NativeDetector.inNativeImage());
+        }
+
+        static ModuleFlyway createForRuntime(String id, String own, String host,
+                ConfigurableListableBeanFactory factory, Environment environment, boolean nativeImage) {
             ClassLoader loader = factory.getBeanClassLoader();
             return new ModuleFlyway(own == null
-                    ? ModuleMigrationsRegistrar.moduleFlyway(factory, environment, loader, id, host)
-                    : ModuleMigrationsRegistrar.ownFlyway(factory.getBean(own, DataSource.class), loader, id));
+                    ? ModuleMigrationsRegistrar.moduleFlyway(factory, environment, loader, id, host, nativeImage)
+                    : ModuleMigrationsRegistrar.ownFlyway(factory.getBean(own, DataSource.class), loader, id,
+                            nativeImage));
         }
 
         @Override
@@ -143,7 +151,7 @@ class FlywayModulesAutoConfiguration {
          * DataSource and the settings are the few {@code spring.flyway.*} keys below.
          */
         private static Flyway moduleFlyway(ConfigurableListableBeanFactory factory, Environment environment,
-                ClassLoader loader, String id, String hostFlyway) {
+                ClassLoader loader, String id, String hostFlyway, boolean nativeImage) {
             FluentConfiguration module = new FluentConfiguration(loader);
             if (hostFlyway == null) {
                 Binder binder = Binder.get(environment);
@@ -153,8 +161,8 @@ class FlywayModulesAutoConfiguration {
                         .defaultSchema(binder.bind("spring.flyway.default-schema", String.class).orElse(null))
                         .createSchemas(binder.bind("spring.flyway.create-schemas", Boolean.class).orElse(true))
                         .installedBy(binder.bind("spring.flyway.installed-by", String.class).orElse(null));
-                return module.locations(ModuleMigrations.location(id)).table(ModuleMigrations.table(id))
-                        .baselineOnMigrate(true).baselineVersion("0").load();
+                return load(module.locations(ModuleMigrations.location(id)).table(ModuleMigrations.table(id))
+                        .baselineOnMigrate(true).baselineVersion("0"), nativeImage);
             }
             Configuration host = factory.getBean(hostFlyway, Flyway.class).getConfiguration();
             if (host.getDataSource() != null) {
@@ -162,7 +170,7 @@ class FlywayModulesAutoConfiguration {
             } else {
                 module.dataSource(host.getUrl(), host.getUser(), host.getPassword());
             }
-            return module.schemas(host.getSchemas()).defaultSchema(host.getDefaultSchema())
+            return load(module.schemas(host.getSchemas()).defaultSchema(host.getDefaultSchema())
                     .createSchemas(host.isCreateSchemas()).tablespace(host.getTablespace())
                     .encoding(host.getEncoding()).detectEncoding(host.isDetectEncoding())
                     .placeholderReplacement(host.isPlaceholderReplacement()).placeholders(host.getPlaceholders())
@@ -176,16 +184,24 @@ class FlywayModulesAutoConfiguration {
                     .executeInTransaction(host.isExecuteInTransaction()).mixed(host.isMixed())
                     .group(host.isGroup()).jdbcProperties(host.getJdbcProperties())
                     .locations(ModuleMigrations.location(id)).table(ModuleMigrations.table(id))
-                    .baselineOnMigrate(true).baselineVersion("0").load();
+                    .baselineOnMigrate(true).baselineVersion("0"), nativeImage);
         }
 
         /**
          * The Flyway of a module on its own DataSource (D-112): none of the host's settings, which describe another
          * database, only the module's location and history table, baselined at version 0 as on the host's.
          */
-        private static Flyway ownFlyway(DataSource dataSource, ClassLoader loader, String id) {
-            return new FluentConfiguration(loader).dataSource(dataSource).locations(ModuleMigrations.location(id))
-                    .table(ModuleMigrations.table(id)).baselineOnMigrate(true).baselineVersion("0").load();
+        private static Flyway ownFlyway(DataSource dataSource, ClassLoader loader, String id, boolean nativeImage) {
+            return load(new FluentConfiguration(loader).dataSource(dataSource).locations(ModuleMigrations.location(id))
+                    .table(ModuleMigrations.table(id)).baselineOnMigrate(true).baselineVersion("0"), nativeImage);
+        }
+
+        private static Flyway load(FluentConfiguration configuration, boolean nativeImage) {
+            if (nativeImage) {
+                configuration.resourceProvider(new ModuleFlywayResourceProvider(configuration,
+                        new PathMatchingResourcePatternResolver(configuration.getClassLoader())));
+            }
+            return configuration.load();
         }
 
         @Override

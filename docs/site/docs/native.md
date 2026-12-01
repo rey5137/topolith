@@ -40,6 +40,14 @@ DataSource or host runner bean names; connection settings, migration resources a
 resolved at runtime. A `none` module registers no runner. Migration ownership roots follow the runtime artifacts,
 including when their locations differ from the build environment.
 
+In a native image, each Topolith-managed module Flyway lists its migration resources through Spring's resource
+resolver, since Flyway's classpath scanner cannot enumerate native `resource:` URLs. JVM runners keep Flyway's
+default scanner. A host Flyway's custom resource provider stays on the host; module runners use their own fixed
+locations and provider, following D-32's settings allow-list.
+The runtime TL0020 Liquibase ownership check also uses Spring's accessor in a native image, so `includeAll`
+enumerates the same resources as the module's SpringLiquibase runner. Module migration inventory already uses
+Spring's resolver, both during AOT registration and in runtime validation and changelog selection.
+
 The JVM AOT payment suite passes with the generated test context, including audience security matchers.
 Native execution remains a CI-only check.
 

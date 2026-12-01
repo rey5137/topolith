@@ -105,6 +105,18 @@ final class ContractExceptions {
         }
     }
 
+    /** API exceptions need caller-side constructors even when an unchecked type is absent from {@code throws}. */
+    static Set<String> exceptionTypes(Set<String> packages, ClassLoader loader) {
+        Set<String> exceptions = new TreeSet<>();
+        for (String name : classes(packages, loader)) {
+            ClassFile type = ClassFile.read(name, loader);
+            if (type != null && !type.isAbstract() && type.exception(loader)) {
+                exceptions.add(name);
+            }
+        }
+        return exceptions;
+    }
+
     /** The classes directly in each package (no subpackages), sorted, from every classpath root. */
     private static Set<String> classes(Set<String> packages, ClassLoader loader) {
         PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(loader);

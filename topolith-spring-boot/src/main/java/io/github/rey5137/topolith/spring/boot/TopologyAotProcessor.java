@@ -48,9 +48,12 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
                     "Set " + AotTopologySettings.REFRESH + " to false before building the AOT host."));
         }
         RecordedTopology recorded = AotTopologySettings.capture(resolution, environment);
-        RecordedDescriptors descriptors = capture(factory.getBeanClassLoader(), resolution);
+        DescriptorDiscovery.Found found = DescriptorDiscovery.discover(factory.getBeanClassLoader());
+        RecordedDescriptors descriptors = capture(factory.getBeanClassLoader(), resolution, found);
         AotTopologySettings.eagerLoad(environment, recorded);
         return (generation, code) -> {
+            TopologyRuntimeHints.register(generation.getRuntimeHints(), factory.getBeanClassLoader(), resolution,
+                    found, factory);
             ValueCodeGenerator values = ValueCodeGenerator.withDefaults();
             var initializer = code.getMethods().add("registerRecordedTopology", method -> method
                     .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -70,8 +73,8 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
         };
     }
 
-    private static RecordedDescriptors capture(ClassLoader loader, TopologyResolver.Resolution resolution) {
-        DescriptorDiscovery.Found found = DescriptorDiscovery.discover(loader);
+    private static RecordedDescriptors capture(ClassLoader loader, TopologyResolver.Resolution resolution,
+            DescriptorDiscovery.Found found) {
         Map<String, String> modules = new TreeMap<>();
         Map<String, String> apis = new TreeMap<>();
         Map<String, Set<String>> listed = new TreeMap<>();

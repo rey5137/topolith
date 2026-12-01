@@ -72,7 +72,10 @@ compile its declaration with `topolith-processor` and rebuild.
 
 Runtime hints cover descriptor resources, JDK contract proxies, Spring HTTP service clients, Resilience4j reflected
 fields, Jackson contract payloads, declared exceptions and ProblemDetail translation, and the Topolith actuator
-endpoint. These hints follow the resolved topology: a `none` module contributes none.
+endpoint. These hints follow the resolved topology: a `none` module contributes none. Static registrars also retain
+the types used in class-presence checks, including SLF4J MDC, optional Spring integrations and the Spring test
+helpers, when present on the build classpath. Those type-only hints keep native activation checks consistent with
+JVM checks; they do not activate a module or register reflective access to its members.
 
 ## Verify descriptors
 

@@ -1,0 +1,2 @@
+org.springframework.aot.hint.RuntimeHintsRegistrar=\
+io.github.rey5137.topolith.spring.cloud.gateway.GatewayRuntimeHints

@@ -43,7 +43,7 @@ class GatewayLayeringTest {
                 }
                 if (target.startsWith("jakarta.servlet.")) {
                     assertTrue(Set.of("HttpGatewayTarget", "InternalGatewayTarget", "TargetRequest",
-                            "CapturedResponse", "BodyLimit", "GatewayBypass").contains(owner),
+                            "CapturedResponse", "BodyLimit", "GatewayBypass", "GatewayRuntimeHints").contains(owner),
                             dependency.getDescription());
                 }
             }

@@ -78,6 +78,11 @@
                 <artifactId>topolith-spring-test</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>io.github.rey5137</groupId>
+                <artifactId>topolith-maven-plugin</artifactId>
+                <version>${project.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 </project>

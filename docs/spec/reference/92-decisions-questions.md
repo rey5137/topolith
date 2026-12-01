@@ -194,6 +194,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-182 | **Startup fails, naming the publisher, the listener and what is missing, on a crossing event with no transport on either side (D-120's code), no inbound for a subscribed event, the in-memory transport outside a test or with an `external` crossing, and the D-175, D-176, D-178 and D-179 checks** (RFC 0004 E-8) | No silently lost event in any placement | RFC 0004, 2026-12-01; owner |
 | D-183 | **`topolith-spring-test` ships an in-memory `EventTransport` that JSON round-trips every envelope through the real inbound path and can inject duplicates and reordering; by-value checks apply to events in internal mode (D-119); the Kafka and AMQP adapters get Testcontainers tests and the Cloud Stream adapter its test binder** (RFC 0004 E-9) | The placement test and the mode matrix cover crossing events without a broker | RFC 0004, 2026-12-01; owner |
 | D-184 | **Native images and mode-aware events ship in 0.1.0 as M10 (native and AOT) then M11 (events); RFC 0001 §10's 0.2 and 0.3 rows for them fold into 0.1.0** | Events add types that need hints, so native goes first; 0.1.0 is not tagged (D-133). Amends D-5, D-19, D-120 | RFC 0004, 2026-12-01; owner |
+| D-185 | **Verify dependencies from compiled references; see below** | Optional annotation | M10.5; owner |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1018,6 +1019,17 @@ before 0.1, because a rename after release breaks callers.
 The processor writes the lowest `format-version` that can express the descriptor. In 0.1 that is always 1. A format bump
 then reaches a consumer only when a provider uses a feature of the new format, so consumers need not upgrade before
 providers (D-27).
+
+### D-185 — Verify-goal required dependencies (M10.5)
+
+The goal collects every package referenced by the module's compiled classes that is an API package of another
+module, using API descriptors (`META-INF/topolith/apis/*.properties`) on the dependency classpath. Each owning
+module must appear in the descriptor's `requires` or `optional`. Each missing owner fails with TL0066 naming
+`requires` and the missing module id. Extra `requires` or `optional` entries without class references pass.
+
+If the descriptor root's `package-info.class` carries `@TopolithModule`, read its CLASS-retained annotation from
+bytecode and require its `requires` to equal the descriptor's `requires`. A difference fails with TL0066 naming
+`requires`. A hand-written descriptor needs no annotation. Owner decision, 2026-12-01; AC-BUILD-21, AC-BUILD-22.
 
 ## Open questions
 

@@ -62,7 +62,7 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | §6: latency and failure (loopback, fault injection, mode matrix) | R-EXT-10, R-TEST-05 |
 | §8: API-only dependencies and architecture | R-BUILD-02, R-ARCH-01 |
 | §8: frozen baseline and startup enforcement | R-ARCH-03, R-ARCH-04, R-ARCH-05 |
-| §9: deterministic modes for later AOT | R-MODE-01 |
+| §9: deterministic modes and AOT in 0.1 (D-170, D-184) | R-MODE-01, R-AOT-01, R-AOT-02 |
 | §10: 0.1 components and modes | R-ROAD-01, R-BUILD-01, R-MODE-01 |
 | §10: activation, endpoints, timeouts and startup validation | R-MODE-02, R-MODE-04, R-EXT-02, R-EXT-03, R-VAL-01 |
 | §10: ProblemDetail errors and ArchUnit rules | R-EXT-04, R-ARCH-01, R-ARCH-02 |
@@ -72,6 +72,10 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | §12: inclusion, explicit mode and metadata | R-MODE-01, R-MODE-02, R-DESC-01 |
 | §12: platform, ownership and fixed prefix | R-BUILD-04, R-VAL-02, R-EXT-05 |
 | Compatibility: incubating public types | R-BUILD-06 |
+| RFC 0004 Part N, N-1: recorded topology, drift, refresh and service ids | R-AOT-01 |
+| RFC 0004 Part N, N-2 and N-3: generated sets, descriptors and hints | R-AOT-02 |
+| RFC 0004 Part N, N-4: Maven plugin and verify goal | R-BUILD-01, R-BUILD-02 |
+| RFC 0004 Part N, N-5: JVM AOT and native CI, scope and exceptions | R-AOT-02, R-BUILD-05, R-BUILD-06 |
 
 ## RFC 0002 0.1 coverage
 
@@ -106,8 +110,6 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 - RFC §9 and §10: topology file generation, Helm/Kubernetes generation and extraction reports are 0.4.
 - RFC §4.3, §8 and §10: the automated adoption goal, per-module config tooling and data-ownership checks are 0.5;
   0.1 includes the adoption documentation and persistence isolation.
-- D-19: the `topolith:verify` Maven goal for hand-written descriptor bytecode verification is deferred beyond 0.1;
-  startup still validates descriptors.
 - D-16: retry, circuit breakers and declarations of idempotency are scheduled for 0.1.0 in M7 (D-74); their rules are
   R-DESC-05, R-EXT-14 and R-EXT-15 (M7.1, D-100 through D-105).
 - RFC §8 and §10: the Modulith bridge, graph docs, Backstage export, API compatibility gate, hybrid local development

@@ -1,0 +1,88 @@
+# 16 — Native images and AOT
+
+This file specifies recorded AOT topology, drift validation, generated descriptor data and native runtime hints.
+The Maven verification goal is specified in `delivery/61-build-release.md`; native exceptions are listed in
+`delivery/62-roadmap.md`, and diagnostic meanings are in `reference/90-catalog.md`.
+
+## Rules
+
+### R-AOT-01 — Recorded topology and drift
+
+Topolith's `BeanFactoryInitializationAotProcessor` writes each module's resolved mode, `expose` set and listed
+audiences into generated code. It also records each external module's `service-id`. With AOT enabled, startup resolves
+the same keys from the runtime environment and compares them with the recorded values. Any difference fails startup
+with TL0063, naming the module, the recorded value and the runtime value. This applies to JVM AOT and native hosts.
+For a `none` module, only its `none` mode is recorded; it contributes no eager-load client, module bean or activation
+at build time or runtime (INV-2). Implements INV-9 and D-170.
+
+Endpoints (`url`), timeouts and resilience settings remain runtime settings, read at startup rather than fixed by the
+AOT topology. Spring Cloud imposes two AOT restrictions:
+
+- `spring.cloud.refresh.enabled=false` is required: `RefreshScope` cannot be generated ahead of time, including
+  Resilience4J's refresh-scoped registry. If refresh is enabled, Topolith's AOT processor fails the build with TL0065,
+  naming `spring.cloud.refresh.enabled`. An AOT host never refreshes these settings; the refresh behavior in
+  `api/12-external.md` does not apply.
+- The processor adds each external module's `service-id` to `spring.cloud.loadbalancer.eager-load.clients` at build
+  time so Spring Cloud LoadBalancer can generate its child context. The ids are recorded with the topology, and the
+  startup drift check covers them. Service ids cannot change at runtime under AOT.
+
+- AC-AOT-01 (M10.2): AOT processing records every module's resolved mode and, for non-`none` modules, its `expose` set
+  and listed audiences, plus each external module's `service-id`; both JVM AOT and native startup compare the
+  corresponding runtime values.
+- AC-AOT-02 (M10.2): Changing a recorded mode, `expose` set, listed audience set or external `service-id` fails AOT
+  startup with TL0063 naming the module, the recorded value and the runtime value; unchanged topology starts.
+- AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
+  topology drift and take effect at startup; an AOT host does not refresh them afterward.
+- AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming
+  `spring.cloud.refresh.enabled`; setting it to `false` permits AOT processing.
+- AC-AOT-05 (M10.2): AOT processing adds every external module's `service-id` to
+  `spring.cloud.loadbalancer.eager-load.clients`, retaining host-listed clients; those module ids are recorded and
+  checked for drift, and the generated LoadBalancer child contexts can serve their calls.
+- AC-AOT-06 (M10.2): A `none` module adds no eager-load client, recorded `expose` set or `service-id`, even with
+  leftover module settings; only its `none` mode is recorded. It contributes no module bean or activation in the
+  generated AOT host or at runtime.
+
+### R-AOT-02 — Generated sets and runtime hints
+
+Under AOT, D-128's listed `provides` set and each descriptor's content are written into generated code. A native host
+never reads `package-info.class`. An AOT host with a hand-written descriptor and no generated listed set fails the
+build with TL0064 naming the module, rather than dropping the listed-contract checks at runtime. Implements D-171.
+
+A `RuntimeHintsRegistrar` registers the following for every module whose mode is not `none` (D-172):
+
+- descriptor resources, retained for the actuator even though descriptor content is generated;
+- JDK proxies for the by-value proxy; Spring's HTTP service registry already hints external client proxies because
+  Topolith's registrar runs at build time;
+- the members read reflectively by `Resilience4jAdapter` for TL0003: `AbstractCircuitBreakerFactory.getConfigurations`
+  and `Resilience4JCircuitBreakerFactory.circuitBreakerCustomizers`; omitting them causes native startup to fail with
+  TL0041;
+- Jackson binding for contract and event types;
+- declared exceptions and ProblemDetail mapping;
+- actuator payload types.
+
+A `none` module contributes no hint (INV-2), checked against the generated hint files. External modules need hints too.
+
+Native support covers the servlet stack, optional `topolith-spring-cloud`, audiences and events. CI builds
+`samples/hosts/monolith` with GraalVM's `native-maven-plugin` and runs the payment contract suite against the binary.
+A JVM job runs the same suite with `spring.aot.enabled=true`. The native CI runner has at least 7 GB of memory.
+Every native exception is documented in `delivery/62-roadmap.md`, including the refresh and service-id restrictions
+in R-AOT-01. Implements D-174; user documentation and the changelog are covered by R-BUILD-05 and R-BUILD-06.
+
+- AC-AOT-07 (M10.3): AOT generates the listed `provides` set and descriptor content; native runtime uses them without
+  reading `package-info.class`, while retaining the listed-contract validation and ownership behavior of D-128.
+- AC-AOT-08 (M10.3): An AOT build using a hand-written descriptor without a generated listed set fails with TL0064
+  naming the module.
+- AC-AOT-09 (M10.4): Every non-`none` module, including an external module, has descriptor resource hints for actuator
+  access and JDK proxy hints for by-value contracts; external HTTP client proxy hints are present through Spring's
+  build-time HTTP service registration.
+- AC-AOT-10 (M10.4): Generated hints include `AbstractCircuitBreakerFactory.getConfigurations` and
+  `Resilience4JCircuitBreakerFactory.circuitBreakerCustomizers`, so native resilience validation does not fail with
+  TL0041 for missing reflective access.
+- AC-AOT-11 (M10.4): Generated hints cover Jackson binding for contract types.
+- AC-AOT-12 (M10.4): Generated hints cover declared exceptions and their ProblemDetail mapping.
+- AC-AOT-13 (M10.4): Generated hints cover actuator payload types.
+- AC-AOT-14 (M10.4): Generated hint files contain no contribution from a `none` module.
+- AC-AOT-15 (M10.6): CI runs the payment contract suite against both the native monolith binary, built with GraalVM's
+  `native-maven-plugin`, and the JVM monolith with `spring.aot.enabled=true`; the native runner has at least 7 GB of
+  memory, and native exceptions are documented in the roadmap.
+- AC-AOT-16 (M11.2): Generated hints cover Jackson binding for event types.

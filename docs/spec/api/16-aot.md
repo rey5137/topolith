@@ -21,7 +21,10 @@ even when only `none` modules declare the audience. Implements INV-9, D-170 and 
 
 Endpoints (`url`), timeouts and resilience settings remain runtime settings, read at startup rather than fixed by the
 AOT topology. Audience paths, gateway enablement and client prefixes, and `remote.http-interface` mappings are fixed at
-build time. Spring Cloud imposes two AOT restrictions:
+build time. Generated code keeps the HTTP service group of each external or loopback module's client definition, so
+TL0007 tells that client from a bean the module declares as it does on the JVM: a mapped interface inside the module's
+own package starts, and any other bean the module declares there still fails. Spring Cloud imposes two AOT
+restrictions:
 
 - `spring.cloud.refresh.enabled=false` is required: `RefreshScope` cannot be generated ahead of time, including
   Resilience4J's refresh-scoped registry. If refresh is enabled, Topolith's AOT processor fails the build with TL0065,
@@ -42,7 +45,8 @@ build time. Spring Cloud imposes two AOT restrictions:
   from the snapshot, including a differing second copy on the classpath. On any AOT host, a contract name that the
   boundary resolves for a provider bean and that does not load fails startup with TL0063 naming the bean and the
   contract; a plain JVM still skips it, and a bean class from the bootstrap class loader is never drift. Unchanged
-  topology starts.
+  topology starts, including a `remote.http-interface` mapping to an interface inside the external module's own
+  package; a bean that module declares still fails AOT startup with TL0007.
 - AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
   topology drift and take effect at startup; an AOT host does not refresh them afterward.
 - AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming

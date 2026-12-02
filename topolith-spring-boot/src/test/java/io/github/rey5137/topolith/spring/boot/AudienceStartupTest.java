@@ -11,11 +11,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import io.github.rey5137.topolith.spring.boot.errorfixture.host.ErrorHost;
 import io.github.rey5137.topolith.spring.boot.errorfixture.host.ThreadCarrier;
 import io.github.rey5137.topolith.spring.boot.errorfixture.host.ThreadTenant;
@@ -31,7 +34,10 @@ import org.springframework.boot.test.context.runner.ContextConsumer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
@@ -48,6 +54,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -553,6 +560,31 @@ class AudienceStartupTest {
             new ApplicationContextRunner().withClassLoader(loader).withUserConfiguration(ErrorHost.class)
                     .withPropertyValues("spring.liquibase.enabled=false", "topolith.modules.sample.mode=internal")
                     .run(context -> LoopbackTest.fails(context.getStartupFailure(), TopolithCode.TL0050, "Invalid"));
+        }
+    }
+
+    @Test
+    void ac_aot_07_aot_host_without_spring_mvc_skips_the_runtime_class_scan() throws Exception {
+        descriptor("badname", Set.of());
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("modes", Map.of("topolith.modules.sample.mode", "internal")));
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            TopologyResolver.Resolution resolution = TopologyResolver.resolve(null, environment, loader);
+            DefaultListableBeanFactory jvm = new DefaultListableBeanFactory();
+            jvm.setBeanClassLoader(loader);
+            jvm.registerSingleton(TopologyResolver.RESOLUTION_BEAN, resolution);
+            // The same scan root fails on the JVM, so the generated host passing below means it skipped the scan.
+            TopolithException failure = assertThrows(TopolithException.class, () -> AudienceWithoutMvcConfiguration
+                    .topolithAudienceWithoutMvc(jvm).afterSingletonsInstantiated());
+            assertEquals(List.of(TopolithCode.TL0050), failure.diagnostics().stream().map(d -> d.code()).distinct()
+                    .toList(), failure.getMessage());
+            DefaultListableBeanFactory aot = new DefaultListableBeanFactory();
+            aot.setBeanClassLoader(loader);
+            aot.registerSingleton(TopologyResolver.RESOLUTION_BEAN, resolution);
+            aot.registerSingleton(RecordedTopology.BEAN_NAME, new RecordedTopology(Map.of(), Set.of(), Map.of(),
+                    Map.of(), Map.of(), Map.of(), Map.of()));
+            assertDoesNotThrow(() -> AudienceWithoutMvcConfiguration.topolithAudienceWithoutMvc(aot)
+                    .afterSingletonsInstantiated());
         }
     }
 

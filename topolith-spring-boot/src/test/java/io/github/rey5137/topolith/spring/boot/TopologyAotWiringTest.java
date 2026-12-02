@@ -15,11 +15,16 @@ import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.errorfixture.separate.PlainDataSource;
+import io.github.rey5137.topolith.spring.boot.errorfixture.separate.PlainHttp;
 import io.github.rey5137.topolith.spring.boot.errorfixture.separate.api.PlainContract;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aot.test.generate.TestGenerationContext;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RegisteredBean;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContextInitializer;
@@ -136,6 +141,34 @@ public class TopologyAotWiringTest {
     }
 
     @Test
+    void ac_aot_02_mapping_inside_the_module_package_starts_the_generated_host() throws IOException {
+        String client = ID + "#" + PlainHttp.class.getName();
+        generated(Map.of(MAPPING, PlainHttp.class.getName()), values -> { }, root -> List.of(root), runtime -> {
+            assertNull(runtime.getStartupFailure(), () -> "" + runtime.getStartupFailure());
+            assertNotNull(runtime.getBean(PlainContract.class));
+            // Generated code keeps the group, so TL0007 still tells the client from a bean the module declares.
+            assertEquals(ID, runtime.getBeanFactory().getBeanDefinition(client)
+                    .getAttribute(ExternalClientAotProcessor.GROUP_ATTRIBUTE));
+        });
+    }
+
+    @Test
+    void ac_aot_02_module_bean_beside_the_mapped_interface_still_fails_with_tl0007() throws IOException {
+        // The shape generated code registers for any bean: an instance supplier and no attributes.
+        RootBeanDefinition store = new RootBeanDefinition(PlainDataSource.class);
+        store.setInstanceSupplier(PlainDataSource::new);
+        generated(Map.of(MAPPING, PlainHttp.class.getName()), values -> { }, root -> List.of(root),
+                runtime -> runtime.registerBeanDefinition("plainDataSource", store), runtime -> {
+                    TopolithException failure = topolith(runtime.getStartupFailure());
+                    assertEquals(List.of(TopolithCode.TL0007), failure.diagnostics().stream().map(d -> d.code())
+                            .toList(), failure.getMessage());
+                    assertTrue(failure.getMessage().contains("bean 'plainDataSource' declared by module 'separate'"),
+                            failure.getMessage());
+                    assertFalse(failure.getMessage().contains(ID + "#"), failure.getMessage());
+                });
+    }
+
+    @Test
     void ac_aot_02_unchanged_gateway_passes_the_drift_check() throws IOException {
         // Without the gateway module the generated host stops at its dependency check (TL0056), after the drift check.
         generated(Map.of(PARTNER + "path", "/partner", PARTNER + "gateway.enabled", "true",
@@ -164,6 +197,33 @@ public class TopologyAotWiringTest {
             assertEquals(Map.of("partner", "/partner"), recorded.audiencePaths());
             assertTrue(recorded.httpInterfaces().isEmpty());
             assertTrue(recorded.audiences().isEmpty());
+        }
+    }
+
+    @Test
+    void ac_aot_06_none_module_keeps_no_http_service_group_attribute() throws IOException {
+        Path root = Fixtures.dir(temp, "group");
+        module(root, "1.0.0");
+        api(root, "1.0.0");
+        String client = ID + "#" + PlainHttp.class.getName();
+        for (String mode : List.of("none", "internal", "external")) {
+            StandardEnvironment environment = new StandardEnvironment();
+            Map<String, Object> values = new HashMap<>(Map.of("topolith.modules." + ID + ".mode", mode,
+                    "topolith.modules." + ID + ".remote.url", "http://localhost:1"));
+            if (mode.equals("external")) {
+                values.put(MAPPING, PlainHttp.class.getName());
+            }
+            environment.getPropertySources().addFirst(new MapPropertySource(mode, values));
+            try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+                DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+                factory.registerSingleton(TopologyResolver.RESOLUTION_BEAN,
+                        TopologyResolver.resolve(null, environment, loader));
+                RootBeanDefinition definition = new RootBeanDefinition(PlainHttp.class);
+                definition.setAttribute(ExternalClientAotProcessor.GROUP_ATTRIBUTE, ID);
+                factory.registerBeanDefinition(client, definition);
+                assertEquals(mode.equals("external"), new ExternalClientAotProcessor()
+                        .processAheadOfTime(RegisteredBean.of(factory, client)) != null, mode);
+            }
         }
     }
 
@@ -196,6 +256,12 @@ public class TopologyAotWiringTest {
 
     private void generated(Map<String, Object> settings, Consumer<Map<String, Object>> runtimeSettings,
             RuntimeRoots roots, Consumer<AssertableApplicationContext> check) throws IOException {
+        generated(settings, runtimeSettings, roots, runtime -> { }, check);
+    }
+
+    private void generated(Map<String, Object> settings, Consumer<Map<String, Object>> runtimeSettings,
+            RuntimeRoots roots, Consumer<GenericApplicationContext> runtimeBeans,
+            Consumer<AssertableApplicationContext> check) throws IOException {
         Map<String, Object> properties = new HashMap<>(Map.of("spring.cloud.refresh.enabled", "false",
                 "spring.liquibase.enabled", "false", "topolith.modules." + ID + ".mode", "external",
                 "topolith.modules." + ID + ".remote.url", "http://localhost:1", MAPPING, Mapped.class.getName()));
@@ -224,6 +290,7 @@ public class TopologyAotWiringTest {
                                     ApplicationContextInitializer<GenericApplicationContext> generated =
                                             compiled.getInstance(ApplicationContextInitializer.class, initializer);
                                     generated.initialize((GenericApplicationContext) runtime);
+                                    runtimeBeans.accept((GenericApplicationContext) runtime);
                                 }).run(check::accept));
             }
         }

@@ -40,6 +40,11 @@ class ExternalErrorsConfiguration {
         return new ExternalClientBuilders();
     }
 
+    @Bean
+    static ExternalClientAotProcessor topolithExternalClientAotProcessor() {
+        return new ExternalClientAotProcessor();
+    }
+
     /** The inputs of the retry and breaker of {@code topolith-spring-cloud}: external and loopback modules only. */
     @Bean
     static ResilienceModules topolithResilienceModules(Environment environment, BeanFactory beanFactory) {

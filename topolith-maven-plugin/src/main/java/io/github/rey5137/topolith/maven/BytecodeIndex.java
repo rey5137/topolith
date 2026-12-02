@@ -218,11 +218,11 @@ final class BytecodeIndex {
                         for (MethodNode candidate : owner.methods) {
                             if (candidate.name.equals(method.name)
                                     && parameters(candidate).equals(parameters(method))) {
-                                mapped |= annotated(annotations(candidate.visibleAnnotations,
-                                        candidate.invisibleAnnotations), MAPPING, new HashSet<>());
+                                List<AnnotationNode> annotations = annotations(candidate.visibleAnnotations,
+                                        candidate.invisibleAnnotations);
+                                mapped |= annotated(annotations, MAPPING, new HashSet<>());
                                 if (audience == null) {
-                                    audience = find(annotations(candidate.visibleAnnotations,
-                                            candidate.invisibleAnnotations), AUDIENCE);
+                                    audience = find(annotations, AUDIENCE);
                                 }
                             }
                         }

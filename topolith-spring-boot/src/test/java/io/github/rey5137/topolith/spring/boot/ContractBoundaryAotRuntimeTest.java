@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.net.http.HttpClient;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,16 @@ class ContractBoundaryAotRuntimeTest {
     }
 
     @Test
+    void ac_aot_02_owned_platform_loader_bean_is_no_contract_drift() {
+        // the JDK platform loader cannot see a contract either; the bean factory's loader can, so nothing drifted
+        runner(true, Set.of(BoundaryContract.class.getName()), Set.of(BoundaryContract.class.getName()))
+                .withUserConfiguration(JvmBoundary.class, PlatformProvider.class).run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertFalse(AopUtils.isAopProxy(context.getBean(HttpClient.class)));
+                });
+    }
+
+    @Test
     void ac_aot_17_native_interface_factory_provider_fails_with_tl0067() {
         runner(true, Set.of(BoundaryContract.class.getName()), Set.of())
                 .withUserConfiguration(NativeBoundary.class, InterfaceProvider.class).run(context -> {
@@ -135,7 +146,8 @@ class ContractBoundaryAotRuntimeTest {
                 .provides(List.of(BoundaryContract.class.getName())).build();
         Topology topology = Topology.resolve(List.of(module), List.of(), Map.of("boundary", mode), null);
         Map<String, String> owners = Map.of(ClassProvider.class.getName(), "boundary",
-                InterfaceProvider.class.getName(), "boundary", BootstrapProvider.class.getName(), "boundary");
+                InterfaceProvider.class.getName(), "boundary", BootstrapProvider.class.getName(), "boundary",
+                PlatformProvider.class.getName(), "boundary");
         Map<String, Set<String>> provided = mode.equals("none") ? Map.of() : Map.of("boundary", contracts);
         Map<String, Set<String>> declared = mode.equals("none") ? Map.of() : Map.of("boundary", listed);
         return new TopologyResolver.Resolution(topology, owners, Map.of(), List.of(), provided, Set.of(), Map.of(),
@@ -184,6 +196,12 @@ class ContractBoundaryAotRuntimeTest {
     static class InterfaceProvider {
         @Bean
         BoundaryContract provider() { return new BoundaryService(); }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class PlatformProvider {
+        @Bean
+        HttpClient httpClient() { return HttpClient.newHttpClient(); }
     }
 
     @Configuration(proxyBeanMethods = false)

@@ -68,7 +68,8 @@ equivalent is deferred. The `publishes` check arrives with event declarations in
   `requires` must equal the descriptor's `requires` (D-185).
 - AC-BUILD-22 (M10.5): Each mismatched descriptor field fails `topolith:verify` with TL0066 identifying the field.
 - AC-BUILD-23 (M11.2): `topolith:verify` also checks `publishes` against compiled classes, failing with TL0066 on a
-  mismatch and accepting a matching declaration.
+  mismatch and accepting a matching declaration. Covered by `DescriptorVerificationTest.ac_build_23_*`, including
+  a separately compiled API artifact and a repeated verify invocation.
 - AC-BUILD-27 (M11.4): Layering permits the guarded Modulith, Kafka and AMQP adapters in optional `topolith-events`;
   fixtures putting these dependencies in non-optional modules or Spring outside the allowed integration modules
   fail ArchUnit checks. Without Modulith or a broker's classes, its adapter does not activate.

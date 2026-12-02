@@ -54,15 +54,21 @@ final class TopologyRuntimeHints {
             exception(hints, binding, type);
         }
         Set<String> apiPackages = new TreeSet<>();
+        Set<String> events = new TreeSet<>();
         found.modules().stream().filter(module -> active.contains(module.id())).forEach(module -> {
             hints.resources().registerPattern(DescriptorDiscovery.MODULES + module.id() + ".properties");
             hints.resources().registerPattern(ModuleMigrations.path(module.id()) + "/**");
             apiPackages.addAll(module.apiPackages());
+            events.addAll(module.publishes());
         });
         found.apis().stream().filter(api -> active.contains(api.id())).forEach(api -> {
             hints.resources().registerPattern(DescriptorDiscovery.APIS + api.id() + ".properties");
             apiPackages.addAll(api.apiPackages());
+            events.addAll(api.publishes());
         });
+        for (String name : events) {
+            binding.registerReflectionHints(hints.reflection(), ClassUtils.resolveClassName(name, loader));
+        }
         for (String id : active) {
             for (String name : resolution.contracts().getOrDefault(id, Set.of())) {
                 Class<?> contract = ClassUtils.resolveClassName(name, loader);

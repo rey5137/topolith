@@ -131,7 +131,9 @@ in R-AOT-01. Implements D-174; user documentation and the changelog are covered 
 - AC-AOT-15 (M10.6): CI runs the payment contract suite against both the native monolith binary, built with GraalVM's
   `native-maven-plugin`, and the JVM monolith with `spring.aot.enabled=true`; the native runner has at least 7 GB of
   memory, and native exceptions are documented in the roadmap.
-- AC-AOT-16 (M11.2): Generated hints cover Jackson binding for event types.
+- AC-AOT-16 (M11.2): Generated hints cover Jackson binding for event types. Covered by
+  `EventRuntimeHintsTest.ac_aot_16_*` and `ac_evt_06_ac_aot_16_*` (active placements, API-only, `none`,
+  recorded metadata).
 - AC-AOT-17 (M10 gate): In a native image, an internal or loopback module's contract provider bean whose factory is
   declared to return an interface, and which would take the boundary's class proxy, fails startup with TL0067 naming
   the bean before the proxy is created; a concrete factory type starts, and a plain JVM or JVM AOT host keeps the

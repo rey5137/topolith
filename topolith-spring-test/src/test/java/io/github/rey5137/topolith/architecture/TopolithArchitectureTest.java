@@ -69,6 +69,15 @@ class TopolithArchitectureTest {
     }
 
     @Test
+    void ac_evt_01_optional_event_marker_passes_module_architecture_rules() {
+        var event = fixture.architecture.events.api.Created.class;
+        var module = ModuleDescriptor.builder("publisher").packageName("fixture.architecture.events")
+                .apiPackages(List.of(event.getPackageName())).apiVersion("1.0.0")
+                .publishes(java.util.Set.of(event.getName())).build();
+        passes(List.of(module), List.of(), classes(event));
+    }
+
+    @Test
     void ac_arch_19_module_dependency_on_topolith_core_fails() {
         AssertionError error = fails(declared(), List.of(), classes(ShopTopologyAccess.class));
         assertTrue(error.getMessage().contains("Topology"), error.getMessage());
@@ -188,7 +197,8 @@ class TopolithArchitectureTest {
 
     @Test
     void ac_arch_04_nested_module_packages_fail_the_consistency_rule_with_tl0017() {
-        AssertionError error = fails(List.of(shop(List.of(), List.of()), nested()), List.of(), classes(ShopService.class));
+        AssertionError error = fails(List.of(shop(List.of(), List.of()), nested()), List.of(),
+                classes(ShopService.class));
         assertTrue(error.getMessage().contains(TopolithArchitecture.Rule.DESCRIPTOR_CONSISTENCY.description())
                 && error.getMessage().contains("TL0017"), error.getMessage());
         AssertionError apiUnder = fails(List.of(shop(List.of(), List.of()), ModuleDescriptor.builder("other")
@@ -253,17 +263,21 @@ class TopolithArchitectureTest {
     void ac_ci_02_every_architecture_rule_has_a_failing_fixture() {
         Map<TopolithArchitecture.Rule, Supplier<AssertionError>> failing = new java.util.EnumMap<>(
                 TopolithArchitecture.Rule.class);
-        failing.put(TopolithArchitecture.Rule.NON_API_ACCESS, () -> fails(declared(), List.of(), classes(ShopHack.class)));
+        failing.put(TopolithArchitecture.Rule.NON_API_ACCESS,
+                () -> fails(declared(), List.of(), classes(ShopHack.class)));
         failing.put(TopolithArchitecture.Rule.UNDECLARED_DEPENDENCY, () -> fails(List.of(shop(List.of(), List.of()),
                 billing(List.of(F + "billing.api"), List.of())), List.of(), classes(ShopService.class)));
         failing.put(TopolithArchitecture.Rule.REQUIRES_CYCLE, () -> fails(List.of(shop(List.of("billing"), List.of()),
                 billing(List.of(F + "billing.api"), List.of("shop"))), List.of(), classes(ShopService.class)));
-        failing.put(TopolithArchitecture.Rule.DESCRIPTOR_CONSISTENCY, () -> fails(List.of(declared().get(0), declared().get(0)),
+        failing.put(TopolithArchitecture.Rule.DESCRIPTOR_CONSISTENCY,
+                () -> fails(List.of(declared().get(0), declared().get(0)),
                 List.of(), classes(ShopService.class)));
-        failing.put(TopolithArchitecture.Rule.CONTRACT_TYPES, () -> fails(List.of(ModuleDescriptor.builder("catalog").packageName(F + "shop")
+        failing.put(TopolithArchitecture.Rule.CONTRACT_TYPES,
+                () -> fails(List.of(ModuleDescriptor.builder("catalog").packageName(F + "shop")
                 .apiPackages(List.of(F + "contracts")).apiVersion("1.0.0").build()), List.of(),
                 classes(PageReturn.class)));
-        failing.put(TopolithArchitecture.Rule.TOPOLITH_DEPENDENCY, () -> fails(declared(), List.of(), classes(ShopTopologyAccess.class)));
+        failing.put(TopolithArchitecture.Rule.TOPOLITH_DEPENDENCY,
+                () -> fails(declared(), List.of(), classes(ShopTopologyAccess.class)));
         for (TopolithArchitecture.Rule rule : TopolithArchitecture.Rule.values()) {
             Supplier<AssertionError> fixture = failing.get(rule);
             assertTrue(fixture != null, "no failing fixture for rule: " + rule);

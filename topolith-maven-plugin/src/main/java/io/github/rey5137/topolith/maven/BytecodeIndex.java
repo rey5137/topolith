@@ -141,6 +141,42 @@ final class BytecodeIndex {
         }
     }
 
+    Set<String> publishes(String root, Set<String> apiPackages) throws IOException {
+        String marker = "Lio/github/rey5137/topolith/annotation/TopolithEvent;";
+        Map<String, ClassNode> candidates = new HashMap<>(local);
+        for (Path entry : classpath) {
+            if (Files.isDirectory(entry)) {
+                for (String pkg : apiPackages) {
+                    Path directory = entry.resolve(pkg.replace('.', '/'));
+                    if (!Files.isDirectory(directory)) { continue; }
+                    try (var files = Files.list(directory)) {
+                        for (Path file : files.filter(p -> p.toString().endsWith(".class")).sorted().toList()) {
+                            ClassNode node = read(Files.readAllBytes(file));
+                            candidates.putIfAbsent(node.name, node);
+                        }
+                    }
+                }
+            } else if (Files.isRegularFile(entry) && entry.toString().endsWith(".jar")) {
+                try (var jar = new JarFile(entry.toFile())) {
+                    for (var item : jar.stream().filter(e -> e.getName().endsWith(".class")
+                            && apiPackages.contains(pkg(e.getName()))).toList()) {
+                        try (var in = jar.getInputStream(item)) {
+                            ClassNode node = read(in.readAllBytes());
+                            candidates.putIfAbsent(node.name, node);
+                        }
+                    }
+                }
+            }
+        }
+        Set<String> result = new TreeSet<>();
+        for (ClassNode node : candidates.values()) {
+            if ((apiPackages.contains(pkg(node.name)) || inside(node, root)) && annotation(node, marker) != null) {
+                result.add(node.name.replace('/', '.'));
+            }
+        }
+        return result;
+    }
+
     Set<String> provides(String root, Set<String> apiPackages, Set<String> listed) throws IOException {
         Set<String> found = new TreeSet<>(listed);
         for (ClassNode node : local.values()) {

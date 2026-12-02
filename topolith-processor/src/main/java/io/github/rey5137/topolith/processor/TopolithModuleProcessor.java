@@ -174,8 +174,9 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
         Set<TypeElement> declared = contracts.declared(compiled, apiPackages);
         Set<String> provides = contracts.mostDerived(declared);
         Set<String> idempotent = idempotency().methods(contracts.named(declared, provides), problems);
+        Events.Metadata events = events(declaration, compiled, problems);
         ApiDescriptor api = ApiDescriptor.builder(declaration.id()).apiPackages(sorted(declaration.api()))
-                .provides(provides).idempotent(idempotent).apiVersion(version).build();
+                .provides(provides).idempotent(idempotent).publishes(events.publishes()).apiVersion(version).build();
         if (problems.isEmpty()) {
             write("apis/" + api.id(), problems, out -> Descriptors.write(api, out));
         }
@@ -227,7 +228,9 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
         }
         Set<String> provides = contracts.mostDerived(implemented);
         Set<String> idempotent = idempotency().methods(contracts.named(implemented, provides), problems);
+        Events.Metadata events = events(declaration, compiled, problems);
         ModuleDescriptor module = ModuleDescriptor.builder(declaration.id()).packageName(declaration.packageName())
+                .publishes(events.publishes()).listens(events.listens())
                 .apiPackages(sorted(declaration.api())).provides(provides).idempotent(idempotent)
                 .audiences(audiences(declaration, compiled))
                 .requires(sorted(declaration.requires())).optional(sorted(declaration.optional()))
@@ -255,13 +258,22 @@ public final class TopolithModuleProcessor extends AbstractProcessor {
                     + new TreeSet<>(declaration.provides()) + " in provides but has no api packages.",
                     "Declare the api packages that hold the contracts, or remove provides."));
         }
+        Events.Metadata events = events(declaration, compiled, problems);
         ModuleDescriptor module = ModuleDescriptor.builder(declaration.id()).packageName(declaration.packageName())
+                .publishes(events.publishes()).listens(events.listens())
                 .audiences(audiences(declaration, compiled))
                 .requires(sorted(declaration.requires())).optional(sorted(declaration.optional()))
                 .apiVersion(version).build();
         if (problems.isEmpty()) {
             write("modules/" + module.id(), problems, out -> Descriptors.write(module, out));
         }
+    }
+
+    private Events.Metadata events(Declaration declaration, List<TypeElement> compiled, List<Diagnostic> problems) {
+        Set<String> dependencies = new TreeSet<>(declaration.requires());
+        dependencies.addAll(declaration.optional());
+        return new Events(processingEnv).read(declaration.id(), declaration.packageName(),
+                new TreeSet<>(declaration.api()), dependencies, compiled, problems);
     }
 
     private Set<String> audiences(Declaration declaration, List<TypeElement> compiled) {

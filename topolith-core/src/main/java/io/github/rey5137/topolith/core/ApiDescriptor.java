@@ -18,6 +18,8 @@ public final class ApiDescriptor {
     private final Set<String> apiPackages;
     private final Set<String> provides;
     private final Set<String> idempotent;
+    private final Set<String> publishes;
+    private final Set<String> listens;
     private final String apiVersion;
     private final int formatVersion;
     private final String source;
@@ -27,6 +29,8 @@ public final class ApiDescriptor {
         this.apiPackages = Collections.unmodifiableSet(new LinkedHashSet<>(data.apiPackages));
         this.provides = Collections.unmodifiableSet(new LinkedHashSet<>(data.provides));
         this.idempotent = Collections.unmodifiableSortedSet(new TreeSet<>(data.idempotent));
+        this.publishes = Collections.unmodifiableSortedSet(new TreeSet<>(data.publishes));
+        this.listens = Collections.unmodifiableSortedSet(new TreeSet<>(data.listens));
         this.apiVersion = data.apiVersion;
         this.formatVersion = data.formatVersion;
         this.source = data.source == null ? "<generated>" : data.source;
@@ -58,6 +62,16 @@ public final class ApiDescriptor {
         return idempotent;
     }
 
+    /** The binary names of this module's declared event types, sorted (R-EVT-01). */
+    public Set<String> publishes() {
+        return publishes;
+    }
+
+    /** The binary names of other modules' event types accepted by listeners, sorted (R-EVT-01). */
+    public Set<String> listens() {
+        return listens;
+    }
+
     public String apiVersion() {
         return apiVersion;
     }
@@ -75,12 +89,13 @@ public final class ApiDescriptor {
     public boolean equals(Object other) {
         return other instanceof ApiDescriptor that && id.equals(that.id) && apiPackages.equals(that.apiPackages)
                 && provides.equals(that.provides) && idempotent.equals(that.idempotent)
+                && publishes.equals(that.publishes) && listens.equals(that.listens)
                 && apiVersion.equals(that.apiVersion) && formatVersion == that.formatVersion;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, apiPackages, provides, idempotent, apiVersion, formatVersion);
+        return Objects.hash(id, apiPackages, provides, idempotent, publishes, listens, apiVersion, formatVersion);
     }
 
     @Override
@@ -111,6 +126,16 @@ public final class ApiDescriptor {
         /** Entries {@code <contract>#<method>}; each contract must be in {@link #provides}. */
         public Builder idempotent(Collection<String> methods) {
             data.idempotent.addAll(methods);
+            return this;
+        }
+
+        public Builder publishes(Collection<String> types) {
+            data.publishes.addAll(types);
+            return this;
+        }
+
+        public Builder listens(Collection<String> types) {
+            data.listens.addAll(types);
             return this;
         }
 

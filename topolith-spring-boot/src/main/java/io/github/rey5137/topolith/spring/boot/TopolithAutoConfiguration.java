@@ -36,6 +36,13 @@ public class TopolithAutoConfiguration {
         return new TopolithPersistenceCheck();
     }
 
+    @Bean
+    @Lazy(false)
+    EventListenerCheck topolithEventListenerCheck(
+            org.springframework.beans.factory.config.ConfigurableListableBeanFactory beans) {
+        return new EventListenerCheck(beans);
+    }
+
     /** What a refresh left behind, read by the actuator endpoint (D-50). */
     @Bean
     static TopolithRefreshStatus topolithRefreshStatus() {

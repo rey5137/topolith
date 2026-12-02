@@ -125,6 +125,12 @@ public final class Descriptors {
             entry(out, "provides", String.join(",", api.provides()));
             entry(out, "idempotent", String.join(",", api.idempotent()));
         }
+        if (!api.publishes().isEmpty()) {
+            entry(out, "publishes", String.join(",", api.publishes()));
+        }
+        if (!api.listens().isEmpty()) {
+            entry(out, "listens", String.join(",", api.listens()));
+        }
     }
 
     private static void entry(Writer out, String key, String value) throws IOException {

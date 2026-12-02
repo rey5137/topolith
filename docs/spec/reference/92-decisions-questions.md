@@ -198,6 +198,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-186 | **Generated descriptor snapshot; see below** | R-AOT-02 | M10.3; builder |
 | D-187 | **Pre-generated contract proxies; see below** | R-AOT-02, INV-6 | M10.6d; owner |
 | D-188 | **AOT-recorded wiring and the internal seam; see below** | R-AOT-01, R-AOT-02, AC-BUILD-17, INV-4, INV-9 | M10 gate; owner |
+| D-189 | **Test-time event publication parity; see below** | R-EVT-01, R-TEST-04, INV-2, INV-6 | M11.2, 2026-12-02; owner |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1132,6 +1133,32 @@ idempotency policies keyed by the new name stopped applying. **Alternative that 
 `spring.boot.aot` package. It adds a public surface just for generated code and gives no stronger guarantee. Owner
 decision, M10 gate; R-AOT-01, R-AOT-02, AC-AOT-01, AC-AOT-02, AC-BUILD-17.
 
+### D-189 — Test-time event publication parity (M11.2)
+
+TL0070 is a test-time by-value check at publication, not a processor or startup check. In a Spring TestContext,
+each event an `internal` module publishes is round-tripped as JSON at publication with the Boot `JsonMapper` bean,
+the mapper every event transport's payload codec must also use. A value that does not survive fails the test with
+an `AssertionError` carrying TL0070; `topolith.test.parity=warn` downgrades it to a TL0045 log and delivers the
+original (D-119). Copy delivery and post-publish mutation detection stay with M11.3 (D-183).
+
+A test-only synchronous `ApplicationEvent` listener is installed by the same customizer as the D-119 proxy,
+before Modulith or transactional listeners queue delivery. It checks declared `ApplicationEvent` instances and
+wrapped payloads, using only the `publishes` of resolved `internal`
+modules, never a classpath scan for `@TopolithEvent` (INV-2). It uses the `ByValueSerializer`/`ByValueJson` path with
+the host mapper: write/read failures and a copy that serializes differently violate parity. Diagnostics name the
+publisher, event type and first differing JSON path, never the value. Failures are recorded by `ByValueRecorder`
+so a publisher cannot swallow them (D-79); warnings occur once per event type and path. `ApplicationContextRunner`
+contexts opt in through `byValue()` (D-119). An internal publisher with no mapper fails context loading with
+`IllegalStateException`. The processor enforces TL0068 and TL0069 only; production startup does not check TL0070.
+
+Rationale: a type check without a value cannot prove a round trip, and the processor cannot see Jackson config.
+One shared mapper makes a passing check mean external delivery keeps the same value. Known gap: only events some
+test publishes are checked, as for contracts. Q-35 leaves the component-type restrictions open.
+
+AOT event metadata is retained in the canonical descriptor content in `RecordedDescriptors` (D-186, D-188);
+hint generation selects event types using the recorded module modes. No additional host setting is baked in.
+Source: M11.2, 2026-12-02; owner. AC-EVT-05, AC-EVT-06, AC-AOT-16.
+
 ## Open questions
 
 | Id | Status | Question |
@@ -1168,3 +1195,4 @@ decision, M10 gate; R-AOT-01, R-AOT-02, AC-AOT-01, AC-AOT-02, AC-BUILD-17.
 | Q-32 | Answered (D-125) | Should Topolith register routes for a contract listed in a module declaration's `provides` (a `@Bean`-provided contract), from its `@HttpExchange`, through Spring's mapping rules and registry-based handler ownership, rather than fail with TL0044 when the module is loopback or exposed (D-110)? |
 | Q-33 | Answered (D-126) | An inferred contract implemented only by a non-handler `@Service` in an exposed or loopback module has no route, and nothing fails at startup; the caller sees D-117's `status 404` at call time. Should startup check that every provided contract method has a module route? |
 | Q-34 | Answered (D-138..D-146, RFC 0003) | How should a module serve gateway-facing routes for several gateways? Sketch: an audience (`@Audience("mobile")` on a module's controller class or package) whose routes a host maps only when it lists the audience (`topolith.audiences.<name>.path`) and the module runs in that process; unknown, unserved or overlapping audiences and paths fail startup; audience routes ignore `Topolith-*` headers and never return a Topolith problem. An `AudienceGuard` in a gateway module validates requests (method, path, headers, principal; no body) and decorates responses (headers always; a JSON body rewrite only when declared with media types and a size limit), run as a Spring Cloud Gateway Server MVC filter or a servlet filter wherever the gateway module is internal; reactive gateways host no Topolith module (TL0028). An audience artifact carries `AudienceAdvice` (envelope, error shape, mapping of `ModuleUnavailableException` and undeclared exceptions) applied at the source in every host serving the audience. Open: names, forced module id in the path, per-host module subsets, OpenAPI groups, gateway route generation, gateway-to-service trust (JWT pass-through preferred). Naming follows D-127 |
+| Q-35 | Open | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |

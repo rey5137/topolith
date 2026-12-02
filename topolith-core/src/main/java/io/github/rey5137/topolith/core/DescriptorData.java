@@ -23,6 +23,8 @@ final class DescriptorData {
     final List<String> apiPackages = new ArrayList<>();
     final List<String> provides = new ArrayList<>();
     final List<String> idempotent = new ArrayList<>();
+    final List<String> publishes = new ArrayList<>();
+    final List<String> listens = new ArrayList<>();
     final List<String> audiences = new ArrayList<>();
     final List<String> requires = new ArrayList<>();
     final List<String> optional = new ArrayList<>();
@@ -90,6 +92,14 @@ final class DescriptorData {
                     "Start the version with its major number, for example 1.0.0."));
         }
         checkList(found, where, "provides", provides, DescriptorData::validFqcn, "a fully qualified class name");
+        checkList(found, where, "publishes", publishes, DescriptorData::validFqcn, "a fully qualified class name");
+        checkList(found, where, "listens", listens, DescriptorData::validFqcn, "a fully qualified class name");
+        for (String entry : publishes) {
+            if (validFqcn(entry) && !apiPackages.contains(entry.substring(0, entry.lastIndexOf('.')))) {
+                found.add(bad(where, "publishes", "'" + entry + "' is not in a listed API package",
+                        "Move the event to one of the api-packages (exact packages, no subpackages)."));
+            }
+        }
         for (String entry : provides) {
             if (validFqcn(entry) && !apiPackages.contains(entry.substring(0, entry.lastIndexOf('.')))) {
                 found.add(bad(where, "provides", "'" + entry + "' is not in a listed API package",

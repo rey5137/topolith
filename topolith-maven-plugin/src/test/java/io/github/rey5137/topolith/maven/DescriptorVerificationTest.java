@@ -490,4 +490,47 @@ class DescriptorVerificationTest {
     void ac_build_21_no_descriptor_is_a_noop() {
         assertDoesNotThrow(mojo(temp.resolve("missing"))::execute);
     }
+    private Map<String, String> events() {
+        return Map.of("example/api/Events.java", """
+                package example.api;
+                public class Events {
+                    @io.github.rey5137.topolith.annotation.TopolithEvent
+                    public record Created(String name) { }
+                    public record Unmarked(String name) { }
+                }
+                """, "example/user/Module.java", "package example.user; public class Module {} ");
+    }
+
+    @Test
+    void ac_build_23_publishes_mismatch_catches_missing_and_unmarked_events() throws Exception {
+        Path output = compile("events", events(), false);
+        descriptor(output, module().apiPackages(Set.of("example.api")).build());
+        mismatch(mojo(output), "publishes", "example.api.Events$Created");
+        descriptor(output, module().apiPackages(Set.of("example.api"))
+                .publishes(Set.of("example.api.Events$Created", "example.api.Events$Unmarked")).build());
+        mismatch(mojo(output), "publishes", "example.api.Events$Unmarked");
+    }
+
+    @Test
+    void ac_build_23_matching_publishes_passes_repeatedly_and_reads_a_separate_api_jar() throws Exception {
+        Path api = compile("events-api", events(), false);
+        Path jar = temp.resolve("events-api.jar");
+        try (var stream = new JarOutputStream(Files.newOutputStream(jar)); var files = Files.walk(api)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                stream.putNextEntry(new JarEntry(api.relativize(file).toString().replace(File.separator, "/")));
+                Files.copy(file, stream);
+                stream.closeEntry();
+            }
+        }
+        Path output = compile("events-impl", Map.of("example/user/Module.java",
+                "package example.user; public class Module {}"), false, jar);
+        descriptor(output, module().apiPackages(Set.of("example.api"))
+                .publishes(Set.of("example.api.Events$Created")).build());
+        VerifyMojo check = mojo(output, jar);
+        assertDoesNotThrow(check::execute);
+        assertDoesNotThrow(check::execute);
+        descriptor(output, module().apiPackages(Set.of("example.api")).build());
+        mismatch(check, "publishes", "example.api.Events$Created");
+    }
+
 }

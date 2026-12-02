@@ -69,6 +69,14 @@ public final class ModuleDescriptor {
         return api.apiVersion();
     }
 
+    public Set<String> publishes() {
+        return api.publishes();
+    }
+
+    public Set<String> listens() {
+        return api.listens();
+    }
+
     /** The ids of the modules this one needs, in declared order. */
     public Set<String> requires() {
         return requires;
@@ -128,6 +136,16 @@ public final class ModuleDescriptor {
         /** Entries {@code <contract>#<method>}; each contract must be in {@link #provides}. */
         public Builder idempotent(Collection<String> methods) {
             data.idempotent.addAll(methods);
+            return this;
+        }
+
+        public Builder publishes(Collection<String> types) {
+            data.publishes.addAll(types);
+            return this;
+        }
+
+        public Builder listens(Collection<String> types) {
+            data.listens.addAll(types);
             return this;
         }
 

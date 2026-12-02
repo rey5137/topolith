@@ -13,6 +13,11 @@
     <description>Topolith spring test module</description>
     <dependencies>
         <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-spring-boot</artifactId>
             <version>${project.version}</version>

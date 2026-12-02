@@ -14,12 +14,18 @@ marks an event type in its module's api packages. The annotation processor recor
 `publishes`, and the event types from other modules accepted by its `@EventListener`, `@TransactionalEventListener`
 or `@ApplicationModuleListener` methods as `listens`. Both descriptor fields are optional; an absent or empty list
 means none. Descriptors without either field still parse (R-DESC-02, R-DESC-03, D-27).
+Listener metadata resolves inherited generic parameters in the concrete listener class, unwraps
+`PayloadApplicationEvent<T>` parameters, and reads event classes through composed annotations and their `@AliasFor`
+attributes.
 
 A marker outside its module's api packages fails with TL0068. A listener on an undeclared module's event fails with
-TL0069, as for the descriptor's dependency declarations. An event type that cannot round-trip as JSON fails with
-TL0070, checked as D-119 checks contract types. The by-value check applies in internal mode too. Generated hints
-cover Jackson binding for event types (R-AOT-02, AC-AOT-16); a `none` module contributes no event hint or activation.
-Implements D-175 and D-183. The build-time `publishes` check is AC-BUILD-23, not a separate event criterion.
+TL0069, as for the descriptor's dependency declarations. In a Spring TestContext, each event an `internal` module
+publishes is round-tripped as JSON at publication with the host's `JsonMapper`, the mapper every event transport
+uses for payloads. A value that does not survive fails the test with an `AssertionError` carrying TL0070, or logs
+TL0045 under `topolith.test.parity=warn` (D-119). The check applies in internal mode too; it is not a startup check
+(D-189). Generated hints cover Jackson binding for event types (R-AOT-02, AC-AOT-16); a `none` module contributes
+no event hint or activation. Implements D-175, D-183 and D-189. The build-time `publishes` check is AC-BUILD-23,
+not a separate event criterion.
 
 - AC-EVT-01 (M11.2): A module can mark an api type with the public, `@Incubating`, type-level `@TopolithEvent`
   without a Spring dependency in `topolith-core`.
@@ -30,8 +36,9 @@ Implements D-175 and D-183. The build-time `publishes` check is AC-BUILD-23, not
   requirement.
 - AC-EVT-04 (M11.2): A listener on an undeclared module's event fails with TL0069 naming the publisher, the listener
   and the missing declaration; declaring the dependency permits it.
-- AC-EVT-05 (M11.2): A non-round-trip event type fails with TL0070, including in an all-internal host; a supported
-  type retains its value through JSON serialization and deserialization.
+- AC-EVT-05 (M11.2): A published event value that does not round-trip as JSON fails the test with TL0070 naming the
+  publisher, event type and JSON path, including in an all-internal host; under `warn` it logs TL0045 and delivers the
+  original; a supported type retains its value.
 - AC-EVT-06 (M11.2): A `none` module's event declarations add no runtime hint, listener or other event activation,
   even when its implementation and API artifacts are on the classpath (INV-2).
 
@@ -42,6 +49,9 @@ A listener for another module's `@TopolithEvent` must use `@ApplicationModuleLis
 TL0071 in every mode, including the all-internal monolith. Cross-module delivery never depends on synchronous
 execution or on the publisher's transaction. Order is not guaranteed in any mode, and listeners must tolerate
 duplicates. Same-module listeners are unaffected. Implements INV-6 and D-176.
+The check resolves generic listener parameters and Spring payload wrappers. It validates active listener owners
+against all known event declarations, including API descriptors of `none` publishers; inactive listener owners
+remain excluded (INV-2).
 
 - AC-EVT-07 (M11.2): Both supported cross-module listener forms run asynchronously after the publishing transaction
   commits, including in the monolith; rollback produces no delivery. `@ApplicationModuleListener` runs in its own
@@ -53,6 +63,21 @@ duplicates. Same-module listeners are unaffected. Implements INV-6 and D-176.
   after-commit and asynchronous check.
 - AC-EVT-10 (M11.2): A `none` listening module contributes no listener and receives no event, even when its listener
   classes are present (INV-2).
+
+M11.2 coverage (implemented):
+
+| Criterion | Tests |
+|---|---|
+| AC-EVT-01 | `EventDescriptorTest.ac_evt_01_*`, `TopolithArchitectureTest.ac_evt_01_*` |
+| AC-EVT-02 | `EventDescriptorTest.ac_evt_02_*`, `EventGenerationTest.ac_evt_02_*` |
+| AC-EVT-03 | `EventGenerationTest.ac_evt_03_*` |
+| AC-EVT-04 | `EventGenerationTest.ac_evt_04_*`, `ac_evt_02_separate_api_artifact_*` |
+| AC-EVT-05 | `EventByValueTest.ac_evt_05_*` |
+| AC-EVT-06 | `EventByValueTest.ac_evt_06_*`, `EventRuntimeHintsTest.ac_evt_06_*` |
+| AC-EVT-07 | `EventListenerCheckTest.ac_evt_07_*` |
+| AC-EVT-08 | `EventListenerCheckTest.ac_evt_08_*` |
+| AC-EVT-09 | `EventListenerCheckTest.ac_evt_09_*` |
+| AC-EVT-10 | `EventListenerCheckTest.ac_evt_10_*` |
 
 ### R-EVT-03 — Delivery by placement
 

@@ -72,6 +72,7 @@ final class ByValue {
         ByValueRecorder recorder = new ByValueRecorder(() -> serializer(beans),
                 () -> "warn".equals(context.getEnvironment().getProperty("topolith.test.parity", "fail")));
         beans.registerSingleton(RECORDER, recorder);
+        context.addApplicationListener(new EventByValue(beans, recorder));
         context.addBeanFactoryPostProcessor(factory -> {
             String parity = context.getEnvironment().getProperty("topolith.test.parity", "fail");
             if (!parity.equals("fail") && !parity.equals("warn")) {

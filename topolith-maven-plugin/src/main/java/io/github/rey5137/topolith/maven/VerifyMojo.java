@@ -117,6 +117,10 @@ public final class VerifyMojo extends AbstractMojo {
         for (String missing : dependencies) {
             mismatch(module, "requires", "missing module " + missing, problems);
         }
+        Set<String> publishes = index.publishes(root, module.apiPackages());
+        if (!publishes.equals(module.publishes())) {
+            mismatch(module, "publishes", "compiled=" + publishes + ", descriptor=" + module.publishes(), problems);
+        }
         Set<String> audiences = index.audiences(root);
         if (!audiences.equals(module.audiences())) {
             mismatch(module, "audiences", "compiled=" + audiences + ", descriptor=" + module.audiences(), problems);

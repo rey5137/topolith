@@ -52,6 +52,7 @@ class ModulithAdapterTest {
             sent = envelope;
             return result;
         }
+        @Override public String broker(String destination) { return "in-memory"; }
         @Override public boolean supportsInbound() { return true; }
         @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
             throw new UnsupportedOperationException();

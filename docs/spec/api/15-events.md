@@ -134,6 +134,9 @@ under D-90's encoding. Its inbound half registers subscriptions for event types 
 With multiple transport beans, the host must select one using `topolith.events.transport=<bean name>`; without
 selection startup fails with TL0073. Topolith never chooses a winner (INV-4, D-178).
 
+`broker(String destination)` returns the broker family per destination (`kafka`, `amqp`, `in-memory`); equal tokens
+mean the same transport. Cloud Stream resolves the destination's binder; a host may mix brokers (D-200).
+
 D-190 fixes the SPI: `send(destination, Envelope)` returns `CompletionStage<Void>` after broker acceptance, in
 bounded time. It runs outside a transaction after commit, concurrently and on resubmission; throws or failed stages
 leave the publication failed. `supportsInbound()` is read once at startup without contacting the broker.
@@ -163,7 +166,8 @@ does not stop healthy subscribers, and redelivery does not repeat their successf
 
 - AC-EVT-18 (M11.3): The public, `@Incubating` `EventTransport` in
   `io.github.rey5137.topolith.spring.boot` passes the serialized event type, module id, payload and D-90 context
-  headers outbound from the outbox, and registers inbound event-type subscriptions delivering envelopes.
+  headers outbound from the outbox, registers inbound event-type subscriptions delivering envelopes, and reports
+  the broker per destination through abstract `String broker(String destination)` (D-200).
 - AC-EVT-19 (M11.3): A sole transport is used; multiple transport beans without selection fail startup with TL0073,
   naming the candidates and `topolith.events.transport`. Explicit bean-name selection uses only that transport.
 - AC-EVT-20 (M11.3): A missing transport on either side of a crossing fails startup with TL0072 naming the publisher,

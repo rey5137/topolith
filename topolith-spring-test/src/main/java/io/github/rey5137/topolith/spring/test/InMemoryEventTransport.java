@@ -57,6 +57,7 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
         beans = (ConfigurableListableBeanFactory) factory;
     }
     @Override public boolean inTestContext() { return beans != null && beans.containsSingleton(ByValue.RECORDER); }
+    @Override public String broker(String destination) { return "in-memory"; }
     @Override public boolean supportsInbound() { return true; }
     @Override public boolean supportsAsyncExecution() { return false; }
     @Override public boolean supportsEventType(ResolvableType type) { return true; }

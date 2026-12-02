@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** M2.4: the readiness check of an external module's remote API version (R-VAL-04, D-24). */
 @ExtendWith(OutputCaptureExtension.class)
 class VersionReadinessTest {
-    private static final String PATH = "/account/.topolith/api-version";
+    private static final String PATH = "/account/.topolith/handshake";
 
     @TempDir
     Path temp;
@@ -66,8 +66,10 @@ class VersionReadinessTest {
             path.set(exchange.getRequestURI().getPath());
             try {
                 Thread.sleep(delayMillis);
-                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "text/plain");
+                String response = body.trim().matches("[0-9]+(?:[.-]\\S*)?")
+                        ? ModuleHandshake.write("account", body.trim(), java.util.List.of(), null, type -> type) : body;
+                byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
                 if (bytes.length > 0) {
                     exchange.getResponseBody().write(bytes);

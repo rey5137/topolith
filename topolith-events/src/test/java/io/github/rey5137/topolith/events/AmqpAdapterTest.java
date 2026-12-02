@@ -44,6 +44,7 @@ class AmqpAdapterTest {
         template = new RabbitTemplate(connection);
         transport = new TopolithAmqpAutoConfiguration.AmqpTransport(template);
         assertThat(transport.supportsInbound()).isTrue();
+        assertThat(transport.broker("orders")).isEqualTo("amqp");
     }
     @AfterEach void disconnect() { if (connection != null) { connection.destroy(); } }
 

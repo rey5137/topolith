@@ -108,5 +108,9 @@ keeps running.
 | `TL0010` | A refreshed mode, URL/service-id wiring change or loopback client setting (including `remote.retry.*` and `remote.circuit-breaker.*`) needs a restart, as does an external module's retry or circuit breaker turned on by a refresh while Spring Cloud's global HTTP-service breaker is applied (D-106). | warning | Restart the host. The running topology is unchanged until then. |
 | `TL0011` | Refreshed endpoint, retry or circuit-breaker settings are invalid or the client rebuild failed. | warning | Correct the settings. The old client, retry policy and circuit breaker keep serving. |
 | `TL0014` | Cloud context classes are present without Topolith refresh integration. | warning | Add `topolith-spring-cloud` if you want refresh handling. |
-| `TL0015` | The remote API-version endpoint is unavailable or inaccessible. | warning | Check the remote provider and its exposure. The host stays ready. |
+| `TL0015` | The remote module handshake is unavailable, inaccessible or unreadable. | warning | Check the remote provider and its exposure. The host stays ready. |
 | `TL0023` | A host API descriptor's `api-version` major differs from its module's descriptor or the remote provider. | warning | Align the API JAR with the module version. |
+
+The exposed module handshake, `GET /<id>/.topolith/handshake`, reports `apiVersion` and externalized events
+with the broker family per destination. It discloses event types, destinations and broker families; edge gateways
+should not route `/*/.topolith/**`. An events-only listener also checks its publisher through `remote.*`.

@@ -130,7 +130,7 @@ public final class TopolithMockServer implements AutoCloseable {
 
     /**
      * Returns a snapshot of the requests made to this module, in arrival order, with their full paths, except the
-     * readiness check's {@code GET /<id>/.topolith/api-version} (R-VAL-04, D-65), which is served from stubs but never
+     * readiness check's {@code GET /<id>/.topolith/handshake} (R-VAL-04, D-65), which is served from stubs but never
      * recorded.
      */
     public List<Request> requests() { return List.copyOf(requests); }
@@ -145,7 +145,7 @@ public final class TopolithMockServer implements AutoCloseable {
     private record Response(int status, String body, String contentType) { }
 
     /** The provider's version endpoint (R-VAL-04), copied from the boot module and guarded by a test. */
-    static final String VERSION_PATH = "/.topolith/api-version";
+    static final String HANDSHAKE_PATH = "/.topolith/handshake";
 
     private static String key(String method, String path) {
         return method.toUpperCase(java.util.Locale.ROOT) + " " + path;
@@ -179,7 +179,7 @@ public final class TopolithMockServer implements AutoCloseable {
             String prefix = "/" + id;
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             // the readiness check can arrive at any time (ready event, D-50 refresh), so it is never recorded (D-65)
-            if (!("GET".equalsIgnoreCase(method) && path.equals(prefix + VERSION_PATH))) {
+            if (!("GET".equalsIgnoreCase(method) && path.equals(prefix + HANDSHAKE_PATH))) {
                 requests.add(new Request(method, path, body));
             }
             Response response = path.startsWith(prefix + "/") || path.equals(prefix)

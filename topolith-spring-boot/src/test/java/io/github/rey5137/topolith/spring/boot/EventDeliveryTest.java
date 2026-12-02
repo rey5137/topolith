@@ -85,6 +85,7 @@ class EventDeliveryTest {
             List.copyOf(callbacks).forEach(inbound -> inbound.accept(envelope));
             return CompletableFuture.completedFuture(null);
         }
+        @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { return true; }
         @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
             if (unsupported || subscriptions.size() == failAt) { throw new UnsupportedOperationException(); }

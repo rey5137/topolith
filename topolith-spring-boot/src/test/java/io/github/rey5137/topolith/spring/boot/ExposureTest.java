@@ -142,8 +142,8 @@ class ExposureTest {
     void ac_val_06_a_module_wildcard_route_does_not_shadow_the_version_endpoint() throws Exception {
         serve(context -> {
             assertEquals("wildcard", get(context, "/account/other/route").body());
-            ProviderErrorsTest.Answer answer = get(context, "/account/.topolith/api-version");
-            assertEquals("1.0.0", answer.body());
+            ProviderErrorsTest.Answer answer = get(context, "/account/.topolith/handshake");
+            assertEquals("1.0.0", ModuleHandshake.read(answer.body(), "account").apiVersion());
         }, "topolith.modules.account.expose.enabled=true", "test.wildcard=true");
     }
 
@@ -152,7 +152,7 @@ class ExposureTest {
         Consumer<AssertableWebApplicationContext> off = context -> {
             assertEquals(404, get(context, "/account/find?case=ok").status());
             assertEquals(404, get(context, "/find?case=ok").status());
-            assertEquals(404, get(context, "/account/.topolith/api-version").status());
+            assertEquals(404, get(context, "/account/.topolith/handshake").status());
             // a host route is untouched: its advice answers the exception
             assertEquals(418, get(context, "/host/fail").status());
             assertTrue(context.getBean(ExposedEndpoints.class).isEmpty());
@@ -200,7 +200,7 @@ class ExposureTest {
             assertEquals(Set.of("/account/**"), endpoints.patterns());
             RequestMatcher matcher = context.getBean(ExposedRequestMatcher.class);
             assertTrue(matcher.matches(request("/account/find")));
-            assertTrue(matcher.matches(request("/account/.topolith/api-version")));
+            assertTrue(matcher.matches(request("/account/.topolith/handshake")));
             assertFalse(matcher.matches(request("/host/fail")));
             assertFalse(matcher.matches(request("/accounting/find")));
             // Topolith registers no chain of its own (INV-4): the host builds it with securityMatcher(...)
@@ -239,12 +239,61 @@ class ExposureTest {
     }
 
     @Test
+    void ac_val_16_provider_reports_only_its_publishes_with_effective_destination_and_broker() throws Exception {
+        String first = io.github.rey5137.topolith.spring.boot.errorfixture.account.api.AccountOpened.class.getName();
+        String second = io.github.rey5137.topolith.spring.boot.errorfixture.account.api.AccountClosed.class.getName();
+        java.nio.file.Files.writeString(root.resolve("META-INF/topolith/modules/account.properties"),
+                "\npublishes=" + first + "," + second + "\n", java.nio.file.StandardOpenOption.APPEND);
+        java.nio.file.Files.writeString(root.resolve("META-INF/topolith/apis/account.properties"),
+                "\npublishes=" + AccountContract.class.getName() + "\n", java.nio.file.StandardOpenOption.APPEND);
+        serve(null, List.of(HandshakeTransport.class), context -> {
+            var report = ModuleHandshake.read(get(context, "/account/.topolith/handshake").body(), "account");
+            assertTrue(report.transport());
+            assertEquals(2, report.externalized().size());
+            assertEquals(new ModuleHandshake.Externalized("orders", "kafka"), report.externalized().get(first));
+            assertEquals(new ModuleHandshake.Externalized(second, "amqp"), report.externalized().get(second));
+        }, "topolith.modules.account.expose.enabled=true", "topolith.events.destinations." + first + "=orders");
+    }
+
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    static class HandshakeTransport {
+        @org.springframework.context.annotation.Bean
+        EventTransport handshakeTransport() {
+            return new EventTransport() {
+                @Override public String broker(String destination) {
+                    return destination.equals("orders") ? "kafka" : "amqp";
+                }
+                @Override public boolean supportsInbound() { return true; }
+                @Override public AutoCloseable subscribe(Subscription subscription,
+                        java.util.function.Consumer<Envelope> handler) { return () -> { }; }
+                @Override public java.util.concurrent.CompletionStage<Void> send(String destination, Envelope value) {
+                    return java.util.concurrent.CompletableFuture.completedFuture(null);
+                }
+            };
+        }
+    }
+
+    @Test
+    void ac_val_17_none_event_descriptors_and_classes_leave_no_handshake_trace() throws Exception {
+        String type = io.github.rey5137.topolith.spring.boot.errorfixture.payment.api.PaymentCompleted.class.getName();
+        java.nio.file.Files.writeString(root.resolve("META-INF/topolith/modules/payment.properties"),
+                "\npublishes=" + type + "\nlistens=" + type + "\n", java.nio.file.StandardOpenOption.APPEND);
+        serve(context -> {
+            assertEquals(404, get(context, "/payment/.topolith/handshake").status());
+            var report = get(context, "/account/.topolith/handshake");
+            assertEquals(200, report.status());
+            assertFalse(report.body().contains(type));
+            assertEquals(404, get(context, "/account/.topolith/api-version").status());
+        }, "topolith.modules.account.expose.enabled=true");
+    }
+
+    @Test
     void ac_val_06_the_provider_serves_its_api_version() throws Exception {
         serve(context -> {
-            ProviderErrorsTest.Answer answer = get(context, "/account/.topolith/api-version");
+            ProviderErrorsTest.Answer answer = get(context, "/account/.topolith/handshake");
             assertEquals(200, answer.status());
-            assertTrue(answer.contentType().startsWith("text/plain"), answer.contentType());
-            assertEquals("1.0.0", answer.body());
+            assertTrue(answer.contentType().startsWith("application/json"), answer.contentType());
+            assertEquals("1.0.0", ModuleHandshake.read(answer.body(), "account").apiVersion());
         }, "topolith.modules.account.expose.enabled=true");
     }
 
@@ -252,7 +301,7 @@ class ExposureTest {
     void inv_2_a_none_module_contributes_no_route_matcher_entry_or_advice() throws Exception {
         serve(context -> {
             assertEquals(Set.of("/account"), context.getBean(ExposedEndpoints.class).prefixes());
-            assertEquals(404, get(context, "/payment/.topolith/api-version").status());
+            assertEquals(404, get(context, "/payment/.topolith/handshake").status());
             assertFalse(context.getBean(ExposedRequestMatcher.class).matches(request("/payment/anything")));
         }, "topolith.modules.account.expose.enabled=true");
         // exposure keys on a none module fail startup instead of activating anything

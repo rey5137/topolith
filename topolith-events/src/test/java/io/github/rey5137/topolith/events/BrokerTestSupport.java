@@ -72,6 +72,7 @@ final class BrokerTestSupport {
             }
             return delegate.send(destination, envelope);
         }
+        @Override public String broker(String destination) { return delegate.broker(destination); }
         @Override public boolean supportsInbound() { return delegate.supportsInbound(); }
         @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
             subscriptions.add(subscription);

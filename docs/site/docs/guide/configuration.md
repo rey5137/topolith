@@ -62,7 +62,7 @@ These terms are used in descriptors, configuration, diagnostics and the actuator
   unknown or not `external`, the key is malformed, or the contract is not in `provides`; fails with `TL0026` when the
   mapped interface cannot be loaded, does not extend the contract, or has no `@HttpExchange`.
 - **`topolith.modules.<id>.expose.enabled`:** Controls exposure of an `internal` module's web routes under
-  `/<id>` and its `/<id>/.topolith/api-version` endpoint. Defaults to `false` in every topology so a monolith exposes no
+  `/<id>` and its `/<id>/.topolith/handshake` endpoint. Defaults to `false` in every topology so a monolith exposes no
   module routes unless opted in. Fails with `TL0003` if non-boolean, set on a non-internal module, or set under
   `expose.*` for an unknown module id; fails with `TL0028` when enabled in a reactive WebFlux application.
 
@@ -84,7 +84,7 @@ in addition to JPA and JDBC. A module's own registration takes precedence. MyBat
 
 - **API version readiness:** At application readiness, Topolith compares each host `<id>-api` descriptor's
   major `api-version` against the internal module descriptor's major version, or for an `external` module against
-  `GET /<id>/.topolith/api-version` (using the group's mandatory timeouts). A major version mismatch logs
+  `GET /<id>/.topolith/handshake` (using the group's mandatory timeouts). A major version mismatch logs
   warning `TL0023` once; an unreachable or non-2xx remote version endpoint (or unreadable body) logs warning `TL0015`.
   Neither fails startup nor marks an otherwise-ready host unready.
 - **Actuator endpoint (`topolith`):** Read-only `@Endpoint(id = "topolith")` (exposed through Spring Boot

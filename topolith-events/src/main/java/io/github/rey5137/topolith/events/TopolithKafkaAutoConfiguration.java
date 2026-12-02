@@ -63,6 +63,7 @@ public class TopolithKafkaAutoConfiguration {
             }
         }
 
+        @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { return true; }
 
         @Override public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {

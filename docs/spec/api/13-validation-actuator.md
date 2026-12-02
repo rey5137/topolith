@@ -35,41 +35,51 @@ AC-ARCH-09 and AC-ARCH-10.
 An external service id without the needed LoadBalancer integration fails startup with TL0009 and an actionable
 starter hint. Implements INV-4 and P-3. Its criterion is AC-EXT-06.
 
-### R-VAL-04 — API version readiness
+### R-VAL-04 — Module handshake and API version readiness
 
-At readiness compare the host `*-api` JAR's API descriptor `api-version` major against the internal module's
-descriptor major, or for an external module against its remote provider's version read from
-`/<id>/.topolith/api-version` (plain text; D-44 to D-47). The remote read is asynchronous (D-24). A mismatch logs warning TL0023 once and neither fails startup nor changes readiness
-(D-34). Use the mandatory client timeouts in R-EXT-03 for the
-remote check. If the endpoint is unreachable, returns any non-2xx response, or returns a 2xx response without a readable
-version, log warning TL0015; the failed version check does not make an otherwise-ready host unready. Closing the
-context interrupts a remote check still running, and no TL0015 or TL0023 is logged after close starts, so no warning
-outlives its context (D-118); a test waits for the check with R-TEST-06's helper. Implements INV-4, D-22, D-24, D-34
-and D-118.
+At readiness compare the host API descriptor's `api-version` major against the internal module descriptor, or
+against `apiVersion` from the external provider's `GET /<id>/.topolith/handshake` (D-200). A mismatch logs TL0023
+once; it neither fails startup nor changes readiness. Read the handshake asynchronously for every external module
+whose contracts or listened events this host uses, with R-EXT-03 timeouts and authentication hooks. An events-only
+external module gets a client from `remote.*`. Unreachable, non-2xx, unreadable, oversized (over 256 KiB), unsupported
+`formatVersion` or wrong `module` responses log one TL0015 and never TL0078. Closing interrupts outstanding checks;
+no TL0015, TL0023 or TL0078 is logged after close starts (D-118). R-TEST-06's helper waits for the checks.
 
-The version handshake also reports the events the publisher's host externalizes and the selected transport
-(R-EVT-05, R-EVT-06, D-181). When a listener's host finds that the publisher does not externalize a listened event,
-or uses another transport, it logs TL0078 once per event. This is a warning: a remote host may be mid-deploy. It
-neither fails startup nor changes readiness. The remote check retains R-EXT-03's timeouts and D-118's asynchronous
-and context-close behavior. A `none` module contributes no externalized event or active listener-side check.
+Only exposed internal or loopback modules serve the JSON handshake, under `ExposedEndpoints` and the existing
+highest-precedence router mapping. Boot's `JsonWriter` writes it and `BasicJsonParser` reads it directly, without
+classpath-dependent parser selection or reflection. Format 1 has `formatVersion`, `module`, `apiVersion`, and
+`events`: `transport` is null without a selected transport, otherwise an object reserved for later members (`{}`);
+`externalized` lists the module descriptor's `publishes` as `{type, destination, broker}`, empty without a transport.
+Build reports once at refresh from `resolution.exposed()` and descriptors, using the externalizer's destination
+resolver. Readers ignore unknown members; later members are optional; a breaking change raises `formatVersion`.
+
+On a successful read, each listened event logs TL0078 once per (module, event) for the context's lifetime if transport
+is null, the type is missing, the broker per destination differs from this host's subscription broker, or the
+destination differs. Equal broker tokens mean the same transport, including different adapters. One host may mix
+brokers across destinations. Neither warning fails startup nor changes readiness. A `none` module contributes no
+route, externalized event, read, comparison or listener warning (INV-2). Implements D-22, D-24, D-34, D-118 and D-200.
 
 - AC-VAL-05 (M1.5): Internal readiness warns by default on a host API versus internal descriptor major mismatch.
-- AC-VAL-06 (M2.4): The provider exposes its API version at `/<id>/.topolith/api-version`.
-- AC-VAL-07 (M2.4): External readiness warns by default on a host API versus remote endpoint major mismatch.
-- AC-VAL-10 (M2.4): An unreachable version endpoint logs warning TL0015 without making an otherwise-ready host unready.
-- AC-VAL-11 (M2.4): Version endpoint responses 401 and 403 each log warning TL0015 without making an otherwise-ready
-  host unready.
-- AC-VAL-12 (M2.4): A version endpoint response 404 logs warning TL0015 without making an otherwise-ready host unready.
-- AC-VAL-13 (M2.4): A 5xx response or a 2xx response with an unreadable body each logs warning TL0015 without making
-  an otherwise-ready host unready.
-- AC-VAL-15 (M8.7): A context closed while its remote version check waits on a slow provider stops the check, and no
-  TL0015 or TL0023 is logged after the close.
-- AC-VAL-16 (M11.6): The handshake reports externalized event types and the selected transport. A listener's host
-  logs TL0078 once per event when the publisher omits that listened event or reports another transport, including
-  repeated mismatching checks; a matching report produces no warning. Neither mismatch fails startup or changes
-  readiness. The remote check uses R-EXT-03's timeouts and stops on context close, with no TL0078 after close starts.
-- AC-VAL-17 (M11.6): A `none` module contributes no externalized event to the handshake and no listener-side event
-  check or TL0078 warning, even with event descriptors and implementation classes present (INV-2).
+- AC-VAL-06 (M2.4): The provider serves the handshake as JSON with `formatVersion` 1, `module`, `apiVersion` and
+  `events`; an unexposed module has no handshake route.
+- AC-VAL-07 (M2.4): External readiness warns on a host API versus handshake endpoint API major mismatch.
+- AC-VAL-10 (M2.4): An unreachable handshake endpoint logs TL0015 without making an otherwise-ready host unready.
+- AC-VAL-11 (M2.4): Handshake endpoint responses 401 and 403 each log TL0015 without changing readiness.
+- AC-VAL-12 (M2.4): A handshake endpoint response 404 logs TL0015 without changing readiness.
+- AC-VAL-13 (M2.4): A 5xx response, unreadable or oversized body, wrong module, or unsupported `formatVersion`
+  logs TL0015 alone without making an otherwise-ready host unready.
+- AC-VAL-15 (M8.7): Closing during a slow handshake stops the check; no TL0015 or TL0023 follows close.
+- AC-VAL-16 (M11.6): The handshake reports null transport or an object and each published type's effective
+  destination and broker per destination. No transport, omitted type, another broker or another destination logs
+  TL0078 once per listened event, including repeated checks. Matching reports, including Kafka adapter versus
+  Cloud Stream Kafka binder, produce no warning. Mixed-broker publishers report each correctly; a listener using
+  another broker for one subscription gets exactly one warning for that event. Failed reads log TL0015 alone.
+  Startup and readiness are unaffected; R-EXT-03 timeouts and D-118 apply, with no TL0078 after close starts.
+- AC-VAL-17 (M11.6): A `none` module has no handshake route, adds no event to any handshake, and its listeners cause
+  no read, comparison or TL0078, even with event descriptors and classes present (INV-2).
+- AC-VAL-18 (M11.6): An external publisher with no contracts is checked through a client built from its `remote.*`
+  settings with R-EXT-03's timeouts and authentication hooks.
+
 
 ### R-VAL-05 — Running topology status
 

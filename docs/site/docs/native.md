@@ -132,3 +132,7 @@ Persistence: JPA with Flyway or Liquibase is native-tested through the payment c
 hints for MyBatis mapper proxies or for Mongo and R2DBC repositories; they are unverified on native.
 
 See the [roadmap](roadmap.md) for other native restrictions and [diagnostics](diagnostics.md) for AOT diagnostics.
+
+The exposed module handshake, `GET /<id>/.topolith/handshake`, reports `apiVersion` and externalized events
+with the broker family per destination. It discloses event types, destinations and broker families; edge gateways
+should not route `/*/.topolith/**`. An events-only listener also checks its publisher through `remote.*`.

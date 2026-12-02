@@ -31,6 +31,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Timeout(60)
 class KafkaTransportTest {
+    @Test void ac_evt_18_adapters_report_constant_broker_families() {
+        var kafka = new TopolithKafkaAutoConfiguration.KafkaTransport(new Template(), null);
+        var amqp = new TopolithAmqpAutoConfiguration.AmqpTransport(
+                new org.springframework.amqp.rabbit.core.RabbitTemplate(
+                        new org.springframework.amqp.rabbit.connection.CachingConnectionFactory()));
+        assertThat(kafka.broker("orders")).isEqualTo("kafka");
+        assertThat(kafka.broker("receipts")).isEqualTo("kafka");
+        assertThat(amqp.broker("orders")).isEqualTo("amqp");
+        assertThat(amqp.broker("receipts")).isEqualTo("amqp");
+    }
+
     static final EventTransport.Envelope ENVELOPE = new EventTransport.Envelope(
             "payment.api.OrderPlaced", "payment", "{ \"id\":7 }", Map.of("trace", "captured"));
 
@@ -49,6 +60,7 @@ class KafkaTransportTest {
     @Test void ac_evt_16_send_preserves_payload_and_context_and_waits_for_broker_result() throws Exception {
         var template = new Template();
         var transport = new TopolithKafkaAutoConfiguration.KafkaTransport(template, null);
+        assertThat(transport.broker("orders")).isEqualTo("kafka");
         var sent = transport.send("orders", ENVELOPE).toCompletableFuture();
         assertThat(sent).isNotDone();
         assertThat(template.record.topic()).isEqualTo("orders");

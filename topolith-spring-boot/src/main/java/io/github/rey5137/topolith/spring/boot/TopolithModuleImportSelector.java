@@ -77,7 +77,7 @@ final class TopolithModuleImportSelector
             imports.add("io.github.rey5137.topolith.spring.boot.ModuleErrorsConfiguration");
             imports.add("io.github.rey5137.topolith.spring.boot.ExposureConfiguration");
             if (!resolution.exposed().isEmpty()) {
-                imports.add("io.github.rey5137.topolith.spring.boot.ExposedApiVersionConfiguration");
+                imports.add("io.github.rey5137.topolith.spring.boot.ExposedHandshakeConfiguration");
             }
         }
         if (topology.internal().isEmpty() && !resolution.audiences().isEmpty()) {

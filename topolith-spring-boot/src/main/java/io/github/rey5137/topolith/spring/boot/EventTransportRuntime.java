@@ -182,6 +182,12 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
         if (failure != null) { throw failure; }
     }
 
+    String handshake(String module, String version) {
+        var publishes = events.topology().graph().module(module).orElseThrow().publishes().stream().sorted().toList();
+        return ModuleHandshake.write(module, version, publishes, transport, this::destination);
+    }
+
+
     @Override public String destination(String eventType) {
         return environment.getProperty("topolith.events.destinations." + eventType, eventType);
     }

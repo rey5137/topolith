@@ -26,7 +26,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0012 | An internal class references another module's non-API class | failure | M3.3 |
 | TL0013 | A module or API descriptor is malformed | failure | M1.5 |
 | TL0014 | Cloud context classes are present without Topolith refresh integration | warning | M2.6 |
-| TL0015 | The remote API-version endpoint is unavailable or inaccessible | warning | M2.4 |
+| TL0015 | The remote handshake endpoint is unavailable, inaccessible, unreadable or of an unsupported format | warning | M2.4 |
 | TL0016 | A mode is declared for a module that is not on the classpath | failure | M1.3 |
 | TL0017 | Module packages nest, or another module's API package lies under a module's package | failure | M1.3 |
 | TL0018 | The host's auto-configuration or entity-scan packages overlap a module's package, or its component, servlet-component or configuration-properties scan covers an internal module, except the standalone module's own (D-60) | failure | M1.4 |
@@ -89,7 +89,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0075 | Host externalization configuration replaces Topolith's (D-179) | failure | M11.4 (AC-EVT-27) |
 | TL0076 | Invalid in-memory transport use (D-182) | failure | M11.3 (AC-EVT-21) |
 | TL0077 | Subscribed event has no inbound (D-182) | failure | M11.3 (AC-EVT-33) |
-| TL0078 | Publisher omits a listened event or uses another transport (D-181) | warning | M11.6 (AC-VAL-16) |
+| TL0078 | The publisher's host does not externalize a listened event, or uses another broker per destination or destination (D-181, D-200) | warning | M11.6 (AC-VAL-16) |
 | TL0079 | Event subscription needs a nonblank spring.application.name (D-193) | failure | M11.3 (AC-EVT-33) |
 | TL0080 | Event transport cannot prepare its outbound destination (D-199) | failure | M11.5 (AC-EVT-28) |
 

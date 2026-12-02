@@ -320,7 +320,7 @@ class TopolithModuleModeTest {
         void ac_test_03_late_version_check_leaves_the_recorded_count_unchanged() throws Exception {
             server.stub("GET", "/ping", 200, "pong");
             assertEquals("pong", client.ping());
-            var late = java.net.http.HttpRequest.newBuilder(server.url().resolve("/payment/.topolith/api-version"))
+            var late = java.net.http.HttpRequest.newBuilder(server.url().resolve("/payment/.topolith/handshake"))
                     .build();
             java.net.http.HttpClient.newHttpClient().send(late, java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(1, server.requests().size());
@@ -338,7 +338,9 @@ class TopolithModuleModeTest {
         /** Boot's check must send the path the mock excludes; if boot's path changes this fails loudly. */
         @Test
         void ac_test_03_boot_version_check_reaches_the_mock_path_unrecorded() throws Exception {
-            server.stub("GET", TopolithMockServer.VERSION_PATH, 200, "2.0.0");
+            server.stub("GET", TopolithMockServer.HANDSHAKE_PATH, 200,
+                    "{\"formatVersion\":1,\"module\":\"payment\",\"apiVersion\":\"2.0.0\","
+                            + "\"events\":{\"transport\":null,\"externalized\":[]}}");
             Class<?> resolver = Class.forName("io.github.rey5137.topolith.spring.boot.TopologyResolver");
             String beanName = (String) fieldValue(resolver, "RESOLUTION_BEAN");
             Object resolution = beanFactory.getBean(beanName);

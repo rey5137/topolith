@@ -73,7 +73,9 @@ class RefreshTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            String response = exchange.getRequestURI().getPath().endsWith(ModuleHandshake.PATH)
+                    ? ModuleHandshake.write("separate", body, java.util.List.of(), null, type -> type) : body;
+            byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/plain");
             exchange.sendResponseHeaders(200, bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -216,7 +218,8 @@ class RefreshTest {
         HttpServer slow = stub("found slow", 700, path -> { });
         try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
             new ApplicationContextRunner().withClassLoader(loader).withUserConfiguration(ErrorHost.class, NoExtra.class)
-                    .withPropertyValues("spring.liquibase.enabled=false", "topolith.modules.order-service.mode=external",
+                    .withPropertyValues("spring.liquibase.enabled=false",
+                            "topolith.modules.order-service.mode=external",
                             "topolith.modules.payment.mode=none",
                             "management.endpoints.web.exposure.include=topolith",
                             "topolith.modules.order-service.remote.http-interface." + PlainContract.class.getName()
@@ -360,7 +363,7 @@ class RefreshTest {
         AtomicInteger newHits = new AtomicInteger();
         HttpServer oldServer = stub("found old", 0, path -> oldHits.incrementAndGet());
         HttpServer newServer = stub("3.0.0", 0, path -> {
-            if (path.equals("/separate/.topolith/api-version")) {
+            if (path.equals("/separate/.topolith/handshake")) {
                 newHits.incrementAndGet();
             }
         });

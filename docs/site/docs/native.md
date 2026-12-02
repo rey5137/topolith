@@ -116,7 +116,10 @@ AOT predicts their boundary proxy from Spring's supplied bean type without looki
 
 Boundary providers from interface-returning factories remain a native limit. Their concrete final/handler status
 is unknown during AOT, and generated definitions can lose the factory's module ownership and fail with `TL0044`.
-Declare the concrete provider type. The boundary's JVM registration, ordering and runtime proxy policy are unchanged.
+When such a provider would need the boundary's class proxy, the native image fails at startup with `TL0067` naming
+the bean, rather than with Spring's CGLIB runtime-enhancement error. Declare the concrete provider type and rebuild.
+A JVM AOT host is unaffected: it still creates the class proxy at runtime. The boundary's JVM registration, ordering
+and runtime proxy policy are unchanged.
 
 `ByValue` uses the declared interfaces at AOT runtime for an interface-returning factory without an existing Spring
 proxy. A plain JVM may use a class proxy from the concrete factory result; callers use the contract interface and

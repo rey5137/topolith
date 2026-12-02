@@ -1094,6 +1094,13 @@ class's final/handler status, and generated definitions can lose the factory's m
 Declare the concrete provider type for boundary pre-generation. Resolving general AOT factory ownership is outside
 this decision; the boundary does not change runtime proxy policy to compensate.
 
+Amended (M10 gate, owner): in a native image, such a provider that would take the boundary's class proxy now fails
+startup with TL0067 naming the bean, before the proxy is created, instead of Spring's raw CGLIB runtime-enhancement
+error (INV-4). The check reads the bean definition's declared type, an interface for these factories, and runs only
+in a native image: AOT processing cannot tell a native build from a JVM AOT build, and a JVM AOT host still creates
+the class proxy at runtime, so its behaviour is unchanged. An interface-only proxy (a final non-handler provider) is
+covered by the contract's JDK proxy hint and is not checked (AC-AOT-17).
+
 `ByValue.Processor` uses the declared interface type at AOT runtime when the bean has no existing `Advised` proxy,
 with JDK proxy hints for those interfaces. A plain JVM may instead choose a class proxy from the concrete factory
 result. This is an INV-6 parity note: callers use the contract interface, and contract behavior is unchanged.

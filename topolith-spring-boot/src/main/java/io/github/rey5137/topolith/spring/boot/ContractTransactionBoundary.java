@@ -10,11 +10,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.Advisor;
@@ -29,6 +31,7 @@ import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.PriorityOrdered;
@@ -74,11 +77,18 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
     private final BeanFactory beanFactory;
     private final CallCounter counter;
     private final boolean transactionApi;
+    private final BooleanSupplier nativeImage;
     private volatile Boolean transactional;
     private volatile Optional<CallObserver> observer;
 
     ContractTransactionBoundary(BeanFactory beanFactory) {
+        this(beanFactory, NativeDetector::inNativeImage);
+    }
+
+    /** {@code nativeImage} is a seam: the native-only TL0067 branch cannot run in a JVM test. */
+    ContractTransactionBoundary(BeanFactory beanFactory, BooleanSupplier nativeImage) {
         this.beanFactory = beanFactory;
+        this.nativeImage = nativeImage;
         ClassLoader classLoader = beanFactory instanceof ConfigurableBeanFactory configurable
                 ? configurable.getBeanClassLoader() : null;
         this.counter = ClassUtils.isPresent("io.micrometer.core.instrument.MeterRegistry", classLoader)
@@ -120,8 +130,9 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         TopologyResolver.Resolution resolution = beanFactory.getBean(TopologyResolver.RESOLUTION_BEAN,
                 TopologyResolver.Resolution.class);
         String definition = definitionOwner(beanName, resolution);
-        String module = definition != null && !contracts(resolution.listed().getOrDefault(definition, Set.of()), type)
-                .isEmpty() ? definition : ModuleHandlers.internalOwner(resolution.topology(), type);
+        String module = definition != null
+                && !contracts(resolution.listed().getOrDefault(definition, Set.of()), type, beanName).isEmpty()
+                ? definition : ModuleHandlers.internalOwner(resolution.topology(), type);
         Set<String> names = module == null ? Set.of() : resolution.contracts().getOrDefault(module, Set.of());
         if (module == null) {
             if (resolution.listed().values().stream().allMatch(Set::isEmpty)) {
@@ -133,7 +144,7 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
                 return List.of();
             }
         }
-        List<Class<?>> contracts = contracts(names, type);
+        List<Class<?>> contracts = contracts(names, type, beanName);
         boolean observed = resolution.topology().mode(module) == Mode.INTERNAL;
         boolean transactional = hasTransactionManager();
         if (contracts.isEmpty() || !(observed || transactional)) {
@@ -183,6 +194,12 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         // a final non-handler (a lambda, a JDK proxy class) gets the interface proxy; a frozen CGLIB proxy stays
         // class-based
         boolean classBased = AopUtils.isCglibProxy(bean) || (!AopUtils.isAopProxy(bean) && !last);
+        if (classBased && nativeImage.getAsBoolean() && interfaceFactory(beanName)) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0067, "provider bean '" + beanName
+                    + "' of type " + type.getName() + " comes from a factory declared to return an interface, so "
+                    + "AOT could not pre-generate the class proxy that carries its contract call advice (D-187).",
+                    "Declare the factory's return type as " + type.getSimpleName() + ", then rebuild the image."));
+        }
         ProxyFactory factory = proxyFactory(bean.getClass(), classBased, advisors);
         factory.setTarget(bean);
         return factory.getProxy(type.getClassLoader());
@@ -221,9 +238,16 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         return owner != null && resolution.topology().internal().contains(owner) ? owner : null;
     }
 
-    /** The contracts of {@code names} that {@code type} implements; a name that does not load is skipped. */
-    private static List<Class<?>> contracts(Set<String> names, Class<?> type) {
+    /**
+     * The contracts of {@code names} that {@code type} implements. On a JVM a name that does not load is skipped; on
+     * an AOT host every name loaded at build time, so one that no longer loads is drift (TL0063).
+     */
+    private List<Class<?>> contracts(Set<String> names, Class<?> type, String beanName) {
         List<Class<?>> contracts = new ArrayList<>();
+        if (type.getClassLoader() == null) {
+            // a bootstrap class implements no contract, and its loader cannot see one
+            return contracts;
+        }
         for (String name : names) {
             try {
                 Class<?> contract = Class.forName(name, false, type.getClassLoader());
@@ -231,10 +255,34 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
                     contracts.add(contract);
                 }
             } catch (ClassNotFoundException | LinkageError e) {
-                // TL0026 reports an external module's unloadable contract; here there is nothing to advise
+                // TL0026 reports an external module's unloadable contract; on a JVM there is nothing to advise
+                if (aot()) {
+                    TopolithException failure = new TopolithException(new Diagnostic(TopolithCode.TL0063,
+                            "AOT topology drift for bean '" + beanName + "': contract " + name
+                                    + " loaded at build time but not at runtime (" + e + ").",
+                            "Restore the module's API JAR, or rebuild the AOT host."));
+                    failure.initCause(e);
+                    throw failure;
+                }
             }
         }
         return contracts;
+    }
+
+    /** Whether the bean's definition declares an interface type, as an interface-returning factory does. */
+    private boolean interfaceFactory(String beanName) {
+        if (!(beanFactory instanceof ConfigurableListableBeanFactory factory)
+                || !factory.containsBeanDefinition(beanName)) {
+            return false;
+        }
+        Class<?> declared = factory.getMergedBeanDefinition(beanName).getResolvableType().resolve();
+        return declared != null && declared.isInterface();
+    }
+
+    /** Whether this context runs from generated AOT code, where the contract names were loaded at build time. */
+    private boolean aot() {
+        return beanFactory instanceof ConfigurableListableBeanFactory factory
+                && factory.containsSingleton(RecordedTopology.BEAN_NAME);
     }
 
     /** The contracts a provider bean implements, and which of them declares a called method. */

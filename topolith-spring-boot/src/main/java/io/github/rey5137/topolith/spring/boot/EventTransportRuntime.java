@@ -21,7 +21,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Resolves the transport and validates all crossings before any adapter subscribes (D-182, D-190). */
-final class EventTransportRuntime implements SmartInitializingSingleton, SmartLifecycle, ApplicationContextAware {
+final class EventTransportRuntime implements SmartInitializingSingleton, SmartLifecycle, ApplicationContextAware,
+        io.github.rey5137.topolith.spring.boot.internal.EventExternalizationSource {
     static final String TRANSPORT = "topolith.events.transport";
     private final ConfigurableListableBeanFactory beans;
     private final Environment environment;
@@ -89,7 +90,29 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
         subscriptions = List.copyOf(requested);
     }
 
-    EventTransport transport() { return transport; }
+    @Override public EventTransport transport() { return transport; }
+
+    @Override public java.util.Set<String> publishingModules() {
+        return events.publishers().values().stream().filter(events.topology().internal()::contains)
+                .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    @Override public boolean enabled() {
+        return beans.getBeanNamesForType(EventTransport.class, false, false).length > 0
+                && events.publishers().entrySet().stream()
+                        .anyMatch(entry -> events.topology().internal().contains(entry.getValue()));
+    }
+
+    @Override public java.util.Set<String> listeningModules() {
+        return events.listens().entrySet().stream().filter(entry -> entry.getValue().stream()
+                        .anyMatch(type -> publishingModules().contains(events.publishers().get(type))))
+                .map(java.util.Map.Entry::getKey)
+                .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    @Override public boolean publishes(String module, String eventType) {
+        return events.topology().internal().contains(module) && module.equals(events.publishers().get(eventType));
+    }
     EventTopology events() { return events; }
     List<EventTransport.Subscription> subscriptions() { return subscriptions; }
     ClassLoader classLoader() { return beans.getBeanClassLoader(); }
@@ -143,7 +166,7 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
         if (failure != null) { throw failure; }
     }
 
-    String destination(String eventType) {
+    @Override public String destination(String eventType) {
         return environment.getProperty("topolith.events.destinations." + eventType, eventType);
     }
 

@@ -119,12 +119,12 @@ class ClassPresenceRuntimeHintsTest {
                     .filter(path -> Files.isDirectory(path.resolve("src/main")))
                     .forEach(path -> modules.add(path.getFileName().toString()));
         }
-        assertEquals(Set.of("topolith-core", "topolith-processor", "topolith-maven-plugin",
+        assertEquals(Set.of("topolith-core", "topolith-processor", "topolith-maven-plugin", "topolith-events",
                 "topolith-spring-boot", "topolith-spring-cloud", "topolith-spring-cloud-gateway",
                 "topolith-spring-test"), modules, "Audit any new main-source root");
         // The processor runs at compile time; the Maven plugin runs only in Maven, outside native images.
         // There is no separate contract module: its runtime types live in core.
-        for (String module : Set.of("topolith-core", "topolith-processor")) {
+        for (String module : Set.of("topolith-core", "topolith-processor", "topolith-events")) {
             sources(Path.of("..", module, "src/main/java")).forEach((file, source) ->
                     assertFalse(PROBE.matcher(source).find(), module + ":" + file));
         }

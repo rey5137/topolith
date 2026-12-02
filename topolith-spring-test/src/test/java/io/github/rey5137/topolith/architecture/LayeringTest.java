@@ -14,11 +14,12 @@ import org.junit.jupiter.api.Test;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LayeringTest {
     private static final String BASE = "io.github.rey5137.topolith";
-    private static final String[] OPTIONAL = {BASE + ".spring.cloud.."};
+    private static final String[] OPTIONAL = {BASE + ".spring.cloud..", BASE + ".events.."};
 
     // INV-7: javax is excluded because not every javax package belongs to the JDK.
     private static final ArchRule CORE = classes().that()
@@ -28,21 +29,26 @@ class LayeringTest {
             .allowEmptyShould(true);
     private static final ArchRule SPRING = noClasses().that()
             .resideInAPackage(BASE + "..")
-            .and().resideOutsideOfPackage(BASE + ".spring..")
+            .and().resideOutsideOfPackages(BASE + ".spring..", BASE + ".events..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework..")
             .allowEmptyShould(true);
-    private static final ArchRule OPTIONAL_ONLY = noClasses().that().resideOutsideOfPackages(OPTIONAL)
+    private static final ArchRule OPTIONAL_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".spring.cloud..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework.cloud..").allowEmptyShould(true);
     // R-BUILD-02, D-147: SCG Server MVC only in the gateway module's base package and its subpackages
     private static final ArchRule SCG_CONFINED = noClasses().that()
             .resideOutsideOfPackage(BASE + ".spring.cloud.gateway..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework.cloud.gateway..")
             .allowEmptyShould(true);
-    private static final ArchRule NO_MODULITH = noClasses().should().dependOnClassesThat()
+    private static final ArchRule MODULITH_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".events..")
+            .should().dependOnClassesThat()
             .resideInAPackage("org.springframework.modulith..").allowEmptyShould(true);
-    // D-109: the internal seam is shared by the three Spring artifacts only
+    private static final ArchRule KAFKA_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".events..")
+            .should().dependOnClassesThat().resideInAPackage("org.springframework.kafka..").allowEmptyShould(true);
+    private static final ArchRule AMQP_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".events..")
+            .should().dependOnClassesThat().resideInAPackage("org.springframework.amqp..").allowEmptyShould(true);
+    // D-109 / R-BUILD-02: the internal seam is shared by Spring integrations, including optional event adapters.
     private static final ArchRule INTERNAL_SEAM = noClasses().that().resideOutsideOfPackages(
-            BASE + ".spring.boot..", BASE + ".spring.test..", BASE + ".spring.cloud..")
+            BASE + ".spring.boot..", BASE + ".spring.test..", BASE + ".spring.cloud..", BASE + ".events..")
             .should().dependOnClassesThat().resideInAPackage(BASE + ".spring.boot.internal..")
             .allowEmptyShould(true);
     // INV-7: each optional library stays in the classes that are guarded against its absence (R-EXT-11, R-EXT-12,
@@ -73,7 +79,9 @@ class LayeringTest {
                     boolean integration = type.getDirectDependenciesFromSelf().stream().anyMatch(dependency -> {
                         String name = dependency.getTargetClass().getPackageName();
                         return name.startsWith("org.springframework.cloud.")
-                                || name.startsWith("org.springframework.modulith.");
+                                || name.startsWith("org.springframework.modulith.")
+                                || name.startsWith("org.springframework.kafka.")
+                                || name.startsWith("org.springframework.amqp.");
                     });
                     return integration
                             && type.isMetaAnnotatedWith(org.springframework.context.annotation.Configuration.class);
@@ -104,7 +112,7 @@ class LayeringTest {
     @Test void ac_build_04_spring_stays_in_spring_modules() { SPRING.check(production()); }
     @Test void ac_build_05_integrations_stay_in_optional_modules() {
         OPTIONAL_ONLY.check(production());
-        NO_MODULITH.check(production());
+        MODULITH_ONLY.check(production());
     }
     @Test void ac_build_05_security_micrometer_and_servlet_stay_in_guarded_classes() {
         SECURITY_CONFINED.check(production());
@@ -146,7 +154,60 @@ class LayeringTest {
     }
 
     @Test void ac_build_05_fails_on_bad_modulith_fixture() {
-        assertViolation(NO_MODULITH, BASE + ".spring.boot.badmodulith", "BadModulith");
+        assertViolation(MODULITH_ONLY, BASE + ".spring.boot.badmodulith", "BadModulith");
+    }
+
+    @Test void ac_build_27_events_module_allows_guarded_integrations() {
+        JavaClasses good = fixture(BASE + ".events.good");
+        SPRING.check(good);
+        MODULITH_ONLY.check(good);
+        KAFKA_ONLY.check(good);
+        AMQP_ONLY.check(good);
+        GUARDED.allowEmptyShould(false).check(good);
+        for (String library : new String[] {"modulith", "kafka", "amqp"}) {
+            assertTrue(good.stream().flatMap(type -> type.getDirectDependenciesFromSelf().stream())
+                    .anyMatch(dependency -> dependency.getTargetClass().getPackageName()
+                            .startsWith("org.springframework." + library + ".")), library);
+        }
+    }
+
+    @Test void ac_build_27_broker_fixtures_do_not_load_broker_registrars() {
+        for (String registrar : new String[] {"org/springframework/kafka/aot/KafkaRuntimeHints.class",
+                "org/springframework/amqp/rabbit/aot/RabbitRuntimeHints.class"}) {
+            assertNull(getClass().getClassLoader().getResource(registrar), registrar);
+        }
+    }
+
+    @Test void ac_build_27_production_event_integrations_are_confined_and_guarded() {
+        JavaClasses classes = production();
+        MODULITH_ONLY.check(classes);
+        KAFKA_ONLY.check(classes);
+        AMQP_ONLY.check(classes);
+        GUARDED.check(classes);
+        for (String adapter : new String[] {"Modulith", "Kafka", "Amqp"}) {
+            assertTrue(classes.contain(BASE + ".events.Topolith" + adapter + "AutoConfiguration"), adapter);
+        }
+    }
+
+    @Test void ac_build_27_rejects_event_integrations_in_other_modules() {
+        for (String module : new String[] {"spring.boot", "spring.cloud"}) {
+            String packageName = BASE + "." + module + ".badevents";
+            assertViolation(MODULITH_ONLY, packageName, "BadEvents");
+            assertViolation(KAFKA_ONLY, packageName, "BadEvents");
+            assertViolation(AMQP_ONLY, packageName, "BadEvents");
+        }
+    }
+
+    @Test void ac_build_27_rejects_unguarded_event_configurations() {
+        EvaluationResult result = GUARDED.allowEmptyShould(false).evaluate(fixture(BASE + ".events.bad"));
+        assertTrue(result.hasViolation());
+        for (String library : new String[] {"Modulith", "Kafka", "Amqp"}) {
+            assertTrue(result.getFailureReport().toString().contains("Bad" + library + "Configuration"), library);
+        }
+    }
+
+    @Test void ac_build_27_events_module_does_not_allow_cloud_imports() {
+        assertViolation(OPTIONAL_ONLY, BASE + ".events.badcloud", "BadCloud");
     }
 
     @Test void ac_build_06_fails_on_bad_fixture() {
@@ -160,7 +221,8 @@ class LayeringTest {
     // Gateway production is checked downstream in GatewayLayeringTest, avoiding a test dependency cycle.
     @Test void ac_build_03_production_import_covers_upstream_modules() {
         JavaClasses classes = production();
-        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.test"}) {
+        for (String module : new String[] {"core", "processor", "spring.boot", "spring.cloud", "spring.test",
+                "events"}) {
             assertTrue(classes.contain(BASE + "." + module + ".package-info"), module);
         }
     }
@@ -185,6 +247,10 @@ class LayeringTest {
                 "other.badinternal.BadInternal", "spring.cloud.badgateway.BadGateway", "other.badgateway.BadGateway",
                 "spring.cloud.gateway.goodfixture.nested.GoodGateway",
                 "spring.cloud.composed.ComposedConfiguration",
+                "spring.boot.badevents.BadEvents", "spring.cloud.badevents.BadEvents", "events.badcloud.BadCloud",
+                "events.good.GoodModulithConfiguration", "events.good.GoodKafkaConfiguration",
+                "events.good.GoodAmqpConfiguration", "events.bad.BadModulithConfiguration",
+                "events.bad.BadKafkaConfiguration", "events.bad.BadAmqpConfiguration",
                 "spring.cloud.nested.GuardedOuter$NestedConfiguration"}) {
             assertFalse(classes.contain(BASE + "." + name), name);
         }

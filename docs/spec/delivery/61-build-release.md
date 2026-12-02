@@ -22,6 +22,7 @@ Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7
 - AC-BUILD-20 (M10.5): The reactor builds `topolith-maven-plugin`, which provides `topolith:verify` bound to the Maven
   `verify` phase.
 - AC-BUILD-26 (M11.4): The reactor builds optional `topolith-events` and the BOM supplies its version.
+  Covered by `EventModuleBuildTest.ac_build_26_*`.
 
 ### R-BUILD-02 — Dependency boundaries
 
@@ -31,7 +32,8 @@ modules. Spring Cloud, Spring Modulith, Kafka and AMQP integrations live only in
 only through `*-api`. Spring Cloud Gateway Server MVC dependencies and imports live only in the optional
 `topolith-spring-cloud-gateway` module, whose base package is
 `io.github.rey5137.topolith.spring.cloud.gateway`; the SCG import rule is scoped to that package and its
-subpackages. The gateway module may use the `spring.boot.internal` seam (D-109, D-147). Implements INV-5 and INV-7.
+subpackages. The gateway and events modules may use the `spring.boot.internal` seam (D-109, D-147, D-196).
+Implements INV-5 and INV-7.
 
 RFC 0004's event layering assigns each piece as follows:
 
@@ -73,6 +75,8 @@ equivalent is deferred. The `publishes` check arrives with event declarations in
 - AC-BUILD-27 (M11.4): Layering permits the guarded Modulith, Kafka and AMQP adapters in optional `topolith-events`;
   fixtures putting these dependencies in non-optional modules or Spring outside the allowed integration modules
   fail ArchUnit checks. Without Modulith or a broker's classes, its adapter does not activate.
+  Covered by `LayeringTest.ac_build_27_*`, `LayeringTest.ac_build_04_*`,
+  `EventAdapterActivationTest.ac_build_27_*` and `EventModuleBuildTest.ac_build_27_*`.
 - AC-BUILD-28 (M11.5): The Cloud Stream adapter lives in optional `topolith-spring-cloud` and activates only with
   `StreamBridge` present; non-optional modules have no Cloud Stream dependency.
 
@@ -119,7 +123,7 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-25 (M10.6): The `0.1.0` changelog describes native and AOT support without tagging or publishing the release
   (D-133, D-184).
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
-  `topolith-spring-cloud` and `topolith-spring-cloud-gateway` depends on
+  `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).
   Spring AOT generated classes in a host are exempt: they may reference the `Recorded*` records, a contract with
   generated code only (D-188).

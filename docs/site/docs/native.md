@@ -53,10 +53,15 @@ Native execution remains a CI-only check.
 
 ## Record the topology before building
 
-An AOT build records each module's mode, exposure, audience configuration and external LoadBalancer service id.
-A `none` module records only its mode and contributes no beans or runtime hints. At JVM AOT startup, Topolith
-compares runtime descriptors and settings with that snapshot. Drift fails startup with `TL0063`; rebuild the host
-when changing the recorded topology. Native startup uses only the generated descriptor snapshot. Both JVM AOT and
+An AOT build records each module's mode, exposure, listed audiences and external LoadBalancer service id. It also
+records the settings that decide generated wiring: each audience's `path` (`topolith.audiences.<name>.path`), which
+audiences set `gateway.enabled`, each served module's gateway client prefix (from `gateway.path` or
+`gateway.modules.<id>.path`), and each external or loopback module's `remote.http-interface` mappings. Adding or
+removing an audience counts as a change too. A `none` module records only its mode and contributes no beans or runtime
+hints. At startup, Topolith compares these runtime settings with the snapshot; at JVM AOT startup it also compares the
+content of each active module's descriptors on the classpath, such as `api-version`, so a swapped API JAR or a second,
+differing copy of a descriptor is caught. Drift fails startup with `TL0063`; rebuild the host when changing the
+recorded topology. Native startup uses only the generated descriptor snapshot. Both JVM AOT and
 native startup check runtime mode settings individually, then restore modes from the recorded topology without
 reflectively binding module mode objects. Runtime mode settings must still be present and match the recorded values.
 

@@ -410,6 +410,8 @@ public class TopologyAotTest {
                     assertTrue(recorded.exposed().isEmpty());
                     assertTrue(recorded.audiences().isEmpty());
                     assertTrue(recorded.serviceIds().isEmpty());
+                    assertTrue(recorded.gateways().isEmpty());
+                    assertTrue(recorded.httpInterfaces().isEmpty());
                     assertFalse(build.containsBeanDefinition(MODULE + ".AotModuleConfiguration"));
                     assertFalse(runtime.containsBean("aotModuleBean"));
                     assertTrue(((Fixtures.RecordingLoader) build.getClassLoader()).requested(MODULE).isEmpty());
@@ -432,7 +434,8 @@ public class TopologyAotTest {
         Set<String> names = new HashSet<>(Set.of("mobile"));
         Map<String, Set<String>> audiences = new HashMap<>(Map.of("sample", names));
         Map<String, String> services = new HashMap<>(Map.of("other", "other-service"));
-        RecordedTopology recorded = new RecordedTopology(modes, exposed, audiences, services);
+        RecordedTopology recorded = new RecordedTopology(modes, exposed, audiences, services, Map.of(),
+                Map.of(), Map.of());
         modes.clear();
         exposed.clear();
         names.clear();
@@ -498,7 +501,8 @@ public class TopologyAotTest {
     void ac_aot_02_missing_generated_descriptor_snapshot_fails_with_tl0063() {
         new ApplicationContextRunner().withUserConfiguration(Host.class)
                 .withInitializer(context -> context.getBeanFactory().registerSingleton(RecordedTopology.BEAN_NAME,
-                        new RecordedTopology(Map.of("sample", "internal"), Set.of(), Map.of(), Map.of())))
+                        new RecordedTopology(Map.of("sample", "internal"), Set.of(), Map.of(), Map.of(),
+                                Map.of(), Map.of(), Map.of())))
                 .run(context -> failure(context.getStartupFailure(), TopolithCode.TL0063,
                         "generated descriptor snapshot missing", "rebuild the AOT host"));
     }

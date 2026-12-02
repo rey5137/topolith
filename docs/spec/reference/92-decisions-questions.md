@@ -188,7 +188,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-176 | **A listener for another module's `@TopolithEvent` must be `@ApplicationModuleListener` or `@TransactionalEventListener(phase = AFTER_COMMIT)` with `@Async`, in every mode including the monolith; anything else fails startup. Order is not guaranteed and listeners must tolerate duplicates; same-module listeners are unaffected** (RFC 0004 E-2) | INV-6: internal-mode tests must not pass on synchronous behaviour that breaks once the module is extracted | RFC 0004, 2026-12-01; owner |
 | D-177 | **Delivery follows placement (RFC 0004 E-3's table). A loopback module's in-process copy is suppressed by an `EventListenerFactory` decorator ordered before Spring Modulith's externalization listener factory: a crossing listener accepts only events the inbound delivers (an `ApplicationEvent` subtype checked in `shouldHandle`), and an externalizer never accepts an inbound copy. Resubmitting a failed inbound publication goes by listener id and skips the decorator** (RFC 0004 E-3; spike on Spring Modulith 2.2.0) | Replacing Modulith's multicaster would fork its registry; without the externalizer guard a loopback event is externalized twice. Builds D-120 | RFC 0004, 2026-12-01; owner |
 | D-178 | **`EventTransport` (public, `@Incubating`, `io.github.rey5137.topolith.spring.boot`) hands over a serialized envelope (event type, module id, payload, D-90 context headers) from the outbox and registers inbound subscriptions; more than one transport bean without `topolith.events.transport=<bean name>` fails startup** (RFC 0004 E-4) | One SPI for every broker; Topolith never picks a winner (INV-4) | RFC 0004, 2026-12-01; owner |
-| D-179 | **A host with a transport externalizes every `@TopolithEvent` of its internal modules, to the event type's name unless `topolith.events.destinations.<type>` says otherwise, and needs Spring Modulith's persistent Event Publication Registry (no opt-out). The Modulith adapter supplies Topolith's `EventExternalizationConfiguration`; a host-defined one fails unless it composes Topolith's. The Cloud Stream adapter is an `EventExternalizationTransport` over `StreamBridge` run by Modulith's `EventExternalizerModuleListener`, tested against each supported Modulith version** (RFC 0004 E-5) | A publisher host cannot see listeners in other services, a per-host list loses events silently, and RFC 0001 §7 rules out Topolith's own outbox. The spike showed the send after commit and the resubmission of a failed send | RFC 0004, 2026-12-01; owner |
+| D-179 | **A host with a transport externalizes every `@TopolithEvent` of its internal modules, to the event type's name unless `topolith.events.destinations.<type>` says otherwise, and needs Spring Modulith's persistent Event Publication Registry (no opt-out). The Modulith adapter supplies Topolith's `EventExternalizationConfiguration`; a host-defined one fails unless it composes Topolith's. The Cloud Stream adapter is an `EventExternalizationTransport` over `StreamBridge` run by Modulith's `EventExternalizerModuleListener`, tested against each supported Modulith version; amended by D-198** (RFC 0004 E-5) | A publisher host cannot see listeners in other services, a per-host list loses events silently, and RFC 0001 §7 rules out Topolith's own outbox. The spike showed the send after commit and the resubmission of a failed send | RFC 0004, 2026-12-01; owner |
 | D-180 | **For each event its internal modules listen to whose publisher is not internal in the same host, a host subscribes through the selected transport: Kafka (consumer group `spring.application.name` plus the module), AMQP (a queue per host and module) or Cloud Stream (a functional consumer). The inbound restores the D-90 context and republishes the event in a local transaction, so the registry records it per listener; the broker ack follows the commit, giving at-least-once delivery** (RFC 0004 E-6) | The registry then owns redelivery, the same as for in-process events. Amends RFC 0001 §7's adapter list | RFC 0004, 2026-12-01; owner |
 | D-181 | **The version handshake (R-VAL-04) also reports the events a host externalizes and its transport; a listener's host whose publisher does not externalize a listened event, or uses another transport, warns once per event** (RFC 0004 E-7) | A warning, not a failure: the remote host may be mid-deploy | RFC 0004, 2026-12-01; owner |
 | D-182 | **Startup fails, naming the publisher, the listener and what is missing, on a crossing event with no transport on either side (D-120's code), no inbound for a subscribed event, the in-memory transport outside a test or with an `external` crossing, and the D-175, D-176, D-178 and D-179 checks** (RFC 0004 E-8) | No silently lost event in any placement | RFC 0004, 2026-12-01; owner |
@@ -206,6 +206,9 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-194 | **Deterministic in-memory event delivery; see below** | R-EVT-04, AC-EVT-22, INV-6 | M11.3; builder |
 | D-195 | **Listener-scoped asynchronous event context; see below** | R-EVT-03, INV-6, INV-7 | M11.3; builder |
 | D-196 | **Kafka inbound retries without exhaustion; see below** | R-EVT-06, AC-EVT-35 | M11.4; builder |
+| D-197 | **Supported Modulith line; see below** | R-EVT-05, AC-EVT-28, AC-EVT-29 | owner, 2026-12-02 |
+| D-198 | **Cloud Stream transport and shared envelope codec; see below** | R-EVT-04..06 | M11.5; owner, 2026-12-02 |
+| D-199 | **Outbound preparation failure is TL0080; see below** | R-EVT-04..05, INV-10 | owner, 2026-12-02 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1303,3 +1306,115 @@ Source: M11.4 carried Kafka retry requirement, 2026-12-02.
 | Q-33 | Answered (D-126) | An inferred contract implemented only by a non-handler `@Service` in an exposed or loopback module has no route, and nothing fails at startup; the caller sees D-117's `status 404` at call time. Should startup check that every provided contract method has a module route? |
 | Q-34 | Answered (D-138..D-146, RFC 0003) | How should a module serve gateway-facing routes for several gateways? Sketch: an audience (`@Audience("mobile")` on a module's controller class or package) whose routes a host maps only when it lists the audience (`topolith.audiences.<name>.path`) and the module runs in that process; unknown, unserved or overlapping audiences and paths fail startup; audience routes ignore `Topolith-*` headers and never return a Topolith problem. An `AudienceGuard` in a gateway module validates requests (method, path, headers, principal; no body) and decorates responses (headers always; a JSON body rewrite only when declared with media types and a size limit), run as a Spring Cloud Gateway Server MVC filter or a servlet filter wherever the gateway module is internal; reactive gateways host no Topolith module (TL0028). An audience artifact carries `AudienceAdvice` (envelope, error shape, mapping of `ModuleUnavailableException` and undeclared exceptions) applied at the source in every host serving the audience. Open: names, forced module id in the path, per-host module subsets, OpenAPI groups, gateway route generation, gateway-to-service trust (JWT pass-through preferred). Naming follows D-127 |
 | Q-35 | Open | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |
+
+### D-197 — Supported Modulith line (M11.5)
+
+The supported Modulith line is the one Topolith's Spring Boot baseline (4.2) manages, today 2.2.x.
+Cloud Stream's persistent-registry AC-EVT-28 and AC-EVT-29 tests run against that managed version. A test matrix
+is added when a second Boot/Modulith line is supported.
+Source: owner, 2026-12-02.
+
+### D-198 — Cloud Stream transport and shared envelope codec (M11.5)
+
+The optional Cloud Stream adapter contributes an `EventTransport` candidate named `topolithStreamEventTransport`.
+The existing Modulith externalizer routes Topolith envelopes through the selected transport; the Cloud Stream
+adapter adds no host `EventExternalizationTransport` bean. Non-Topolith events retain the host's transport.
+The adapter auto-configuration runs after both function and binding-service configuration so its conditional
+transport bean is available with the real binder as well as the test binder.
+The existing envelope header encoding is shared through `spring.boot.internal.EnvelopeHeaders`, preserving the
+Kafka and AMQP wire format without a production dependency on Modulith or the events module in the cloud module.
+This internal seam adds no method to D-190's SPI.
+
+Subscriptions register typed `Consumer<Message<String>>` functions and bind them with `BindingService` during
+`SmartLifecycle.start`; the accepted test-binder spike established that late binding works. The internal
+`EventSubscriptionLifecycle` barrier activates bindings only after `EventTransportRuntime` registers every callback.
+D-190's signatures remain unchanged. Each destination and consumer group has one consumer, dispatched by
+`topolith-event-type`. Closing the last subscription removes its binding and properties; restarting resolves current
+callbacks. A closed callback can be replaced while other types keep the shared binding open; each delivery
+captures its callbacks before decoding so replacement cannot turn an old racing delivery into a success.
+Unsupported inbound activation carries the failing subscription into TL0077, including its destination and group.
+Only a present, valid unsubscribed type is acknowledged without invoking a subscriber; missing
+required envelope metadata fails delivery. Both generated binding directions copy the destination's configured
+binder, falling back to Cloud Stream's default only when the destination has no explicit binder.
+
+Supported binders are Kafka, RabbitMQ and the synchronous test binder (owner, 2026-12-02).
+Each functional consumer retries a failed inbound
+transaction indefinitely with the binding's configured initial backoff, without returning to the binder for finite
+retry exhaustion/recovery. Closing a subscription marks its callback closed and wakes retry backoff before
+unbinding; only then may callbacks be removed. Closed callbacks remain as rejected subscriptions while other
+types share the binding. Captured consumers check closure before dispatch and after callback completion, so
+racing or retrying deliveries fail without acknowledgment and the retry loop exits promptly. Kafka bindings disable DLQ
+and binder retries and select a private native
+`DefaultErrorHandler` with unbounded backoff, all exceptions retryable, `ackAfterHandle=false` and
+`commitRecovered=false`. This backstop also prevents recovery if shutdown interrupts the functional retry.
+It does not replace a host error handler or customize host bindings. The test binder exercises more failures
+than its default retry budget, with no acknowledgement or subsequent delivery before commit. Other binders fail
+before binding with TL0077 for inbound subscriptions or TL0080 for output preparation (D-199), because their broker
+acceptance and redelivery policies have not been verified. Kafka and RabbitMQ binder jars remain optional to the host;
+the binder jars are test-scoped in Topolith. The Kafka tests
+use the BOM-managed Kafka binder 5.1.0 against Kafka 3.9.1 in Testcontainers.
+`CloudStreamKafkaBinderTest` proves that a broker-rejected oversized record fails its JDBC publication, raising
+the topic limit permits resubmission, and more than the default retry budget leaves the group offset unchanged
+until the inbound transaction commits. A normally fatal native `ClassCastException` is also redelivered beyond
+the default retry budget by the installed handler without committing the offset. Two event types share one
+topic/group and both reach local listeners.
+
+The externalizer invokes `StreamBridge.send` synchronously on its listener thread after commit, returning a
+completed or failed stage. The internal lifecycle barrier eagerly creates Topolith's output channels and producer
+bindings for its internal publishers before delivery begins, including hosts without inbound subscriptions.
+Repeated preparation reuses these bindings. A first send also prepares its output under the same lock, so Modulith
+can republish outstanding publications before lifecycle startup. No Topolith-owned sender or deadline threads are started.
+Generated bindings inherit `spring.cloud.stream.default` settings before destination, group and binder overrides.
+Topolith owns distinct output bindings for its destinations. Kafka's native producer timeouts bound the send:
+`sync=true`, `sendTimeoutExpression=30000`, `acks=all`, `max.block.ms=30000`, `delivery.timeout.ms=30000`,
+`request.timeout.ms=15000` and `linger.ms=0`. Producer error channels are disabled so synchronous failures
+propagate to Modulith. These output bindings use Cloud Stream encoding with Kafka byte-array serializers,
+avoiding Boot's string serializer default after the binder converts the unchanged JSON to bytes. Host bindings
+are not modified. The test binder accepts synchronously and has no remote broker confirmation.
+A broker rejection fails the persistent publication and resubmission sends it again; the real Kafka binder test
+measures rejection within the configured bound. Transport closure immediately rejects subsequent sends without
+invoking the binder, then removes its output bindings and channels. Payload JSON is passed unchanged; only
+envelope metadata uses the shared `topolith-` headers. Kafka property access has conditional native reflection hints.
+RabbitMQ outbound waits for correlated publisher confirms; a negative confirm, broker failure or confirmation timeout
+fails the publication. As with the native AMQP adapter, confirms alone determine acceptance: mandatory publishing
+and returned-message gating are disabled. An unroutable message is accepted and may be dropped by the broker
+(owner, 2026-12-02). Topolith's own output bindings use bounded native confirmation timeouts on the externalizer's
+listener thread. The host's Rabbit connection factory must enable correlated publisher confirms (with Boot,
+`spring.rabbitmq.publisher-confirm-type=correlated`); output preparation fails with TL0080 otherwise (D-199).
+Topolith configures the handler obtained from its own returned producer binding, after the binder applies the
+host's customizers. It registers no global producer customizer and leaves host bindings alone. Native reflection
+hints cover that binding endpoint and the handler's cached timeout.
+The owned Rabbit producer enables its error channel so the binder initializes correlated confirmation data.
+RabbitMQ inbound uses a durable `<destination>.<application>.<listeningModule>` queue per destination/group.
+It disables automatic DLQ binding and republishing, enables rejected-message requeueing and retries failed inbound
+transactions with backoff without exhaustion. Acknowledgement follows inbound transaction commit; valid unsubscribed
+types are acknowledged and skipped, and missing event-type metadata fails delivery. Closure follows the Kafka rules.
+Rabbit binder retries are disabled (`maxAttempts=1`): its exhausted retry recoverer rejects without requeueing.
+Instead the functional consumer also retries malformed envelope metadata indefinitely with the configured initial
+backoff. Shutdown wakes that retry and lets the binder requeue the still-unacknowledged delivery.
+`CloudStreamRabbitBinderTest` uses binder 5.1.0 and RabbitMQ 3.12.14 in Testcontainers, proving broker-nack
+failure and successful resubmission after draining a full `reject-publish` queue, acceptance of unroutable messages,
+transaction retry beyond the default budget, shared-type dispatch, context
+restoration, durable queues, acknowledgment only after commit, and malformed-message requeue on shutdown.
+Both real binders must support AOT processing with Topolith events active, including binder child contexts.
+`CloudStreamBinderAotTest` compiles and runs the generated initializer of a full auto-configured host with both
+binders on the classpath, selects Kafka and RabbitMQ in turn, and asserts its transport, prepared producer binding
+and registry-backed publication round trip against the real broker. It also repeats the existing generated-host
+round trips with the binder jars present and runs a composed-host externalization round trip without active
+Topolith publishers.
+The round trip reproduced premature event-runtime creation by Modulith's configuration post-processor before
+the AOT host's topology singleton existed. The runtime factory now resolves the recorded topology through the
+existing resolver before constructing the runtime, rather than requiring an already-created topology bean.
+The Modulith configuration post-processor also tolerates definitions already removed during AOT processing.
+It removes a disabled externalizer only when the sole configuration is exactly Topolith's configuration; a composed
+host configuration surviving AOT retains its externalizer.
+Source: owner, 2026-12-02 (RabbitMQ support and binder AOT requirements).
+Source: M11.5, 2026-12-02; implementation choices within the approved adapter scope. AC-EVT-28, AC-EVT-29, AC-EVT-36.
+
+### D-199 — Outbound preparation failure is TL0080 (M11.5)
+
+An event transport that cannot prepare its outbound destination raises TL0080 with failure severity. The diagnostic
+names the publisher module, destination and selected binder, and gives the corrective action. This includes an
+unsupported Cloud Stream binder and RabbitMQ without correlated publisher confirms. Both lifecycle preparation
+and preparation on the first send use this diagnostic. D-190's SPI signatures remain unchanged.
+Source: owner, 2026-12-02. R-EVT-04, R-EVT-05, AC-EVT-28, INV-10.

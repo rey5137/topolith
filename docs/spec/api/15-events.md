@@ -145,6 +145,10 @@ The immutable `Envelope` fields are `eventType`, `publisherModule`, JSON-string 
 `application + "." + listeningModule`. Event types and default destinations are descriptor binary class names.
 Adapters do not re-serialize payload JSON; future envelope metadata uses `topolith-`-prefixed headers.
 D-191 captures payload and context on the publishing thread in the envelope publication; resubmission reuses them.
+The Cloud Stream adapter supports the Kafka and RabbitMQ binders, plus the test binder. Other binders fail startup
+before creating Topolith bindings: TL0077 for inbound and TL0080 for outbound preparation (D-198, D-199).
+TL0080 names the publisher module, destination, binder and corrective action, including enabling correlated
+publisher confirms for RabbitMQ.
 
 A crossing without a transport on either side fails startup with TL0072, naming the publisher, listener and missing
 transport. This includes loopback, using the same diagnostic as an external crossing (D-120, D-182).
@@ -185,11 +189,20 @@ without it startup fails with TL0074. The Modulith adapter supplies Topolith's `
 A host-defined configuration fails startup with TL0075 unless it composes Topolith's configuration. The docs show
 that composition rather than replacing Topolith's event selection.
 
-The Cloud Stream adapter is a Modulith `EventExternalizationTransport` over `StreamBridge`, run by Modulith's
-registry-backed `EventExternalizerModuleListener`. The publication is recorded in the publishing transaction.
-`StreamBridge.send` runs after commit on the listener's thread, never directly on the publishing thread. A failed
-send leaves a failed publication; resubmission sends it again. Both Modulith types are in `events.support`, so the
-adapter is tested against every supported Modulith version. Topolith does not introduce its own outbox.
+The Cloud Stream adapter is an `EventTransport` over `StreamBridge`, selected like the other transports and run
+by Modulith's registry-backed `EventExternalizerModuleListener` through Topolith's Modulith adapter (D-198).
+The publication is recorded in the publishing transaction.
+The listener invokes `StreamBridge.send` synchronously after commit. Output bindings are prepared during startup
+and, idempotently, on the first send so restart republishing can run before lifecycle startup;
+Kafka and RabbitMQ use bounded native timeouts on Topolith's own bindings (D-198). RabbitMQ sends wait for correlated
+publisher confirms and fail on negative confirms, broker failure or confirmation timeout. Like the native AMQP
+adapter, mandatory publishing and returns gating are disabled: unroutable messages are accepted and may be dropped
+by the broker (owner, 2026-12-02). No
+Topolith-owned sender threads are introduced. A failed send leaves
+a failed publication; resubmission sends it again. The adapter is tested against every supported
+Modulith version. The supported line is the one Topolith's Spring Boot baseline (4.2) manages, today 2.2.x;
+a matrix execution of AC-EVT-28 and AC-EVT-29 is added when a second Boot/Modulith line is supported
+(D-197; owner, 2026-12-02). Topolith does not introduce its own outbox.
 
 - AC-EVT-24 (M11.4): With a transport, a host externalizes every marked event of its internal modules, including an
   event with no locally visible listener, and the loopback local publisher uses the same path. Without a transport
@@ -211,18 +224,34 @@ adapter is tested against every supported Modulith version. Topolith does not in
   preserves its event selection and starts. The documented composition is exercised.
   Covered by `ModulithAdapterTest.ac_evt_27_*`; the composition example in the events guide is exercised with Modulith
   auto-configuration enabled, including ordinary host events using the host transport and retrying failed delivery,
-  and a composed host configuration with no active Topolith publisher.
-- AC-EVT-28 (M11.5): Cloud Stream outbound runs through Modulith's `EventExternalizerModuleListener` and an
-  `EventExternalizationTransport` over `StreamBridge`. The test binder proves the publication is recorded in the
-  publishing transaction and the send occurs after commit on the listener's thread; a rollback sends nothing.
+  and a composed host configuration with no active Topolith publisher. `CloudStreamBinderAotTest.ac_evt_27_*`
+  compiles and runs that composed host's generated initializer and externalizes a host event through its transport.
+- AC-EVT-28 (M11.5): Cloud Stream outbound uses an `EventTransport` over `StreamBridge`, selected like the other
+  transports and run by Modulith's registry-backed `EventExternalizerModuleListener` through Topolith's Modulith
+  adapter. The test binder proves the publication is recorded in the
+  publishing transaction and the send occurs after commit on the externalizer listener thread; a rollback sends nothing.
+  Output bindings are prepared before sending, Kafka and RabbitMQ sends use bounded native timeouts, and sends
+  after transport closure fail immediately (D-198).
+  Covered by `CloudStreamAdapterTest.ac_evt_28_*` and `CloudStreamLifecycleTest.ac_evt_28_*` on the test binder with the
+  persistent JDBC registry; `CloudStreamKafkaBinderTest.ac_evt_29_*` exercises bounded broker rejection, and
+  `CloudStreamBinderAotTest.ac_evt_28_*` compiles and runs generated hosts selecting each real binder, asserting
+  prepared output bindings and registry-backed publication round trips.
+  `CloudStreamAdapterTest.ac_evt_28_*` and `CloudStreamRabbitBinderTest.ac_evt_28_*` also cover configured defaults,
+  host customizer coexistence and TL0080 output-preparation diagnostics (D-199).
 - AC-EVT-29 (M11.5): A failed Cloud Stream send remains a failed registry publication; resubmitting it sends again.
   These adapter checks run against every supported Modulith version.
+  Covered by `CloudStreamAdapterTest.ac_evt_29_*`, `CloudStreamConfirmationTest.ac_evt_29_*` and
+  `StreamBinderPolicyTest.ac_evt_29_*` on the BOM-managed Modulith line (D-197), plus
+  `CloudStreamKafkaBinderTest.ac_evt_29_*` and `CloudStreamRabbitBinderTest.ac_evt_29_*` against the real
+  Kafka and RabbitMQ binders and brokers (D-198), including broker-nack resubmission, confirms-only acceptance of
+  unroutable Rabbit messages, and outstanding-event republishing on restart.
 - AC-EVT-30 (M11.4): A `none` module adds no externalizer listener, publication or destination, including when its
   descriptors, marked types and leftover destination settings are present (INV-2).
   Covered by `ModulithAdapterTest.ac_evt_30_*`, `EventDeliveryTest.ac_evt_30_*` and `AmqpAdapterTest.ac_evt_37_*`,
   with descriptors and leftover destination settings.
 - AC-EVT-31 (M11.5): A `none` module creates no Cloud Stream outbound binding, destination, publication or listener
   (INV-2).
+  Covered by `CloudStreamAdapterTest.ac_evt_31_*`.
 
 ### R-EVT-06 — Inbound delivery
 
@@ -232,7 +261,10 @@ through the selected transport. Loopback is a crossing under R-EVT-03 even with 
 
 - Kafka: a `spring-kafka` listener container, with consumer group `spring.application.name` plus the listening module.
 - AMQP: a `spring-amqp` queue per host and module, bound to the destination exchange.
-- Cloud Stream: a functional consumer binding.
+- Cloud Stream: a functional consumer binding using Kafka, RabbitMQ or the test binder. RabbitMQ uses a durable
+  `<destination>.<group>` queue, with group exactly `application + "." + listeningModule`. Failed inbound transactions
+  retry with backoff without exhaustion; rejected deliveries requeue, with no automatic DLQ binding or republishing.
+  A valid present unsubscribed type is acknowledged and skipped; a missing type header fails delivery (D-198).
 
 The inbound deserializes the envelope, restores D-90's call context and republishes the event in a local REQUIRES_NEW
 transaction (D-190).
@@ -246,7 +278,8 @@ TL0077 is validated with TL0072/TL0073/TL0076 before subscribing, using `support
 `subscribe` also raises TL0077. With subscriptions, blank `spring.application.name` fails with TL0079 naming the
 listening module and property; without subscriptions no name is required (D-190, D-193).
 
-Kafka and AMQP inbound are tested with Testcontainers; Cloud Stream uses its test binder (D-183). The publisher's
+Kafka and AMQP inbound are tested with Testcontainers; Cloud Stream uses its test binder and real Kafka and RabbitMQ
+binders (D-183, D-198). The publisher's
 externalized-event and transport report and the listener-side warning are specified in R-VAL-04 (E-7, D-181).
 
 - AC-EVT-32 (M11.3): The inbound deserializes the envelope, restores D-90 context and republishes in a local
@@ -270,7 +303,17 @@ externalized-event and transport report and the listener-side warning are specif
   Both broker tests verify that skipping unrelated types does not acknowledge a failing subscribed event.
 - AC-EVT-36 (M11.5): A Cloud Stream functional consumer subscribes for the listened event through the selected
   transport; its test binder exercises deserialization, restored context, local-transaction publication and
-  acknowledgment after commit, including redelivery after a failed inbound transaction.
+  acknowledgment after commit, including redelivery after a failed inbound transaction. Closing a subscription
+  cancels retries promptly and fails racing deliveries without acknowledgment. Missing required envelope metadata
+  fails delivery; only a present, valid unsubscribed type is skipped. Generated inbound and outbound bindings
+  honor the destination's configured binder. A closed type may re-subscribe while another type keeps the shared
+  binding open; deliveries racing the old callback's closure still fail. TL0077 names the failed activation's
+  destination and consumer group (D-198).
+  Covered by `CloudStreamAdapterTest.ac_evt_36_*` with the test binder and persistent JDBC registry,
+  `CloudStreamLifecycleTest.ac_evt_36_*`, `StreamBinderPolicyTest.ac_evt_36_*`,
+  `StreamErrorPolicyTest.ac_evt_36_*`, `EventDeliveryTest.ac_evt_36_*` and
+  `CloudStreamKafkaBinderTest.ac_evt_36_*` and `CloudStreamRabbitBinderTest.ac_evt_36_*` against the real
+  Kafka and RabbitMQ binders and brokers (D-198).
 - AC-EVT-37 (M11.4): An internal listener subscribes only for a transport crossing. A `none` publisher or listener
   contributes no Kafka container or consumer group, AMQP queue or binding, destination, subscription or listener
   (INV-2).
@@ -278,3 +321,4 @@ externalized-event and transport report and the listener-side warning are specif
   `KafkaAdapterTest.ac_evt_37_*` supplies broker group/destination absence checks.
 - AC-EVT-38 (M11.5): A `none` publisher or listener contributes no Cloud Stream functional consumer, binding,
   subscription or destination (INV-2).
+  Covered by `CloudStreamAdapterTest.ac_evt_38_*`.

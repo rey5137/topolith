@@ -125,5 +125,7 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
   factories remain a native limit; declare the concrete provider type (generated factory ownership can fail TL0044).
   `ByValue` uses declared interfaces at AOT runtime; plain JVM proxy shape can differ with unchanged contract behavior
   (INV-6). Final handler providers still fail with TL0029. Type or proxy-chain changes require an AOT rebuild.
+- Persistence on native (D-174): JPA with Flyway or Liquibase is native-tested through the payment suite. MyBatis
+  mapper proxies and Mongo or R2DBC repositories get no Topolith hints and are unverified.
 - RFC §10: runtime topology changes, in-JVM isolation of unmodified services and a built-in saga engine are not
   planned.

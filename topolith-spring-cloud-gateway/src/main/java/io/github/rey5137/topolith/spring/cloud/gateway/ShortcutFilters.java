@@ -52,6 +52,7 @@ final class ShortcutFilters implements GatewayFilterNames {
      * The built-in filters an internal route rejects with TL0058 (D-159): each sets the URL SCG sends the request to,
      * which an in-process target does not have. Every other built-in family behaves the same in-process.
      */
+    private static final String BUILT_IN_PACKAGE = "org.springframework.cloud.gateway.server.mvc.";
     static final Set<String> NOT_IN_PROCESS = Set.of("uri", "requestHeaderToRequestUri");
 
     private final MultiValueMap<String, OperationMethod> operations = new LinkedMultiValueMap<>();
@@ -128,9 +129,12 @@ final class ShortcutFilters implements GatewayFilterNames {
         }
     }
 
-    private static boolean isBuiltIn(NormalizedOperationMethod candidate) {
-        return candidate.getMethod().getDeclaringClass().getProtectionDomain().getCodeSource().getLocation()
-                .equals(FilterDiscoverer.class.getProtectionDomain().getCodeSource().getLocation());
+    /**
+     * Classifies by the declaring class's package, not its code source: a native image has no code source (null) or one
+     * location for every class.
+     */
+    static boolean isBuiltIn(NormalizedOperationMethod candidate) {
+        return candidate.getMethod().getDeclaringClass().getName().startsWith(BUILT_IN_PACKAGE);
     }
 
     static NormalizedOperationMethod select(List<NormalizedOperationMethod> matches) {

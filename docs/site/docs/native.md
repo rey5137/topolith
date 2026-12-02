@@ -125,4 +125,10 @@ and runtime proxy policy are unchanged.
 proxy. A plain JVM may use a class proxy from the concrete factory result; callers use the contract interface and
 get the same contract behavior (D-187, INV-6). Final handler providers still fail with `TL0029`; make them non-final.
 Rebuild after changing declared types or proxy chains. A `none` module contributes no contract proxy or hint.
+A misconfiguration such as an external module with `expose`, or a loopback module with `expose=false`, is reported
+as `TL0063` by an AOT or native host and as `TL0003` by a JVM host.
+
+Persistence: JPA with Flyway or Liquibase is native-tested through the payment contract suite. Topolith registers no
+hints for MyBatis mapper proxies or for Mongo and R2DBC repositories; they are unverified on native.
+
 See the [roadmap](roadmap.md) for other native restrictions and [diagnostics](diagnostics.md) for AOT diagnostics.

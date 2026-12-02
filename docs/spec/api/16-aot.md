@@ -14,8 +14,10 @@ decide imports or write generated bean definitions (D-188): each configured audi
 have `gateway.enabled`, the served `(module, client prefix)` gateway pairs, and each external or loopback module's
 `remote.http-interface` mappings. With AOT enabled, startup resolves the same keys from the runtime environment and
 compares them with the recorded values. Any difference fails startup with TL0063, naming the module or audience, the
-recorded value and the runtime value. This applies to JVM AOT and native hosts.
-For a `none` module, only its `none` mode is recorded; it contributes no eager-load client, gateway pair, mapping,
+recorded value and the runtime value. This applies to JVM AOT and native hosts. For the same misconfiguration (an
+external module with `expose`, a loopback module with `expose=false`) AOT startup reports TL0063 where a JVM host
+reports TL0003.
+For a `none` module, `RecordedTopology` records only its `none` mode (descriptor content and import owners are still recorded for every discovered module, D-186); it contributes no eager-load client, gateway pair, mapping,
 module bean or activation at build time or runtime (INV-2). An audience's path is host-wide configuration, recorded
 even when only `none` modules declare the audience. Implements INV-9, D-170 and D-188.
 

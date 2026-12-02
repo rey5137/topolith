@@ -238,16 +238,24 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
         return owner != null && resolution.topology().internal().contains(owner) ? owner : null;
     }
 
+    /** Whether the bean factory's class loader loads {@code name}. */
+    private boolean loadsThroughFactory(String name) {
+        ClassLoader loader = beanFactory instanceof ConfigurableBeanFactory factory
+                ? factory.getBeanClassLoader() : null;
+        try {
+            Class.forName(name, false, loader != null ? loader : getClass().getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
     /**
      * The contracts of {@code names} that {@code type} implements. On a JVM a name that does not load is skipped; on
      * an AOT host every name loaded at build time, so one that no longer loads is drift (TL0063).
      */
     private List<Class<?>> contracts(Set<String> names, Class<?> type, String beanName) {
         List<Class<?>> contracts = new ArrayList<>();
-        if (type.getClassLoader() == null) {
-            // a bootstrap class implements no contract, and its loader cannot see one
-            return contracts;
-        }
         for (String name : names) {
             try {
                 Class<?> contract = Class.forName(name, false, type.getClassLoader());
@@ -256,7 +264,8 @@ final class ContractTransactionBoundary implements BeanPostProcessor, PriorityOr
                 }
             } catch (ClassNotFoundException | LinkageError e) {
                 // TL0026 reports an external module's unloadable contract; on a JVM there is nothing to advise
-                if (aot()) {
+                // a type whose loader cannot see the name (bootstrap, platform) cannot implement it: not drift
+                if (aot() && !loadsThroughFactory(name)) {
                     TopolithException failure = new TopolithException(new Diagnostic(TopolithCode.TL0063,
                             "AOT topology drift for bean '" + beanName + "': contract " + name
                                     + " loaded at build time but not at runtime (" + e + ").",

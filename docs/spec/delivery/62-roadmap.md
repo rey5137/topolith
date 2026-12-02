@@ -18,7 +18,8 @@ D-146, built in M9), and RFC 0004's native images and mode-aware events (D-170 t
 M11). It implements INV-1 through INV-10 and D-1 through D-25 to the extent not deferred below.
 
 Release criteria include AC-BUILD-01, AC-EXT-09, AC-TEST-05, AC-TEST-06, AC-TEST-14 and AC-TEST-15; refresh is covered
-by AC-MODE-13 and AC-EXT-18 through AC-EXT-24.
+by AC-MODE-13 and AC-EXT-18 through AC-EXT-24. Mode-aware events ship in 0.1.0, folding RFC 0001 §10's event scope
+into this release (D-184); AC-EVT-17 covers the monolith, Kafka hybrid and native sample exit criterion.
 
 ### R-ROAD-02 — Milestone exits
 

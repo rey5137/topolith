@@ -7,8 +7,9 @@ It routes build, layering, documentation and publishing work.
 
 ### R-BUILD-01 — Reactor and platform
 
-The 0.1 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud` and
-`topolith-spring-cloud-gateway`, processor, `topolith-spring-test`, `topolith-maven-plugin`, a BOM and samples.
+The 0.1 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
+`topolith-spring-cloud-gateway` and `topolith-events`, processor, `topolith-spring-test`, `topolith-maven-plugin`, a BOM
+and samples. The BOM supplies the optional events module's version (RFC 0004, D-184).
 Use Java 21, Spring Boot 4.2 and Spring Framework 7; Spring Cloud 2026.0 supplies discovery and refresh in the optional
 Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7, D-10, D-18, D-20 and D-140.
 
@@ -20,15 +21,32 @@ Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7
 - AC-BUILD-18 (M9.5): The reactor builds the optional gateway module and the BOM supplies its version.
 - AC-BUILD-20 (M10.5): The reactor builds `topolith-maven-plugin`, which provides `topolith:verify` bound to the Maven
   `verify` phase.
+- AC-BUILD-26 (M11.4): The reactor builds optional `topolith-events` and the BOM supplies its version.
 
 ### R-BUILD-02 — Dependency boundaries
 
-`topolith-core` imports only the JDK; Spring imports live only in `topolith-spring-*` modules. Spring Cloud and
-Spring Modulith live only in optional modules, behind `@ConditionalOnClass`. Modules depend on other business modules
+`topolith-core` imports only the JDK; Spring imports live only in `topolith-spring-*` and optional `topolith-events`
+modules. Spring Cloud, Spring Modulith, Kafka and AMQP integrations live only in optional modules, behind
+`@ConditionalOnClass`. Modules depend on other business modules
 only through `*-api`. Spring Cloud Gateway Server MVC dependencies and imports live only in the optional
 `topolith-spring-cloud-gateway` module, whose base package is
 `io.github.rey5137.topolith.spring.cloud.gateway`; the SCG import rule is scoped to that package and its
 subpackages. The gateway module may use the `spring.boot.internal` seam (D-109, D-147). Implements INV-5 and INV-7.
+
+RFC 0004's event layering assigns each piece as follows:
+
+- `@TopolithEvent`: `topolith-core`, with only JDK dependencies.
+- `EventTransport`, startup checks and the `EventListenerFactory` decorator: `topolith-spring-boot`, without a
+  Modulith or broker dependency.
+- The Modulith adapter and Kafka and AMQP inbound: optional `topolith-events`, guarded by `@ConditionalOnClass` for
+  Modulith and each broker's classes.
+- The Cloud Stream adapter: optional `topolith-spring-cloud`, guarded by `@ConditionalOnClass(StreamBridge)`.
+- The in-memory transport: `topolith-spring-test`, for tests only.
+- AOT processing and hints: the module that owns the hinted types.
+- `topolith:verify`: `topolith-maven-plugin`.
+
+AC-EVT-01 and AC-EVT-18 cover the marker and SPI; AC-EVT-21 and AC-EVT-22 cover the test transport, and AC-AOT-16
+covers event hints. The optional adapters retain INV-2's no-activation behavior for `none` modules (R-EVT-05/06).
 
 The `topolith-maven-plugin` module's `topolith:verify` goal checks a hand-written descriptor's `package`, `provides`,
 `requires`, `audiences` and `publishes` against the module's compiled classes. Each mismatch fails the build with
@@ -36,7 +54,8 @@ TL0066 identifying the mismatched field; a generated descriptor passes trivially
 equivalent is deferred. The `publishes` check arrives with event declarations in M11.2.
 
 - AC-BUILD-03 (M0.3): A deliberately bad fixture proves a non-JDK core dependency fails the ArchUnit layering rule.
-- AC-BUILD-04 (M0.3): A deliberately bad fixture proves Spring outside `topolith-spring-*` fails the layering rule.
+- AC-BUILD-04 (M0.3): A deliberately bad fixture proves Spring outside `topolith-spring-*` or `topolith-events` fails
+  the layering rule.
 - AC-BUILD-05 (M0.3): Bad fixtures prove Cloud and Modulith dependencies outside optional modules fail layering.
 - AC-BUILD-06 (M0.3): Optional Cloud and Modulith integrations are guarded by `@ConditionalOnClass`.
 - AC-BUILD-07 (M3.1): A module depending on another module's implementation instead of its API fails boundary checks.
@@ -50,6 +69,11 @@ equivalent is deferred. The `publishes` check arrives with event declarations in
 - AC-BUILD-22 (M10.5): Each mismatched descriptor field fails `topolith:verify` with TL0066 identifying the field.
 - AC-BUILD-23 (M11.2): `topolith:verify` also checks `publishes` against compiled classes, failing with TL0066 on a
   mismatch and accepting a matching declaration.
+- AC-BUILD-27 (M11.4): Layering permits the guarded Modulith, Kafka and AMQP adapters in optional `topolith-events`;
+  fixtures putting these dependencies in non-optional modules or Spring outside the allowed integration modules
+  fail ArchUnit checks. Without Modulith or a broker's classes, its adapter does not activate.
+- AC-BUILD-28 (M11.5): The Cloud Stream adapter lives in optional `topolith-spring-cloud` and activates only with
+  `StreamBridge` present; non-optional modules have no Cloud Stream dependency.
 
 ### R-BUILD-03 — Reference adopter
 

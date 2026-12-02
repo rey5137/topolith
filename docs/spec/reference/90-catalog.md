@@ -79,6 +79,20 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0065 | An AOT build has Spring Cloud refresh enabled (D-170) | failure | M10.2 (AC-AOT-04) |
 | TL0066 | Descriptor verify-goal mismatch (D-173) | failure | M10.5 (AC-BUILD-22), M11.2 (AC-BUILD-23) |
 | TL0067 | An internal module's contract provider comes from an interface-returning factory, so AOT cannot pre-generate its boundary proxy (D-187); raised at native startup only, before the class proxy is created | failure | M10 gate (AC-AOT-17) |
+| TL0068 | Misplaced `@TopolithEvent` (D-175) | failure | M11.2 (AC-EVT-03) |
+| TL0069 | Listener on an undeclared module's event (D-175) | failure | M11.2 (AC-EVT-04) |
+| TL0070 | Event type does not round-trip as JSON (D-175, D-183) | failure | M11.2 (AC-EVT-05) |
+| TL0071 | Cross-module listener lacks after-commit async (D-176) | failure | M11.2 (AC-EVT-08) |
+| TL0072 | Crossing event lacks transport (D-120, D-182) | failure | M11.3 (AC-EVT-20) |
+| TL0073 | Several transports without explicit selection (D-178) | failure | M11.3 (AC-EVT-19) |
+| TL0074 | Externalizing host lacks a persistent registry (D-179) | failure | M11.4 (AC-EVT-26) |
+| TL0075 | Host externalization configuration replaces Topolith's (D-179) | failure | M11.4 (AC-EVT-27) |
+| TL0076 | Invalid in-memory transport use (D-182) | failure | M11.3 (AC-EVT-21) |
+| TL0077 | Subscribed event has no inbound (D-182) | failure | M11.3 (AC-EVT-33) |
+| TL0078 | Publisher omits a listened event or uses another transport (D-181) | warning | M11.6 (AC-VAL-16) |
+
+TL0075 rejects a host-defined `EventExternalizationConfiguration` unless it composes Topolith's configuration.
+TL0076 rejects selecting the in-memory transport outside a test or with an `external` crossing, including in a test.
 
 The owning slice names the slice that owns the code's acceptance criterion, not the first slice that raises it. M1.3
 raises TL0007 early, only when a host's component scan covers a non-internal module's package (AC-MODE-24); M1.4 also

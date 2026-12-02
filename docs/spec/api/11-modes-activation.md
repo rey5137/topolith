@@ -188,7 +188,7 @@ for refresh handling. Implements INV-4, INV-7, INV-9, D-11, D-13, D-20 and D-23.
 tests and development. A loopback module is internal for activation: R-MODE-02, R-MODE-03's `requires` check,
 R-MODE-04, the boundary rules and every startup check and diagnostic that names an internal module apply to it
 unchanged, and INV-2's non-internal module is one that is neither `internal` nor `loopback` (D-75). It differs from
-`internal` only in how other code reaches its contracts:
+`internal` in how other code reaches its contracts and in cross-module event delivery:
 
 - **Callers.** Topolith registers one HTTP service group named `<id>` for the module's provided contracts, as R-EXT-01
   does for an external module. The provider bean stays a default candidate; Topolith installs a delegating
@@ -205,10 +205,13 @@ unchanged, and INV-2's non-internal module is one that is neither `internal` nor
   `@Primary` or whose class carries `@jakarta.annotation.Priority` would win such a lookup, so it fails with TL0003.
   "Inside the module" is the package alone, so production code in the module's package gets the provider (package =
   module, by design); a test class there fails with TL0032 (D-85, R-TEST-05).
-- **Scope of parity.** Loopback checks contract-call parity only. Events, persistence and listeners behave as in
-  `internal` mode in 0.1. When mode-aware events land (RFC 0001 §7, 0.3), a loopback module's cross-module events go
-  through the externalization adapter as an external module's do, and without an adapter startup fails as for an
-  external module (D-120, decision only in 0.1).
+- **Scope of parity.** Loopback checks contract-call and cross-module event parity in 0.1.0 (D-120, D-177, D-184).
+  When either side is loopback, a cross-module event goes through the selected transport, even in one JVM; a missing
+  transport fails startup with TL0072 as for an external crossing (R-EVT-03, R-EVT-04). The `EventListenerFactory`
+  decorator suppresses the in-process copy, crossing listeners accept only inbound delivery, and the externalizer
+  rejects inbound copies so the event is not sent twice. Failed inbound publications resubmit by listener id,
+  bypassing the decorator (D-177). AC-EVT-12, AC-EVT-13, AC-EVT-15 and AC-EVT-20 cover this path. Persistence and
+  same-module listeners retain internal semantics; cross-module listeners obey R-EVT-02 in every mode.
 - **Routes.** The module's routes are mapped under its fixed `/<id>` prefix, as for an exposed module (R-EXT-05), and
   belong to `ExposedEndpoints` and `ExposedRequestMatcher`, so the host's `SecurityFilterChain` sees them and applies to
   loopback calls as to any other request. `expose.enabled` unset or `true` changes nothing; an explicit `false`
@@ -240,7 +243,8 @@ unchanged, and INV-2's non-internal module is one that is neither `internal` nor
 - **Where.** Loopback is allowed in any host. It is chosen explicitly per module (INV-3), so no host gets it by
   accident, and Topolith logs no warning for it (D-76).
 
-Implements INV-2, INV-3, INV-4, INV-6, INV-8, P-3, D-74, D-75, D-76, D-77, D-81, D-82, D-83, D-84, D-85 and D-120.
+Implements INV-2, INV-3, INV-4, INV-6, INV-8, P-3, D-74, D-75, D-76, D-77, D-81, D-82, D-83, D-84, D-85, D-120,
+D-177 and D-184.
 
 - AC-MODE-40 (M5.3): A loopback module's configuration, packages, auto-configurations, entities and migrations are
   imported as for an internal module.

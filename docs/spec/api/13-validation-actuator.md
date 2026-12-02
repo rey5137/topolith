@@ -47,6 +47,12 @@ context interrupts a remote check still running, and no TL0015 or TL0023 is logg
 outlives its context (D-118); a test waits for the check with R-TEST-06's helper. Implements INV-4, D-22, D-24, D-34
 and D-118.
 
+The version handshake also reports the events the publisher's host externalizes and the selected transport
+(R-EVT-05, R-EVT-06, D-181). When a listener's host finds that the publisher does not externalize a listened event,
+or uses another transport, it logs TL0078 once per event. This is a warning: a remote host may be mid-deploy. It
+neither fails startup nor changes readiness. The remote check retains R-EXT-03's timeouts and D-118's asynchronous
+and context-close behavior. A `none` module contributes no externalized event or active listener-side check.
+
 - AC-VAL-05 (M1.5): Internal readiness warns by default on a host API versus internal descriptor major mismatch.
 - AC-VAL-06 (M2.4): The provider exposes its API version at `/<id>/.topolith/api-version`.
 - AC-VAL-07 (M2.4): External readiness warns by default on a host API versus remote endpoint major mismatch.
@@ -58,6 +64,12 @@ and D-118.
   an otherwise-ready host unready.
 - AC-VAL-15 (M8.7): A context closed while its remote version check waits on a slow provider stops the check, and no
   TL0015 or TL0023 is logged after the close.
+- AC-VAL-16 (M11.6): The handshake reports externalized event types and the selected transport. A listener's host
+  logs TL0078 once per event when the publisher omits that listened event or reports another transport, including
+  repeated mismatching checks; a matching report produces no warning. Neither mismatch fails startup or changes
+  readiness. The remote check uses R-EXT-03's timeouts and stops on context close, with no TL0078 after close starts.
+- AC-VAL-17 (M11.6): A `none` module contributes no externalized event to the handshake and no listener-side event
+  check or TL0078 warning, even with event descriptors and implementation classes present (INV-2).
 
 ### R-VAL-05 — Running topology status
 

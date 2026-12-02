@@ -1,0 +1,206 @@
+# 15 — Mode-aware events
+
+This file specifies event declarations, cross-module listeners, placement, transports, externalization and inbound
+delivery. Descriptor fields are specified in `api/10-descriptors.md`; loopback is specified in
+`api/11-modes-activation.md`, the event handshake in `api/13-validation-actuator.md`, and layering in
+`delivery/61-build-release.md`. Diagnostic meanings are in `reference/90-catalog.md`.
+
+## Rules
+
+### R-EVT-01 — Event declaration
+
+`@TopolithEvent` is a public, `@Incubating`, type-level marker in `topolith-core`, with no Spring dependency. It
+marks an event type in its module's api packages. The annotation processor records the module's marked types as
+`publishes`, and the event types from other modules accepted by its `@EventListener`, `@TransactionalEventListener`
+or `@ApplicationModuleListener` methods as `listens`. Both descriptor fields are optional; an absent or empty list
+means none. Descriptors without either field still parse (R-DESC-02, R-DESC-03, D-27).
+
+A marker outside its module's api packages fails with TL0068. A listener on an undeclared module's event fails with
+TL0069, as for the descriptor's dependency declarations. An event type that cannot round-trip as JSON fails with
+TL0070, checked as D-119 checks contract types. The by-value check applies in internal mode too. Generated hints
+cover Jackson binding for event types (R-AOT-02, AC-AOT-16); a `none` module contributes no event hint or activation.
+Implements D-175 and D-183. The build-time `publishes` check is AC-BUILD-23, not a separate event criterion.
+
+- AC-EVT-01 (M11.2): A module can mark an api type with the public, `@Incubating`, type-level `@TopolithEvent`
+  without a Spring dependency in `topolith-core`.
+- AC-EVT-02 (M11.2): Processing records marked event types in `publishes` and other modules' event types accepted
+  by each of `@EventListener`, `@TransactionalEventListener` and `@ApplicationModuleListener` in `listens`.
+  Descriptors with and without these fields parse; absent or empty lists mean none (D-27).
+- AC-EVT-03 (M11.2): A misplaced `@TopolithEvent` fails with TL0068 naming the type, its module and the api-package
+  requirement.
+- AC-EVT-04 (M11.2): A listener on an undeclared module's event fails with TL0069 naming the publisher, the listener
+  and the missing declaration; declaring the dependency permits it.
+- AC-EVT-05 (M11.2): A non-round-trip event type fails with TL0070, including in an all-internal host; a supported
+  type retains its value through JSON serialization and deserialization.
+- AC-EVT-06 (M11.2): A `none` module's event declarations add no runtime hint, listener or other event activation,
+  even when its implementation and API artifacts are on the classpath (INV-2).
+
+### R-EVT-02 — Cross-module listener semantics
+
+A listener for another module's `@TopolithEvent` must use `@ApplicationModuleListener`, or
+`@TransactionalEventListener(phase = AFTER_COMMIT)` together with `@Async`. Anything else fails startup with
+TL0071 in every mode, including the all-internal monolith. Cross-module delivery never depends on synchronous
+execution or on the publisher's transaction. Order is not guaranteed in any mode, and listeners must tolerate
+duplicates. Same-module listeners are unaffected. Implements INV-6 and D-176.
+
+- AC-EVT-07 (M11.2): Both supported cross-module listener forms run asynchronously after the publishing transaction
+  commits, including in the monolith; rollback produces no delivery. `@ApplicationModuleListener` runs in its own
+  transaction.
+- AC-EVT-08 (M11.2): A cross-module listener using plain `@EventListener`, missing `@Async`, or a transaction phase
+  other than `AFTER_COMMIT` fails startup with TL0071 naming the publisher, the listener and the required form in
+  every placement that activates the listener, including all-internal and loopback placements.
+- AC-EVT-09 (M11.2): Same-module listeners retain their Spring semantics and are not rejected by the cross-module
+  after-commit and asynchronous check.
+- AC-EVT-10 (M11.2): A `none` listening module contributes no listener and receives no event, even when its listener
+  classes are present (INV-2).
+
+### R-EVT-03 — Delivery by placement
+
+Delivery of another module's event follows this table. A `none` row takes precedence: nothing publishes from that
+module here, and nothing listens on its behalf. Whenever either side of a cross-module delivery is loopback, the
+delivery uses the transport even in one JVM (R-MODE-06, D-120).
+
+| Publisher module | Listener module | Delivery |
+|---|---|---|
+| internal | internal | In-process Spring event; with Modulith, its Event Publication Registry |
+| internal | external | Publisher host externalizes; listener host receives through its inbound |
+| internal or external | loopback | Through the transport; the in-process copy is suppressed |
+| loopback | internal, external or loopback | Through the transport; the in-process copy is suppressed |
+| `none` | any | No subscription: nothing publishes from this module |
+| any | `none` | No listener, subscription, consumer group or destination |
+
+An `EventListenerFactory` decorator suppresses the in-process copy for transport crossings. It is ordered before
+Spring Modulith's externalization listener factory and does not replace Modulith's multicaster. A crossing listener
+accepts only events delivered by the inbound; an externalizer never accepts an inbound copy, so loopback does not
+externalize the event a second time. The inbound marks its delivery with an `ApplicationEvent` subtype, checked in
+`shouldHandle`. Modulith's payload-only `ConditionalEventListener.supports` cannot perform that check. Resubmitting
+a failed inbound publication uses its stored listener id and skips the decorator, reaching only that listener.
+Implements D-177.
+
+- AC-EVT-11 (M11.3): Internal-to-internal delivery uses Spring events, with Modulith's registry when present;
+  transport crossings suppress the original in-process copy and accept the inbound copy exactly once per delivery.
+- AC-EVT-12 (M11.3): Loopback on either side of a cross-module event uses the transport even in one JVM. The
+  decorator runs before Modulith's externalization factory, recognizes the inbound `ApplicationEvent` in
+  `shouldHandle`, and prevents an inbound copy from being externalized again without replacing the multicaster.
+- AC-EVT-13 (M11.3): Resubmitting a failed inbound publication by listener id reaches only the failed listener,
+  despite bypassing the decorator, and causes no further externalization.
+- AC-EVT-14 (M11.3): With either publisher or listener `none`, that module contributes no listener, subscription,
+  consumer group or destination and there is no delivery for that crossing (INV-2).
+- AC-EVT-15 (M11.3): `TopolithPlacementTest` and the mode matrix compare internal and loopback delivery using the
+  in-memory transport; payload values, restored context, after-commit asynchronous semantics and tolerance of
+  duplicates and reordering agree without relying on a shared transaction.
+- AC-EVT-16 (M11.4): Internal-to-external delivery externalizes on the publisher's host and arrives through the
+  listener host's broker inbound rather than an in-process listener.
+- AC-EVT-17 (M11.7): An `OrderPlaced`-style event crosses payment→user with the same observable behavior in the
+  monolith and Kafka hybrid sample hosts; the native job also passes the monolith's payment suite.
+
+### R-EVT-04 — Transport SPI and selection
+
+`EventTransport` is public and `@Incubating`, in `io.github.rey5137.topolith.spring.boot`. Its outbound half accepts
+a serialized envelope from the outbox, carrying the event type, publisher module id, payload and context headers
+under D-90's encoding. Its inbound half registers subscriptions for event types and delivers received envelopes.
+With multiple transport beans, the host must select one using `topolith.events.transport=<bean name>`; without
+selection startup fails with TL0073. Topolith never chooses a winner (INV-4, D-178).
+
+A crossing without a transport on either side fails startup with TL0072, naming the publisher, listener and missing
+transport. This includes loopback, using the same diagnostic as an external crossing (D-120, D-182).
+
+`topolith-spring-test` provides a test-only in-memory `EventTransport`. Every envelope JSON round-trips through the
+real inbound path; the transport can inject duplicates and reordering. Selecting it outside a test or for an
+`external` crossing fails startup with TL0076. It supports broker-free placement tests, not production delivery
+(D-183).
+
+- AC-EVT-18 (M11.3): The public, `@Incubating` `EventTransport` in
+  `io.github.rey5137.topolith.spring.boot` passes the serialized event type, module id, payload and D-90 context
+  headers outbound from the outbox, and registers inbound event-type subscriptions delivering envelopes.
+- AC-EVT-19 (M11.3): A sole transport is used; multiple transport beans without selection fail startup with TL0073,
+  naming the candidates and `topolith.events.transport`. Explicit bean-name selection uses only that transport.
+- AC-EVT-20 (M11.3): A missing transport on either side of a crossing fails startup with TL0072 naming the publisher,
+  listener and missing transport, for external and loopback crossings alike.
+- AC-EVT-21 (M11.3): Selecting the in-memory transport outside a test, or with an `external` crossing even in a test,
+  fails startup with TL0076 naming the publisher, listener and invalid transport use.
+- AC-EVT-22 (M11.3): The in-memory test transport JSON round-trips every envelope through the real inbound, can
+  redeliver a duplicate request and reorder deliveries, and exercises a listener that tolerates both without
+  relying on event identity or delivery order.
+- AC-EVT-23 (M11.3): A `none` module neither requires a transport nor registers a subscription or destination; its
+  presence does not create transport resources or a listener (INV-2).
+
+### R-EVT-05 — Outbound externalization
+
+A host with a transport externalizes every `@TopolithEvent` of its internal modules. It does not select events
+according to the listeners visible in that host: a publisher cannot see other services' listeners. Without a
+transport, delivery is in-process only; a transport crossing still fails under R-EVT-04. Loopback's local publisher
+uses the same outbound path. The default destination is the event type's name; the host can override it with
+`topolith.events.destinations.<type>` (D-179).
+
+An externalizing host requires Spring Modulith's persistent Event Publication Registry, with no opt-out in 0.1.0;
+without it startup fails with TL0074. The Modulith adapter supplies Topolith's `EventExternalizationConfiguration`.
+A host-defined configuration fails startup with TL0075 unless it composes Topolith's configuration. The docs show
+that composition rather than replacing Topolith's event selection.
+
+The Cloud Stream adapter is a Modulith `EventExternalizationTransport` over `StreamBridge`, run by Modulith's
+registry-backed `EventExternalizerModuleListener`. The publication is recorded in the publishing transaction.
+`StreamBridge.send` runs after commit on the listener's thread, never directly on the publishing thread. A failed
+send leaves a failed publication; resubmission sends it again. Both Modulith types are in `events.support`, so the
+adapter is tested against every supported Modulith version. Topolith does not introduce its own outbox.
+
+- AC-EVT-24 (M11.4): With a transport, a host externalizes every marked event of its internal modules, including an
+  event with no locally visible listener, and the loopback local publisher uses the same path. Without a transport
+  an all-internal host delivers in-process only.
+- AC-EVT-25 (M11.4): Externalization defaults to the event type's name and honors
+  `topolith.events.destinations.<type>` when configured.
+- AC-EVT-26 (M11.4): An externalizing host without a persistent Modulith Event Publication Registry fails startup
+  with TL0074 naming the publisher, listener when known and missing persistent registry; an in-memory registry does
+  not satisfy the requirement and there is no opt-out.
+- AC-EVT-27 (M11.4): The adapter supplies Topolith's `EventExternalizationConfiguration`. A host configuration
+  replacing it fails startup with TL0075 naming the conflicting configuration; composing Topolith's configuration
+  preserves its event selection and starts. The documented composition is exercised.
+- AC-EVT-28 (M11.5): Cloud Stream outbound runs through Modulith's `EventExternalizerModuleListener` and an
+  `EventExternalizationTransport` over `StreamBridge`. The test binder proves the publication is recorded in the
+  publishing transaction and the send occurs after commit on the listener's thread; a rollback sends nothing.
+- AC-EVT-29 (M11.5): A failed Cloud Stream send remains a failed registry publication; resubmitting it sends again.
+  These adapter checks run against every supported Modulith version.
+- AC-EVT-30 (M11.4): A `none` module adds no externalizer listener, publication or destination, including when its
+  descriptors, marked types and leftover destination settings are present (INV-2).
+- AC-EVT-31 (M11.5): A `none` module creates no Cloud Stream outbound binding, destination, publication or listener
+  (INV-2).
+
+### R-EVT-06 — Inbound delivery
+
+For each event its internal modules listen to whose publisher is not internal in the same host, a host subscribes
+through the selected transport. Loopback is a crossing under R-EVT-03 even with both modules locally active; a
+`none` publisher or listener contributes no subscription. The inbound adapters are:
+
+- Kafka: a `spring-kafka` listener container, with consumer group `spring.application.name` plus the listening module.
+- AMQP: a `spring-amqp` queue per host and module, bound to the destination exchange.
+- Cloud Stream: a functional consumer binding.
+
+The inbound deserializes the envelope, restores D-90's call context and republishes the event in a local transaction.
+The registry records the publication under each listener's id, enabling transactional event listeners.
+`@ApplicationModuleListener` runs after commit, asynchronously and in its own transaction. The broker acknowledges
+the message only after the inbound transaction commits. The registry then owns redelivery to each listener,
+providing at-least-once delivery. A subscribed event without an inbound fails startup with TL0077 naming the
+publisher, listener and missing inbound (D-180, D-182).
+
+Kafka and AMQP inbound are tested with Testcontainers; Cloud Stream uses its test binder (D-183). The publisher's
+externalized-event and transport report and the listener-side warning are specified in R-VAL-04 (E-7, D-181).
+
+- AC-EVT-32 (M11.3): The inbound deserializes the envelope, restores D-90 context and republishes in a local
+  transaction; the registry records each listener's id and after-commit asynchronous delivery occurs, with
+  `@ApplicationModuleListener` in its own transaction. Failed listener delivery is retried by the registry.
+- AC-EVT-33 (M11.3): An event subscribed through the selected transport without an inbound fails startup with
+  TL0077 naming the publisher, listener and missing inbound.
+- AC-EVT-34 (M11.4): Kafka inbound uses a listener container with consumer group `spring.application.name` plus
+  the listening module; AMQP inbound uses a queue per host and module bound to the destination exchange. Separate
+  hosts and modules receive their own deliveries. Both adapters pass Testcontainers integration tests.
+- AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
+  transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
+  retry belongs to the registry and does not rerun a successful listener merely because another failed.
+- AC-EVT-36 (M11.5): A Cloud Stream functional consumer subscribes for the listened event through the selected
+  transport; its test binder exercises deserialization, restored context, local-transaction publication and
+  acknowledgment after commit, including redelivery after a failed inbound transaction.
+- AC-EVT-37 (M11.4): An internal listener subscribes only for a transport crossing. A `none` publisher or listener
+  contributes no Kafka container or consumer group, AMQP queue or binding, destination, subscription or listener
+  (INV-2).
+- AC-EVT-38 (M11.5): A `none` publisher or listener contributes no Cloud Stream functional consumer, binding,
+  subscription or destination (INV-2).

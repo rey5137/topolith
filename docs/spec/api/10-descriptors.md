@@ -59,6 +59,13 @@ cleared by a clean build.
 When every api package is in the compilation it emits both descriptors after the same comparison. Implements INV-4,
 INV-5, P-6, D-9 and D-29.
 
+The optional `publishes` and `listens` lists record event type names (R-EVT-01, D-175). `publishes` contains the
+module's `@TopolithEvent` types in its api packages; `listens` contains other modules' event types accepted by its
+`@EventListener`, `@TransactionalEventListener` or `@ApplicationModuleListener` methods. They use D-27's list format;
+an absent or empty list means none. Descriptors without either field still parse; unknown keys remain subject to
+D-27. AC-EVT-02 covers generation and parsing with and without the fields, AC-EVT-03 through AC-EVT-05 cover invalid
+declarations, and AC-BUILD-23 covers verification of `publishes` against compiled classes.
+
 The processor records the module's audience names in an optional, `@Incubating` `audiences` list in its module
 descriptor, absent when there are none; paths are not recorded. The field is part of the 0.1.0 descriptor format, so
 every reader knows it and D-27 remains strict about unknown keys. At startup an internal module's descriptor is checked
@@ -103,6 +110,9 @@ loopback module, Topolith registers routes for the listed contract's bean (R-EXT
 An `@TopolithModule` on a package that is in its own `api` list is an API declaration (D-29): it sets neither
 `requires` nor `optional`, each `api` package holds a type in the compilation, and it emits
 `META-INF/topolith/apis/<id>.properties` with id, API packages, `provides`, `idempotent` (R-DESC-05) and `api-version`.
+Its optional `publishes` and `listens` event metadata follows R-EVT-01 and R-DESC-02 (D-175); marked api types supply
+`publishes`, including when the implementation is compiled separately against the API artifact. Listener methods
+in the implementation supply the module descriptor's `listens`. Missing event fields remain valid (AC-EVT-02).
 Its `provides` are the public, non-sealed, non-annotation interfaces in the api packages that are not
 `@ConsumerImplemented` (D-110), keeping only the most-derived. Implements INV-5, P-6, D-29 and D-110.
 

@@ -31,6 +31,7 @@ Child files are written in milestone M0 (`docs/plan/mvp-plan.md` §1, slice M0.1
 | External HTTP groups, endpoints, timeouts, errors, exposure, loopback calls, the call Observation, context propagation, outgoing auth, retry, circuit breaker | `api/12-external.md` |
 | Startup validation, the actuator endpoint, `TLnnnn` diagnostics | `api/13-validation-actuator.md` |
 | Audience declaration, routes, gateway targets, filters, parity and bypass | `api/14-audiences.md` |
+| Event declaration, listeners, placement, transports, externalization and inbound delivery | `api/15-events.md` |
 | Native images, AOT topology, drift, generated sets and runtime hints | `api/16-aot.md` |
 | ArchUnit boundary rules, the frozen baseline, the startup ownership check | `test/20-boundaries.md` |
 | `topolith-spring-test`: mode test configuration, test helpers | `test/21-test-helpers.md` |
@@ -68,7 +69,7 @@ Breaking an invariant is an architecture decision that needs an accepted RFC, ne
 | INV-4 | **Loud over silent.** An unsatisfiable or ambiguous topology fails startup with a `TLnnnn` code and a fix-it message. Nothing falls back, picks a winner (`@Primary`) or drops a call or event silently. |
 | INV-5 | **Contracts only.** A module calls another only through a contract type that the callee `provides`. |
 | INV-6 | **Mode parity.** A call to a contract has the same observable semantics whichever mode serves it: no shared transaction (D-2), arguments and results by value, the same exception types (declared contract exceptions and `ModuleUnavailableException`, D-55), the same observation. |
-| INV-7 | **One-way module dependencies.** `topolith-core` imports only the JDK; only `topolith-spring-*` modules import Spring; Spring Cloud and Spring Modulith are imported only by optional modules. Checked by ArchUnit. |
+| INV-7 | **One-way module dependencies.** Only dependencies R-BUILD-02 permits are allowed; checked by ArchUnit. |
 | INV-8 | **Standard Spring extension points only.** No custom container, RPC protocol, message broker or class loader. |
 | INV-9 | **The topology is fixed at context refresh** (at build time for AOT and native images). There is no runtime mode change. |
 | INV-10 | **A `TLnnnn` code's meaning is never reused.** A code is added to `reference/90` before the code that raises it. |

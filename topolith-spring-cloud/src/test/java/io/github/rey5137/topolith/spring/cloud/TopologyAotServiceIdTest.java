@@ -125,7 +125,7 @@ public class TopologyAotServiceIdTest {
                     "spring.cloud.discovery.client.simple.instances.sample-service[0].uri", endpoint,
                     "spring.cloud.discovery.client.simple.instances.other-service[0].uri", endpoint), true,
                     (build, runtime) -> {
-                        assertNull(runtime.getStartupFailure());
+                        org.assertj.core.api.Assertions.assertThat(runtime).hasNotFailed();
                         assertEquals(List.of("host-service", "sample-service", "other-service"),
                                 Binder.get(build.getEnvironment()).bind(
                                         "spring.cloud.loadbalancer.eager-load.clients", Bindable.listOf(String.class))
@@ -194,6 +194,9 @@ public class TopologyAotServiceIdTest {
                 "topolith.modules.sample.remote.service-id", "sample-service", "spring.cloud.refresh.enabled", "false");
     }
 
+    Class<?> hostConfiguration() { return Host.class; }
+    Map<String, Object> hostProperties() { return Map.of(); }
+
     private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings, boolean clients,
             BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
         for (String key : settings.keySet()) {
@@ -217,8 +220,10 @@ public class TopologyAotServiceIdTest {
         try (URLClassLoader loader = new URLClassLoader(new URL[] {temp.toUri().toURL()}, getClass().getClassLoader());
                 AnnotationConfigApplicationContext build = new AnnotationConfigApplicationContext()) {
             build.setClassLoader(loader);
-            build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", settings));
-            build.register(clients ? Host.class : TopolithAutoConfiguration.class);
+            Map<String, Object> buildSettings = new HashMap<>(settings);
+            if (clients) { buildSettings.putAll(hostProperties()); }
+            build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", buildSettings));
+            build.register(clients ? hostConfiguration() : TopolithAutoConfiguration.class);
             TestGenerationContext generation = new TestGenerationContext(TopologyAotServiceIdTest.class);
             String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
                     .canonicalName();
@@ -227,6 +232,7 @@ public class TopologyAotServiceIdTest {
                 new ApplicationContextRunner(GenericApplicationContext::new).withClassLoader(loader)
                         .withInitializer(runtime -> {
                             Map<String, Object> values = new HashMap<>(settings);
+                            if (clients) { values.putAll(hostProperties()); }
                             values.putAll(runtimeSettings);
                             runtime.getEnvironment().getPropertySources()
                                     .addFirst(new MapPropertySource("runtime", values));

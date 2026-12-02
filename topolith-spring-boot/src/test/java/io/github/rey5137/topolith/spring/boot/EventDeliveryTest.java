@@ -456,4 +456,50 @@ class EventDeliveryTest {
             assertEquals(2, transport.closed);
         });
     }
+
+    @Test
+    void ac_evt_36_activation_waits_for_all_callbacks_and_duplicate_start_does_not_reactivate() {
+        class DeferredTransport extends Transport
+                implements io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle {
+            int activations;
+            @Override public void activateSubscriptions() {
+                assertEquals(2, callbacks.size());
+                activations++;
+            }
+        }
+        var transport = new DeferredTransport();
+        runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
+            if (context.getStartupFailure() != null) { throw new AssertionError(context.getStartupFailure()); }
+            var runtime = context.getBean(EventTransportRuntime.class);
+            assertEquals(1, transport.activations);
+            runtime.start();
+            assertEquals(1, transport.activations);
+            runtime.stop();
+            runtime.start();
+            assertEquals(2, transport.activations);
+        });
+    }
+
+    @Test
+    void ac_evt_36_activation_failure_maps_to_tl0077_and_closes_every_subscription() {
+        class UnsupportedTransport extends Transport
+                implements io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle {
+            @Override public void activateSubscriptions() {
+                throw new ActivationFailure(subscriptions.get(1), new UnsupportedOperationException("binder policy"));
+            }
+        }
+        var transport = new UnsupportedTransport();
+        runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
+            Throwable failure = context.getStartupFailure();
+            assertNotNull(failure);
+            while (failure.getCause() != null) { failure = failure.getCause(); }
+            assertTrue(failure.getMessage().contains("TL0077"), failure.getMessage());
+            assertTrue(failure.getMessage().contains("binder policy"), failure.getMessage());
+            assertTrue(failure.getMessage().contains("group=delivery.second"), failure.getMessage());
+            assertFalse(failure.getMessage().contains("group=delivery.first"), failure.getMessage());
+            assertEquals(2, transport.closed);
+            assertTrue(transport.callbacks.isEmpty());
+        });
+    }
+
 }

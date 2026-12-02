@@ -51,10 +51,13 @@ public class TopolithModulithAutoConfiguration {
 
             @Override public void postProcessBeanFactory(ConfigurableListableBeanFactory beans) {
                 var names = beans.getBeanNamesForType(EventExternalizationConfiguration.class, false, false);
-                if (!beans.getBean(EventExternalizationSource.class).enabled() && names.length == 1) {
+                // AOT already removed disabled definitions when it recorded this configuration.
+                if (!beans.getBean(EventExternalizationSource.class).enabled() && names.length == 1
+                        && names[0].equals("topolithEventExternalizationConfiguration")
+                        && beans.containsBeanDefinition("topolithEventExternalizer")) {
                     ((BeanDefinitionRegistry) beans).removeBeanDefinition("topolithEventExternalizer");
                 }
-                if (names.length > 1) {
+                if (names.length > 1 && beans.containsBeanDefinition("topolithEventExternalizationConfiguration")) {
                     ((BeanDefinitionRegistry) beans).removeBeanDefinition("topolithEventExternalizationConfiguration");
                 }
                 if (names.length > 2) {

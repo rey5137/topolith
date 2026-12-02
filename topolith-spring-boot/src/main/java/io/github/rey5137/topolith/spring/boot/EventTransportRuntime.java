@@ -11,6 +11,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.TestEventTransport;
+import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ApplicationContext;
@@ -124,6 +125,11 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
     @Override
     public void start() {
         if (running) { return; }
+        if (transport instanceof EventSubscriptionLifecycle lifecycle) {
+            events.publishers().entrySet().stream()
+                    .filter(entry -> events.topology().internal().contains(entry.getValue()))
+                    .forEach(entry -> lifecycle.prepareOutput(destination(entry.getKey()), entry.getValue()));
+        }
         if (!subscriptions.isEmpty()) {
             var inbound = new EventInbound(this, context, beans.getBean(JsonMapper.class),
                     beans.getBeanProvider(ContextPropagation.class).getIfAvailable(),
@@ -139,6 +145,16 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
                                         events.publishers().get(subscription.eventType()),
                                         subscription.listeningModule()),
                                 "selected transport rejected inbound")));
+                    }
+                }
+                if (transport instanceof EventSubscriptionLifecycle lifecycle) {
+                    try { lifecycle.activateSubscriptions(); }
+                    catch (EventSubscriptionLifecycle.ActivationFailure failure) {
+                        var subscription = failure.subscription();
+                        throw new TopolithException(List.of(problem(TopolithCode.TL0077,
+                                new EventTopology.Crossing(subscription.eventType(),
+                                        events.publishers().get(subscription.eventType()),
+                                        subscription.listeningModule()), failure.getMessage())));
                     }
                 }
             } catch (RuntimeException | Error failure) {

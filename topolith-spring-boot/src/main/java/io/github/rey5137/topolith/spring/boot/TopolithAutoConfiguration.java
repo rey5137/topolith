@@ -47,7 +47,9 @@ public class TopolithAutoConfiguration {
     @Lazy(false)
     EventTransportRuntime topolithEventTransportRuntime(
             org.springframework.beans.factory.config.ConfigurableListableBeanFactory beans,
-            Environment environment, Topology topology) {
+            Environment environment) {
+        // AOT skips import selectors; the Modulith post-processor can request this before the boundary check.
+        var topology = TopologyResolver.resolve(beans, environment, beans.getBeanClassLoader()).topology();
         return new EventTransportRuntime(beans, environment, topology);
     }
 

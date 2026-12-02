@@ -13,6 +13,55 @@
     <description>Topolith spring cloud module</description>
     <dependencies>
         <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream-binder-rabbit</artifactId>
+            <scope>test</scope>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream-binder-kafka</artifactId>
+            <scope>test</scope>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-events</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.modulith</groupId>
+            <artifactId>spring-modulith-events-jdbc</artifactId>
+            <scope>test</scope>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-spring-boot</artifactId>
             <version>${project.version}</version>
@@ -63,6 +112,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream-test-binder</artifactId>
+            <scope>test</scope>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-webmvc</artifactId>
             <scope>test</scope>
@@ -103,4 +158,96 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <!-- Ordinary hosts must not activate the optional event adapters. -->
+                            <excludedGroups>cloud-stream</excludedGroups>
+                            <!-- JUnit inspects method signatures before applying tag filters. -->
+                            <excludes>
+                                <exclude>**/CloudStream*Test.java</exclude>
+                                <exclude>**/StreamBinderPolicyTest.java</exclude>
+                                <exclude>**/StreamErrorPolicyTest.java</exclude>
+                            </excludes>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>
+                                    io.github.rey5137:topolith-events
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>org.springframework.modulith:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.cloud:spring-cloud-stream*
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.cloud:spring-cloud-function*
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot-kafka
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.integration:spring-integration-kafka
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>org.springframework.kafka:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>org.apache.kafka:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.testcontainers:testcontainers-kafka
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.testcontainers:testcontainers-rabbitmq
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>org.springframework.amqp:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot-amqp
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot-rabbitmq
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot-starter-rabbitmq
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.integration:spring-integration-amqp
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>com.rabbitmq*:*</classpathDependencyExclude>
+                                <!-- Binder HTTP clients change ordinary hosts' client selection. -->
+                                <classpathDependencyExclude>
+                                    org.apache.httpcomponents.client5:*
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.apache.httpcomponents.core5:*
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot*webflux
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework.boot:spring-boot*reactor-netty
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>
+                                    org.springframework:spring-webflux
+                                </classpathDependencyExclude>
+                                <classpathDependencyExclude>io.projectreactor.netty:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>io.netty:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.h2database:h2</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>cloud-stream-events</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <groups>cloud-stream</groups>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

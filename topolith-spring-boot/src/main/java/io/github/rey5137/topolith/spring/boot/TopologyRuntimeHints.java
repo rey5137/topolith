@@ -14,6 +14,7 @@ import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.aot.hint.BindingReflectionHintsRegistrar;
 import org.springframework.aot.hint.ExecutableMode;
+import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.DecoratingProxy;
@@ -38,7 +39,10 @@ final class TopologyRuntimeHints {
         boolean clients = active.stream().anyMatch(id -> resolution.topology().mode(id) == Mode.EXTERNAL
                 || resolution.topology().mode(id) == Mode.LOOPBACK);
         if (clients && ClassUtils.isPresent(REST_CLIENT_BUILDER, loader)) {
-            hints.proxies().registerJdkProxy(ClassUtils.resolveClassName(REST_CLIENT_BUILDER, loader));
+            Class<?> builder = ClassUtils.resolveClassName(REST_CLIENT_BUILDER, loader);
+            hints.proxies().registerJdkProxy(builder);
+            // the customizer guard forwards each call to the real builder with Method.invoke
+            hints.reflection().registerType(builder, MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         BindingReflectionHintsRegistrar binding = new BindingReflectionHintsRegistrar();
         binding.registerReflectionHints(hints.reflection(), ModuleUnavailableException.class);
@@ -62,6 +66,8 @@ final class TopologyRuntimeHints {
         for (String id : active) {
             for (String name : resolution.contracts().getOrDefault(id, Set.of())) {
                 Class<?> contract = ClassUtils.resolveClassName(name, loader);
+                // loaded by name and reflected on at runtime; JDK proxies forward to providers with Method.invoke
+                invocable(hints, contract);
                 hints.proxies().registerJdkProxy(contract, SpringProxy.class, Advised.class, DecoratingProxy.class);
                 if (resolution.topology().internal().contains(id)) {
                     providerProxies(hints, factory, resolution, id, contract);
@@ -82,6 +88,13 @@ final class TopologyRuntimeHints {
                 }
             }
         }
+        resolution.httpInterfaces().forEach((id, mapped) -> {
+            if (active.contains(id)) {
+                // an unloadable mapping is reported by the HTTP service registration, not here
+                mapped.values().stream().filter(name -> ClassUtils.isPresent(name, loader))
+                        .forEach(name -> invocable(hints, ClassUtils.resolveClassName(name, loader)));
+            }
+        });
         for (String name : ContractExceptions.exceptionTypes(apiPackages, loader)) {
             exception(hints, binding, ClassUtils.resolveClassName(name, loader));
         }
@@ -105,6 +118,14 @@ final class TopologyRuntimeHints {
                 hints.proxies().registerJdkProxy(AopProxyUtils.completeJdkProxyInterfaces(
                         ClassUtils.getAllInterfacesForClass(type)));
             }
+        }
+    }
+
+    /** A proxy hands its handler the declaring interface's method, so every interface in the hierarchy is hinted. */
+    private static void invocable(RuntimeHints hints, Class<?> type) {
+        hints.reflection().registerType(type, MemberCategory.INVOKE_PUBLIC_METHODS);
+        for (Class<?> parent : type.getInterfaces()) {
+            invocable(hints, parent);
         }
     }
 

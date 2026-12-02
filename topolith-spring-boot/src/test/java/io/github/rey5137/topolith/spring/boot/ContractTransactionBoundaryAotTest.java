@@ -117,6 +117,9 @@ class ContractTransactionBoundaryAotTest {
             var definition = factory.getBeanDefinition("provider");
             var resolution = factory.getBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class);
             assertEquals(BoundaryContract.class.getName(), definition.getBeanClassName());
+            // the declared type the boundary's native TL0067 check reads (D-187)
+            assertEquals(BoundaryContract.class,
+                    factory.getMergedBeanDefinition("provider").getResolvableType().resolve());
             assertTrue(ModuleBeans.owner(definition, resolution).isEmpty());
             assertEquals(TopolithCode.TL0044, assertThrows(TopolithException.class, runtime::refresh).code());
         });

@@ -18,6 +18,7 @@ import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.spring.boot.fixture.hints.active.MultipleContractProvider;
 import io.github.rey5137.topolith.spring.boot.fixture.hints.active.SerializableProvider;
 import io.github.rey5137.topolith.spring.boot.fixture.hints.active.api.ActiveContract;
+import io.github.rey5137.topolith.spring.boot.fixture.hints.active.api.ActiveHttp;
 import io.github.rey5137.topolith.spring.boot.fixture.hints.active.api.SecondaryContract;
 import io.github.rey5137.topolith.spring.boot.fixture.hints.disabled.api.DisabledContract;
 import org.junit.jupiter.api.Test;
@@ -66,6 +67,46 @@ class TopologyRuntimeHintsTest {
                 Advised.class, DecoratingProxy.class).test(hints));
         assertEquals(!mode.equals("internal"),
                 RuntimeHintsPredicates.proxies().forInterfaces(RestClient.Builder.class).test(hints));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback", "external"})
+    void ac_aot_09_active_contract_is_registered_for_invocation(String mode) throws Exception {
+        RuntimeHints hints = aot(mode, true, true);
+        assertTrue(RuntimeHintsPredicates.reflection().onType(ActiveContract.class).test(hints));
+        assertTrue(RuntimeHintsPredicates.reflection().onMethodInvocation(
+                ActiveContract.class.getMethod("exchange", List.class)).test(hints));
+        assertTrue(RuntimeHintsPredicates.reflection().onMethodInvocation(
+                ActiveContract.class.getMethod("inherited")).test(hints));
+        assertFalse(RuntimeHintsPredicates.reflection().onType(DisabledContract.class).test(hints));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"loopback", "external"})
+    void ac_aot_09_client_builder_and_mapped_http_interface_are_registered_for_invocation(String mode)
+            throws Exception {
+        RuntimeHints hints = aot(mode, true, true,
+                Map.of("topolith.modules.active.remote.http-interface." + ActiveContract.class.getName(),
+                        ActiveHttp.class.getName()), build -> {
+                    // without Spring's HTTP service registry, whose own hints would cover the mapped interface
+                    for (String name : build.getBeanDefinitionNames()) {
+                        if (HttpClients.class.getName().equals(build.getBeanDefinition(name).getBeanClassName())) {
+                            build.removeBeanDefinition(name);
+                        }
+                    }
+                });
+        assertTrue(RuntimeHintsPredicates.reflection().onMethodInvocation(
+                RestClient.Builder.class.getMethod("baseUrl", String.class)).test(hints));
+        assertTrue(RuntimeHintsPredicates.reflection().onType(ActiveHttp.class).test(hints));
+        assertTrue(RuntimeHintsPredicates.reflection().onMethodInvocation(
+                ActiveHttp.class.getMethod("exchange", List.class)).test(hints));
+    }
+
+    @Test
+    void ac_aot_09_internal_only_host_has_no_client_builder_invocation_hint() throws Exception {
+        RuntimeHints hints = aot("internal", true, true);
+        assertFalse(RuntimeHintsPredicates.reflection().onMethodInvocation(
+                RestClient.Builder.class.getMethod("baseUrl", String.class)).test(hints));
     }
 
     @ParameterizedTest
@@ -217,6 +258,8 @@ class TopologyRuntimeHintsTest {
             assertEquals(0, hints.resources().resourcePatternHints().count());
             assertEquals(0, hints.proxies().jdkProxyHints().count());
             assertFalse(RuntimeHintsPredicates.proxies().forInterfaces(RestClient.Builder.class).test(hints));
+            assertFalse(RuntimeHintsPredicates.reflection().onType(ActiveContract.class).test(hints));
+            assertFalse(RuntimeHintsPredicates.reflection().onType(RestClient.Builder.class).test(hints));
         }
     }
 
@@ -283,6 +326,11 @@ class TopologyRuntimeHintsTest {
 
     private RuntimeHints aot(String mode, boolean implementation, boolean disabled,
             Consumer<AnnotationConfigApplicationContext> configure) throws IOException {
+        return aot(mode, implementation, disabled, Map.of(), configure);
+    }
+
+    private RuntimeHints aot(String mode, boolean implementation, boolean disabled, Map<String, Object> extra,
+            Consumer<AnnotationConfigApplicationContext> configure) throws IOException {
         Path active = Fixtures.dir(temp, "active");
         descriptor(active, "active", ACTIVE_PACKAGE, ActiveContract.class, implementation);
         for (String file : List.of("V1__payment.sql", "db.changelog-master.yaml", "changes/first.sql")) {
@@ -294,6 +342,7 @@ class TopologyRuntimeHintsTest {
         if (mode.equals("external")) {
             settings.put("topolith.modules.active.remote.url", "http://localhost:8090");
         }
+        settings.putAll(extra);
         Path[] roots = {active};
         if (disabled) {
             Path absent = Fixtures.dir(temp, "disabled");

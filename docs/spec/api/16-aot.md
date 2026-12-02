@@ -39,7 +39,10 @@ build time. Spring Cloud imposes two AOT restrictions:
   audience path or audience set, `gateway.enabled`, served gateway client prefix or `remote.http-interface` mapping
   fails AOT startup with TL0063 naming the module or audience, the recorded value and the runtime value; on a JVM AOT
   host, so does a non-`none` module whose runtime module or API descriptor content (such as `api-version`) differs
-  from the snapshot, including a differing second copy on the classpath. Unchanged topology starts.
+  from the snapshot, including a differing second copy on the classpath. On any AOT host, a contract name that the
+  boundary resolves for a provider bean and that does not load fails startup with TL0063 naming the bean and the
+  contract; a plain JVM still skips it, and a bean class from the bootstrap class loader is never drift. Unchanged
+  topology starts.
 - AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
   topology drift and take effect at startup; an AOT host does not refresh them afterward.
 - AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming
@@ -74,6 +77,11 @@ A `RuntimeHintsRegistrar` registers the following for every module whose mode is
 - module migration resources under `db/modules/<id>/**`, including Flyway scripts and Liquibase changelogs;
 - JDK proxies for the by-value proxy; Spring's HTTP service registry already hints external client proxies because
   Topolith's registrar runs at build time;
+- each contract type and each mapped `remote.http-interface` interface, with every interface it extends, for
+  reflection and public-method invocation, since contracts are loaded by name and JDK proxies forward to their
+  targets with `Method.invoke`;
+- public-method invocation on `RestClient.Builder` when a module is external or loopback, for the client customizer
+  guard's forwarding proxy;
 - the members read reflectively by `Resilience4jAdapter` for TL0003: `AbstractCircuitBreakerFactory.getConfigurations`
   and `Resilience4JCircuitBreakerFactory.circuitBreakerCustomizers`; omitting them causes native startup to fail with
   TL0041;
@@ -82,6 +90,12 @@ A `RuntimeHintsRegistrar` registers the following for every module whose mode is
 - actuator payload types.
 
 A `none` module contributes no hint (INV-2), checked against the generated hint files. External modules need hints too.
+
+A contract provider bean from a factory declared to return an interface gets no pre-generated boundary proxy
+(D-187): its concrete class is unknown at build time. A native image cannot generate that class proxy at runtime, so
+startup fails with TL0067 naming the bean before the proxy is created. A plain JVM and a JVM AOT host keep creating
+the class proxy at runtime. AOT processing cannot tell a native build from a JVM AOT build, so the check runs at
+native startup rather than at build time.
 
 Native support covers the servlet stack, optional `topolith-spring-cloud`, audiences and events. CI builds
 `samples/hosts/monolith` with GraalVM's `native-maven-plugin` and runs the payment contract suite against the binary.
@@ -95,9 +109,12 @@ in R-AOT-01. Implements D-174; user documentation and the changelog are covered 
   uses generated entity names against runtime factories.
 - AC-AOT-08 (M10.3): An AOT build using a hand-written descriptor without a generated listed set fails with TL0064
   naming the module.
-- AC-AOT-09 (M10.4): Every non-`none` module, including an external module, has descriptor resource hints for actuator
-  access, module migration resource hints and JDK proxy hints for by-value contracts; external HTTP client proxy hints
-  are present through Spring's build-time HTTP service registration.
+- AC-AOT-09 (M10.4, M10 gate): Every non-`none` module, including an external module, has descriptor resource hints
+  for actuator access, module migration resource hints and JDK proxy hints for by-value contracts; external HTTP
+  client proxy hints are present through Spring's build-time HTTP service registration. Each such module's contract
+  types and mapped `remote.http-interface` interfaces, with the interfaces they extend, are registered for
+  public-method invocation, and so is `RestClient.Builder` when a module is external or loopback; a host whose only
+  active modules are internal gets no `RestClient.Builder` invocation hint.
 - AC-AOT-10 (M10.4): Generated hints include `AbstractCircuitBreakerFactory.getConfigurations` and
   `Resilience4JCircuitBreakerFactory.circuitBreakerCustomizers`, so native resilience validation does not fail with
   TL0041 for missing reflective access.
@@ -109,3 +126,7 @@ in R-AOT-01. Implements D-174; user documentation and the changelog are covered 
   `native-maven-plugin`, and the JVM monolith with `spring.aot.enabled=true`; the native runner has at least 7 GB of
   memory, and native exceptions are documented in the roadmap.
 - AC-AOT-16 (M11.2): Generated hints cover Jackson binding for event types.
+- AC-AOT-17 (M10 gate): In a native image, an internal or loopback module's contract provider bean whose factory is
+  declared to return an interface, and which would take the boundary's class proxy, fails startup with TL0067 naming
+  the bean before the proxy is created; a concrete factory type starts, and a plain JVM or JVM AOT host keeps the
+  runtime class proxy. A `none` module's bean is never checked.

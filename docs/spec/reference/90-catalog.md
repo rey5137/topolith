@@ -74,10 +74,11 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0060 | Internal module descriptor audiences disagree with classes (D-143) | failure | M9.2 (AC-AUD-24) |
 | TL0061 | An audience route lacks a `ModuleUnavailableException` handler (D-144) | warning | M9.3 (AC-AUD-05) |
 | TL0062 | An internal gateway route reaches an audience handler that returns an asynchronous result (D-157); also logged when an internal target meets asynchronous processing at runtime and answers 502 | failure | M9.7 (AC-AUD-27) |
-| TL0063 | AOT topology drift (D-170) | failure | M10.2 (AC-AOT-02) |
+| TL0063 | AOT topology drift (D-170) | failure | M10.2, M10 gate (AC-AOT-02) |
 | TL0064 | An AOT host lacks a generated listed `provides` set (D-171) | failure | M10.3 (AC-AOT-08) |
 | TL0065 | An AOT build has Spring Cloud refresh enabled (D-170) | failure | M10.2 (AC-AOT-04) |
 | TL0066 | Descriptor verify-goal mismatch (D-173) | failure | M10.5 (AC-BUILD-22), M11.2 (AC-BUILD-23) |
+| TL0067 | An internal module's contract provider comes from an interface-returning factory, so AOT cannot pre-generate its boundary proxy (D-187); raised at native startup only, before the class proxy is created | failure | M10 gate (AC-AOT-17) |
 
 The owning slice names the slice that owns the code's acceptance criterion, not the first slice that raises it. M1.3
 raises TL0007 early, only when a host's component scan covers a non-internal module's package (AC-MODE-24); M1.4 also
@@ -106,7 +107,8 @@ AC-EXT-24, AC-EXT-30, AC-VAL-10 through AC-VAL-12, AC-MODE-39, AC-MODE-42, AC-MO
 AC-MODE-47, AC-MODE-51, AC-EXT-39, AC-EXT-46, AC-EXT-47, AC-EXT-51, AC-EXT-52, AC-EXT-55, AC-EXT-56, AC-EXT-67,
 AC-EXT-68, AC-MODE-55, AC-MODE-57, AC-MODE-58, AC-MODE-61, AC-MODE-62, AC-DESC-16, AC-EXT-71, AC-EXT-76, AC-EXT-78,
 AC-EXT-81, AC-EXT-82, AC-TEST-27, AC-AUD-01, AC-AUD-02, AC-AUD-03, AC-AUD-05, AC-AUD-09, AC-AUD-12, AC-AUD-13,
-AC-AUD-16, AC-AUD-17, AC-AUD-19, AC-AUD-24, AC-AUD-27, AC-AOT-02, AC-AOT-04, AC-AOT-08, AC-BUILD-22 and AC-BUILD-23.
+AC-AUD-16, AC-AUD-17, AC-AUD-19, AC-AUD-24, AC-AUD-27, AC-AOT-02, AC-AOT-04, AC-AOT-08, AC-AOT-17, AC-BUILD-22 and
+AC-BUILD-23.
 
 ### R-CAT-02 — Exception catalog
 

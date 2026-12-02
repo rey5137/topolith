@@ -92,6 +92,7 @@ keeps running.
 | `TL0064` | An AOT host lacks a generated listed `provides` set. | failure | Rebuild the AOT host. |
 | `TL0065` | An AOT build has Spring Cloud refresh enabled. | failure | Disable refresh before building. |
 | `TL0066` | Descriptor verify-goal mismatch. | failure | Regenerate descriptors. |
+| `TL0067` | A native image has a contract provider from an interface-returning factory. | failure | Declare the concrete provider type and rebuild. |
 
 ## Boundaries
 

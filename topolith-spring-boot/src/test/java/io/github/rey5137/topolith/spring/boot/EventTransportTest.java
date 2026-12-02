@@ -262,6 +262,7 @@ class EventTransportTest {
             inbound.accept(envelope);
             return CompletableFuture.completedFuture(null);
         }
+        @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { capabilityReads++; return true; }
         @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> receiver) {
             subscribes++;

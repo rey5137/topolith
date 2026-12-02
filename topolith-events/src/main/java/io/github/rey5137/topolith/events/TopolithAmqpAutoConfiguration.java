@@ -67,6 +67,7 @@ public class TopolithAmqpAutoConfiguration {
             }
         }
 
+        @Override public String broker(String destination) { return "amqp"; }
         @Override public boolean supportsInbound() { return true; }
 
         @Override public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {

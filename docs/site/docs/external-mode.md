@@ -102,7 +102,7 @@ HTTP routes from the contract's mappings.
 ## Version readiness
 
 At readiness the host compares the major `api-version` of its `*-api` JAR with the remote provider's, read from
-`/<id>/.topolith/api-version`. A mismatch logs `TL0023`; an unreachable or unreadable endpoint logs `TL0015`. Neither
+`/<id>/.topolith/handshake`. A mismatch logs `TL0023`; an unreachable or unreadable endpoint logs `TL0015`. Neither
 fails startup.
 
 ## Retry, circuit breaker and idempotency
@@ -286,3 +286,7 @@ an `Authorization` header a customizer already set: the call fails with a `Topol
 `auth.*` key on an internal or `none` module, an unknown key or value, or `auth.registration-id` without
 `client-credentials` fails startup with `TL0003`. The keys take effect at startup only: a refresh changing one logs
 `TL0010` and marks a restart pending.
+
+The exposed module handshake, `GET /<id>/.topolith/handshake`, reports `apiVersion` and externalized events
+with the broker family per destination. It discloses event types, destinations and broker families; edge gateways
+should not route `/*/.topolith/**`. An events-only listener also checks its publisher through `remote.*`.

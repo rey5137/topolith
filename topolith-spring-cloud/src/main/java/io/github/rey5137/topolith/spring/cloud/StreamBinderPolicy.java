@@ -19,6 +19,12 @@ import org.springframework.util.ReflectionUtils;
 final class StreamBinderPolicy {
     private StreamBinderPolicy() { }
 
+    static String broker(BindingService bindings, String destination) {
+        var binder = bindings.createBinderWrapper(null, destination, MessageChannel.class).binder();
+        if (isTestBinder(binder)) { return "in-memory"; }
+        return rabbit(supported(binder)) ? "amqp" : "kafka";
+    }
+
     static boolean producer(BindingService bindings, String binding, Duration timeout) {
         var binder = bindings.createBinderWrapper(null, binding, MessageChannel.class).binder();
         if (isTestBinder(binder)) { return false; }

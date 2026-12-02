@@ -37,10 +37,10 @@ calls by value. It also specifies the shared tests for the reference topologies 
 - AC-TEST-03 (M3.4): An external contract call reaches a test-configured mock server through the helper. A
   context-owned mock server's stubs and recorded requests are cleared before and after each test method (as Spring
   Boot's `MockReset` does for mock beans), so tests sharing a cached context never see each other's stubs or calls. The
-  mock serves but never records the readiness check's `GET /<id>/.topolith/api-version` (D-65), so `requests()` holds
+  mock serves but never records the readiness check's `GET /<id>/.topolith/handshake` (D-65), so `requests()` holds
   only the test's own calls whenever the check arrives (at ready or after a refresh, D-50). `@BeforeEach` stubs survive (the reset runs before them); `@BeforeAll`
   stubs do not. `reset()` leaves no built-in endpoint to lose: an unstubbed path, including
-  `/<id>/.topolith/api-version`, answers 404 before and after a reset. The listener creates no lazy bean.
+  `/<id>/.topolith/handshake`, answers 404 before and after a reset. The listener creates no lazy bean.
 - AC-TEST-04 (M3.4): A mock-server error exercises the external client's API exception mapping.
   `problem(method, path, type, message)` writes the status the provider writes (merged `@ResponseStatus`, else 500; a
   non-error status becomes 500); the explicit-status overload rejects a status outside 400-599, or one that differs from a

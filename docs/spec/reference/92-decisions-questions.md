@@ -209,6 +209,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-197 | **Supported Modulith line; see below** | R-EVT-05, AC-EVT-28, AC-EVT-29 | owner, 2026-12-02 |
 | D-198 | **Cloud Stream transport and shared envelope codec; see below** | R-EVT-04..06 | M11.5; owner, 2026-12-02 |
 | D-199 | **Outbound preparation failure is TL0080; see below** | R-EVT-04..05, INV-10 | owner, 2026-12-02 |
+| D-200 | **One handshake per exposed module; broker per destination; see below** | R-VAL-04, R-EVT-04, INV-2, INV-4, INV-7 | M11.6, 2026-12-03; owner |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -517,12 +518,12 @@ return 404 without a Topolith problem. All new public types are incubating.
 - *Reset between tests (A11).* Tests with the same mode declarations share one cached context and so one mock server.
   `TopolithMockTestExecutionListener` calls `reset()` on every context-owned `TopolithMockServer` (stubs and recorded
   requests) both before and after each test method, as Spring Boot's `MockReset` does for mock beans. The reset before
-  the method clears what the context recorded while starting. The api-version request of the readiness check is made
+  the method clears what the context recorded while starting. The handshake request of the readiness check is made
   from a daemon thread (`VersionReadiness`) and can land after any reset, so the mock serves but never records it
   (D-65); `requests()` holds only the test's own calls. The reset runs before the user's `@BeforeEach`,
   so `@BeforeEach` stubs survive; a stub made in `@BeforeAll` is gone before the first method. The mock serves no
   built-in endpoint: `reset()` removes only stubs and requests, and an unstubbed path (including
-  `/<id>/.topolith/api-version`) answers 404 before and after. The listener finds only the servers the customizer
+  `/<id>/.topolith/handshake`) answers 404 before and after. The listener finds only the servers the customizer
   registered, by name and without eager init, so it creates no lazy bean; a `TopolithMockServer` bean a test declares
   itself is not reset.
 - *Public surface (A12).* `TopolithContextCustomizerFactory` and `TopolithMockTestExecutionListener` are
@@ -583,10 +584,10 @@ Alternative: keep `List<ArchRule>` by position (already shifted once in M3.3; in
 
 ### D-65 — The version check is invisible to `requests()` (M3 gate)
 
-The api-version request of R-VAL-04 comes from a daemon thread at `ApplicationReadyEvent`, and again after a client
+The handshake request of R-VAL-04 comes from a daemon thread at `ApplicationReadyEvent`, and again after a client
 refresh (D-50). It can therefore arrive after any reset (A11).
 
-`TopolithMockServer` answers `GET /<id>/.topolith/api-version` from its stubs (404 when unstubbed, as before) but does
+`TopolithMockServer` answers `GET /<id>/.topolith/handshake` from its stubs (404 when unstubbed, as before) but does
 not add it to `requests()`. Every other request is recorded, including other methods and other `/.topolith/...` paths.
 The path is copied from the boot module and guarded by a test.
 
@@ -678,8 +679,8 @@ start.
   would; an interface-only proxy would hide the class's routes. A `final` non-handler (a lambda, a JDK proxy class)
   gets the interface proxy, and a CGLIB proxy that is already frozen keeps a class-based proxy. The managers are looked
   up on every call, so one created after startup is included.
-- **Version endpoint (R-VAL-04).** An exposed module answers `GET /<id>/.topolith/api-version` with its module
-  descriptor's `api-version` as `text/plain`. At readiness the host reads it through each external module's own client
+- **Version endpoint (R-VAL-04).** An exposed module answers `GET /<id>/.topolith/handshake` with its module
+  descriptor's `api-version` as the JSON `apiVersion` member (D-200). At readiness the host reads it through each external module's own client
   builder (its base URL, mandatory timeouts and load balancing apply): a major that differs from the host API
   descriptor's is TL0023, an unreachable endpoint, a non-2xx answer or a body that is not `<major>[.-]...` is TL0015.
   Both are warnings, logged once per module; neither fails startup or changes readiness (D-24, D-34). The remote
@@ -814,10 +815,10 @@ provider's version endpoint under its exposed module prefix. A mismatch warns by
 `topolith-spring-boot` detects Spring Cloud context classes by name, without importing them. If they are present and
 `topolith-spring-cloud` is absent, it logs warning TL0014 at startup directing the user to add that module for refresh.
 
-### D-24 — Version endpoint failures (review 5)
+### D-24 — Handshake failures (review 5; amended by D-200)
 
-The provider exposes its API version at `/<id>/.topolith/api-version`. If that endpoint is unreachable, returns any
-non-2xx response, or returns a 2xx response without a readable version, the host logs warning TL0015 and readiness
+The provider exposes its API version at `/<id>/.topolith/handshake`. If that endpoint is unreachable, returns any
+non-2xx response, or returns an oversized or unreadable handshake (including unknown format or wrong module), the host logs warning TL0015 and readiness
 remains up.
 
 ### D-25 — Packaged startup baseline (review 6)
@@ -1418,3 +1419,34 @@ names the publisher module, destination and selected binder, and gives the corre
 unsupported Cloud Stream binder and RabbitMQ without correlated publisher confirms. Both lifecycle preparation
 and preparation on the first send use this diagnostic. D-190's SPI signatures remain unchanged.
 Source: owner, 2026-12-02. R-EVT-04, R-EVT-05, AC-EVT-28, INV-10.
+
+### D-200 — The module handshake (M11.6)
+
+`GET /<id>/.topolith/handshake` replaces the former API-version endpoint, without an alias. Only exposed internal
+or loopback modules serve it, under `ExposedEndpoints` and the highest-precedence router mapping. The body is
+`application/json`, at most 256 KiB, written with Boot's `JsonWriter` and read directly with `BasicJsonParser`.
+Format 1 members are `formatVersion` (1), `module`, `apiVersion`, and `events`. `events.transport` is null without a
+selected transport, otherwise `{}` reserved for later members. `externalized` is the module's descriptor `publishes`,
+each `{type, destination, broker}`, empty without a transport. Build it once at refresh from `resolution.exposed()`
+and descriptors, using the externalizer's destination resolver. Readers ignore unknown members; later members are
+optional; breaking changes raise `formatVersion`. The reported module must equal the requested id.
+
+The abstract `EventTransport.broker(String destination)` reports the broker family per destination: `kafka`, `amqp`
+or `in-memory`. Equal tokens mean the same transport, regardless of bean name or adapter. Kafka and AMQP adapters
+return constants; Cloud Stream resolves the binder for that destination (Kafka, RabbitMQ or test binder).
+One host may mix brokers across destinations because Cloud Stream selects a binder per destination. This
+owner-approved refinement replaces the initially proposed host-wide `broker()` and transport-level broker member.
+D-198's shared envelope codec preserves interoperability between adapters of the same broker family.
+
+A listener's host reads each external module whose contracts or listened events it uses. Events-only modules get a
+client from `remote.*`, with R-EXT-03 timeouts and authentication hooks. Failed, non-2xx, unreadable, oversized,
+unknown-format or wrong-module reads log TL0015 alone. Otherwise TL0078 logs once per (module, event) for the
+context's lifetime when transport is null, type is missing, the entry's broker differs from this host's
+`broker(subscriptionDestination)`, or the destination differs. Neither warning changes startup or readiness.
+D-118's asynchronous checks and close guard cover TL0078 too. A `none` module adds no route, event or listener check.
+
+One request provides one failure path and an extensible document without a JSON dependency or reflection hints.
+Destination mismatch causes silent loss; broker family determines delivery, while bean names are local and adapters
+interoperate. The handshake discloses event types, destinations and broker families; edge gateways should not route
+`/*/.topolith/**`. Amends D-22, D-24, D-181 and D-190. Widening TL0015 and TL0078 is safe under INV-10 because these
+changes are unreleased.

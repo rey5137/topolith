@@ -37,6 +37,7 @@ class InMemoryEventTransportTest {
 
     private InMemoryEventTransport transport() {
         var transport = new InMemoryEventTransport(mapper);
+        assertEquals("in-memory", transport.broker("orders"));
         transport.setBeanFactory(new DefaultListableBeanFactory());
         return transport;
     }

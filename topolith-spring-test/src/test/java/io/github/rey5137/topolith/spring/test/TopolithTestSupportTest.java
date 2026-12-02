@@ -59,11 +59,14 @@ class TopolithTestSupportTest {
             CountDownLatch arrived = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/", exchange -> {
+            server.createContext("/payment/.topolith/handshake", exchange -> {
                 arrived.countDown();
                 try {
                     if (release.await(5, TimeUnit.SECONDS)) {
-                        byte[] body = "9.0.0".getBytes(StandardCharsets.UTF_8);
+                        byte[] body = ("{\"formatVersion\":1,\"module\":\"payment\",\"apiVersion\":\"9.0.0\","
+                                + "\"events\":{\"transport\":null,\"externalized\":[]}}")
+                                .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().set("Content-Type", "application/json");
                         exchange.sendResponseHeaders(200, body.length);
                         exchange.getResponseBody().write(body);
                     }

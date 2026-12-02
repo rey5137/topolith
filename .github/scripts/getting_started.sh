@@ -66,7 +66,7 @@ wait_down http://localhost:8080/
 pids[1]=''
 ( exec ./mvnw -pl samples/payment/payment-service spring-boot:run ) >"$logs/payment.log" 2>&1 &
 pids+=("$!")
-wait_up "${pids[2]}" http://localhost:8081/payment/.topolith/api-version "$logs/payment.log" PaymentServiceApplication
+wait_up "${pids[2]}" http://localhost:8081/payment/.topolith/handshake "$logs/payment.log" PaymentServiceApplication
 ( exec ./mvnw -pl samples/hosts/hybrid spring-boot:run ) >"$logs/hybrid.log" 2>&1 &
 pids+=("$!")
 wait_up "${pids[3]}" http://localhost:8080/ "$logs/hybrid.log" HybridApplication

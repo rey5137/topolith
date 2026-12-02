@@ -196,9 +196,10 @@ class DiscoveryTest {
     void ac_val_07_the_version_endpoint_is_read_through_the_load_balancer(CapturedOutput output) throws Exception {
         HttpServer server = stub();
         AtomicInteger hits = new AtomicInteger();
-        server.createContext("/user/.topolith/api-version", exchange -> {
+        server.createContext("/user/.topolith/handshake", exchange -> {
             hits.incrementAndGet();
-            byte[] body = "3.0.0".getBytes(StandardCharsets.UTF_8);
+            byte[] body = ("{\"formatVersion\":1,\"module\":\"user\",\"apiVersion\":\"3.0.0\","
+                    + "\"events\":{\"transport\":null,\"externalized\":[]}}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/plain");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);

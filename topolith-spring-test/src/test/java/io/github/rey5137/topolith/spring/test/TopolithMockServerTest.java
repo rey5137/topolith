@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TopolithMockServerTest {
+    private static final String HANDSHAKE = "{\"formatVersion\":1,\"module\":\"payment\","
+            + "\"apiVersion\":\"1.0.0\",\"events\":{\"transport\":null,\"externalized\":[]}}";
     private static int status(TopolithMockServer server, String method, String path) throws Exception {
         var request = HttpRequest.newBuilder(server.url().resolve(path)).timeout(java.time.Duration.ofSeconds(2))
                 .method(method, HttpRequest.BodyPublishers.noBody()).build();
@@ -17,7 +19,7 @@ class TopolithMockServerTest {
     @Test
     void ac_test_03_unstubbed_version_check_answers_404_and_is_not_recorded() throws Exception {
         try (var server = new TopolithMockServer("payment")) {
-            assertEquals(404, status(server, "GET", "/payment/.topolith/api-version"));
+            assertEquals(404, status(server, "GET", "/payment/.topolith/handshake"));
             assertTrue(server.requests().isEmpty());
         }
     }
@@ -25,8 +27,8 @@ class TopolithMockServerTest {
     @Test
     void ac_test_03_stubbed_version_check_is_served_and_not_recorded() throws Exception {
         try (var server = new TopolithMockServer("payment")) {
-            server.stub("GET", "/.topolith/api-version", 200, "1.0.0");
-            assertEquals(200, status(server, "GET", "/payment/.topolith/api-version"));
+            server.stub("GET", "/.topolith/handshake", 200, HANDSHAKE);
+            assertEquals(200, status(server, "GET", "/payment/.topolith/handshake"));
             assertTrue(server.requests().isEmpty());
         }
     }
@@ -34,13 +36,13 @@ class TopolithMockServerTest {
     @Test
     void ac_test_03_only_the_exact_version_check_is_excluded() throws Exception {
         try (var server = new TopolithMockServer("payment")) {
-            status(server, "POST", "/payment/.topolith/api-version");
+            status(server, "POST", "/payment/.topolith/handshake");
             status(server, "GET", "/payment/.topolith/other");
-            status(server, "GET", "/other/.topolith/api-version");
+            status(server, "GET", "/other/.topolith/handshake");
             assertEquals(java.util.List.of(
-                    new TopolithMockServer.Request("POST", "/payment/.topolith/api-version", ""),
+                    new TopolithMockServer.Request("POST", "/payment/.topolith/handshake", ""),
                     new TopolithMockServer.Request("GET", "/payment/.topolith/other", ""),
-                    new TopolithMockServer.Request("GET", "/other/.topolith/api-version", "")), server.requests());
+                    new TopolithMockServer.Request("GET", "/other/.topolith/handshake", "")), server.requests());
         }
     }
 
@@ -148,9 +150,9 @@ class TopolithMockServerTest {
     @Test
     void ac_test_03_reset_keeps_unstubbed_paths_answering_like_a_fresh_server() throws Exception {
         try (var server = new TopolithMockServer("payment")) {
-            var request = HttpRequest.newBuilder(server.url().resolve("/payment/.topolith/api-version")).build();
+            var request = HttpRequest.newBuilder(server.url().resolve("/payment/.topolith/handshake")).build();
             int fresh = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).statusCode();
-            server.stub("GET", "/.topolith/api-version", 200, "1");
+            server.stub("GET", "/.topolith/handshake", 200, HANDSHAKE);
             assertEquals(200, HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
                     .statusCode());
             server.reset();

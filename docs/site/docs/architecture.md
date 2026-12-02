@@ -77,9 +77,13 @@ sequenceDiagram
         T-->>App: topology cached, beans registered
     end
     App->>T: application ready
-    T->>T: compare api-version majors
+    T->>T: read module handshake; compare API majors and event routes
     T-->>Log: warning TL0023 or TL0015, never a failure
 ```
 
 The version check at readiness is asynchronous for external modules. It warns and never changes readiness. Every code
 is listed on the [diagnostic codes](diagnostics.md) page.
+
+The exposed module handshake, `GET /<id>/.topolith/handshake`, reports `apiVersion` and externalized events
+with the broker family per destination. It discloses event types, destinations and broker families; edge gateways
+should not route `/*/.topolith/**`. An events-only listener also checks its publisher through `remote.*`.

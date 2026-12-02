@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -11,16 +12,11 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import org.springframework.beans.factory.BeanFactory;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
+
 import org.springframework.web.service.registry.HttpServiceProxyRegistry;
 
-/**
- * The readiness check of R-VAL-04 for external modules: reads {@code <base-url>/.topolith/api-version} through the
- * module's own client, so its timeouts and load balancing apply, and compares the major with the host's API
- * descriptor. A mismatch is TL0023, a failed read TL0015; both are warnings, never a failure (D-24, D-34).
- */
+/** Asynchronous handshake diagnostics through each module's configured client (R-VAL-04, D-200). */
 final class ExternalVersionCheck {
     private static final Pattern VERSION = Pattern.compile("^(\\d+)(?:[.-]\\S*)?$");
     private static final int MAX_LENGTH = 64;
@@ -48,38 +44,69 @@ final class ExternalVersionCheck {
             if (builder == null) {
                 continue;
             }
-            String path = "/" + id + ExposedApiVersionConfiguration.VERSION_PATH;
-            String failure;
-            String body = null;
+            String path = "/" + id + ModuleHandshake.PATH;
+            String failure = null;
+            ModuleHandshake report = null;
             try {
-                ResponseEntity<String> response = builder.build().get()
-                        .uri(ExposedApiVersionConfiguration.VERSION_PATH).retrieve().toEntity(String.class);
-                body = response.getBody();
-                failure = response.getStatusCode().is2xxSuccessful() ? null
-                        : "it answered HTTP " + response.getStatusCode().value();
-            } catch (RestClientResponseException e) {
-                failure = "it answered HTTP " + e.getStatusCode().value();
+                report = builder.build().get().uri(ModuleHandshake.PATH).exchange((request, response) -> {
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new HandshakeFailure("it answered HTTP " + response.getStatusCode().value());
+                    }
+                    byte[] bytes = response.getBody().readNBytes(ModuleHandshake.MAX_BYTES + 1);
+                    if (bytes.length > ModuleHandshake.MAX_BYTES) {
+                        throw new HandshakeFailure("it answered with a handshake over 256 KiB");
+                    }
+                    try {
+                        var parsed = ModuleHandshake.read(new String(bytes, StandardCharsets.UTF_8), id);
+                        if (major(parsed.apiVersion()).isEmpty()) { throw new IllegalArgumentException(); }
+                        return parsed;
+                    } catch (ModuleHandshake.UnsupportedFormat e) {
+                        throw new HandshakeFailure(e.getMessage());
+                    } catch (IllegalArgumentException e) {
+                        throw new HandshakeFailure("it answered without a readable version or handshake"
+                                + " (expected formatVersion 1)");
+                    }
+                });
+            } catch (HandshakeFailure e) {
+                failure = e.getMessage();
             } catch (RuntimeException e) {
                 failure = "it could not be reached (" + e.getClass().getSimpleName() + ")";
             }
-            Optional<BigInteger> remote = failure == null ? major(body) : Optional.empty();
-            if (failure == null && remote.isEmpty()) {
-                failure = "it answered without a readable version";
-            }
             if (failure != null) {
-                warn.accept(new Diagnostic(TopolithCode.TL0015, "the API version of external module '" + id
+                warn.accept(new Diagnostic(TopolithCode.TL0015, "the handshake of external module '" + id
                         + "' was not read from " + path + ": " + failure + ".", "Expose the module with topolith"
-                        + ".modules." + id + ".expose.enabled=true and let this host reach " + path
-                        + ", or ignore this warning.").toString());
+                        + ".modules." + id + ".expose.enabled=true so listeners can verify its events,"
+                        + " and let this host"
+                        + " reach " + path + ".").toString());
                 continue;
             }
+            if (Thread.currentThread().isInterrupted()) { return; }
             String host = resolution.hostApiVersions().get(id);
-            if (host != null && !remote.get().equals(TopologyResolver.major(host))) {
+            if (host != null && !major(report.apiVersion()).orElseThrow().equals(TopologyResolver.major(host))) {
                 warn.accept(new Diagnostic(TopolithCode.TL0023, "module '" + id + "' has API version " + host
-                        + " and the remote provider reports " + body.trim() + ".",
+                        + " and the remote provider reports " + report.apiVersion() + ".",
                         "Align the host API JAR and the remote provider's major versions.").toString());
             }
+            var runtime = beanFactory.getBean(EventTransportRuntime.class);
+            for (var subscription : runtime.subscriptions()) {
+                String type = subscription.eventType();
+                if (!id.equals(runtime.events().publishers().get(type))) { continue; }
+                String destination = subscription.destination();
+                var entry = report.externalized().get(type);
+                if ((!report.transport() || entry == null || !entry.destination().equals(destination)
+                        || !entry.broker().equals(runtime.transport().broker(destination)))
+                        && clients.firstEventWarning(id, type)) {
+                    warn.accept(new Diagnostic(TopolithCode.TL0078, "publisher module '" + id + "' does not externalize"
+                            + " listened event '" + type + "' with this subscription's broker and destination.",
+                            "Align event externalization, broker per destination and destination on both hosts.")
+                            .toString());
+                }
+            }
         }
+    }
+
+    private static final class HandshakeFailure extends RuntimeException {
+        HandshakeFailure(String message) { super(message); }
     }
 
     private static Optional<BigInteger> major(String body) {

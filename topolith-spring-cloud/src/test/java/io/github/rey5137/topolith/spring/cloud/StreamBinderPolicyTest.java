@@ -158,6 +158,24 @@ class StreamBinderPolicyTest {
                 .containsExactly("org.springframework.cloud.stream.binder.DefaultBinding");
     }
 
+    @Test void ac_val_16_broker_family_follows_each_destinations_bound_binder() {
+        var kafka = mock(ExtendedPropertiesBinder.class);
+        when(kafka.getDefaultsPrefix()).thenReturn("spring.cloud.stream.kafka.default");
+        var rabbit = mock(ExtendedPropertiesBinder.class);
+        when(rabbit.getDefaultsPrefix()).thenReturn("spring.cloud.stream.rabbit.default");
+        var test = mock(TestChannelBinder.class);
+        var bindings = mock(BindingService.class);
+        when(bindings.createBinderWrapper(isNull(), anyString(), eq(MessageChannel.class))).thenAnswer(call -> {
+            String destination = call.getArgument(1);
+            Binder<?, ?, ?> binder = destination.equals("orders") ? kafka
+                    : destination.equals("receipts") ? rabbit : test;
+            return new BinderWrapper(binder, destination, destination);
+        });
+        assertThat(StreamBinderPolicy.broker(bindings, "orders")).isEqualTo("kafka");
+        assertThat(StreamBinderPolicy.broker(bindings, "receipts")).isEqualTo("amqp");
+        assertThat(StreamBinderPolicy.broker(bindings, "test")).isEqualTo("in-memory");
+    }
+
     static BindingService testBindings() { return bindings(mock(TestChannelBinder.class)); }
 
     static BindingService kafkaBindings(ProducerSettings producer, ConsumerSettings consumer) {

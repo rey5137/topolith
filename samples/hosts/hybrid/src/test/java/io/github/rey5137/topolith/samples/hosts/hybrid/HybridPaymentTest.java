@@ -67,7 +67,7 @@ class HybridPaymentTest extends AbstractPaymentTest {
         assertEquals("http://localhost:" + PAYMENT_PORT,
                 environment.getProperty("topolith.modules.payment.remote.url"));
         assertEquals(200, PaymentServiceContainers.status(
-                "http://localhost:" + PAYMENT_PORT + "/payment/.topolith/api-version"));
+                "http://localhost:" + PAYMENT_PORT + "/payment/.topolith/handshake"));
     }
 
     @Test

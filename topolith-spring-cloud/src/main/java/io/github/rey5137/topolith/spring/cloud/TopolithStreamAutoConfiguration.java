@@ -88,6 +88,10 @@ public class TopolithStreamAutoConfiguration {
             this.sendTimeout = sendTimeout;
         }
 
+        @Override public String broker(String destination) {
+            return StreamBinderPolicy.broker(bindings, destination);
+        }
+
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             try {
                 if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }

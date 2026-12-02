@@ -10,6 +10,9 @@ import io.github.rey5137.topolith.core.Incubating;
 /** The broker boundary for mode-aware events (R-EVT-04, D-190). */
 @Incubating
 public interface EventTransport {
+    /** Broker family carrying this destination: kafka, amqp or in-memory (D-200). */
+    String broker(String destination);
+
     /**
      * Called after commit, outside a transaction, concurrently and again on resubmission. Complete in bounded time
      * once the broker accepts; a thrown exception or failed stage leaves the publication failed.

@@ -44,11 +44,16 @@ final class ExternalHttpServicesRegistrar extends AbstractHttpServiceRegistrar {
     @Override
     protected void registerHttpServices(GroupRegistry registry, AnnotationMetadata importingClassMetadata) {
         TopologyResolver.Resolution resolution = TopologyResolver.resolve(beanFactory, environment, classLoader);
+        var events = EventTopology.discover(
+                (org.springframework.beans.factory.config.ConfigurableListableBeanFactory) beanFactory,
+                resolution.topology());
         for (String id : clientModules(resolution.topology())) {
             Class<?>[] contracts = resolution.contracts().getOrDefault(id, Set.of()).stream()
                     .map(name -> load(resolution.httpInterfaces().getOrDefault(id, Map.of()).getOrDefault(name, name)))
                     .toArray(Class<?>[]::new);
-            if (contracts.length > 0) {
+            if (contracts.length > 0 || events.crossings().stream().anyMatch(crossing ->
+                    id.equals(crossing.publisher())
+                            && resolution.topology().internal().contains(crossing.listener()))) {
                 registry.forGroup(id, ClientType.REST_CLIENT).register(contracts);
             }
         }

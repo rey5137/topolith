@@ -59,7 +59,8 @@ class EventByValueTest {
         var module = ModuleDescriptor.builder("publisher").packageName("fixture.publisher")
                 .apiPackages(List.of(getClass().getPackageName())).apiVersion("1.0.0")
                 .publishes(Set.of(Created.class.getName(), GetterOnly.class.getName(), WriteFailure.class.getName(),
-                        ReadFailure.class.getName(), BrokenApplicationEvent.class.getName())).build();
+                        ReadFailure.class.getName(), BrokenApplicationEvent.class.getName(), Mutable.class.getName()))
+                .build();
         Topology topology = Topology.resolve(List.of(module), List.of(), Map.of("publisher", mode), null);
         var runner = new ApplicationContextRunner().withInitializer(context ->
                 context.getBeanFactory().registerSingleton("topolithTopology", topology));
@@ -220,6 +221,84 @@ class EventByValueTest {
             assertDoesNotThrow(() -> context.publishEvent(new Object()));
             assertDoesNotThrow(() -> context.publishEvent(new ApplicationEvent("unlisted") { }));
             assertTrue(context.getBean(ByValueRecorder.class).finish().isEmpty());
+        });
+    }
+
+    public static class Mutable {
+        public String name;
+        public Mutable() { }
+        Mutable(String name) { this.name = name; }
+    }
+
+    @Test
+    void ac_evt_32_inbound_copy_skips_the_publication_check() {
+        runner("internal", true).run(context -> {
+            var inbound = new io.github.rey5137.topolith.spring.boot.internal.InboundEvent<>(this,
+                    new GetterOnly("inbound"), "listener");
+            assertDoesNotThrow(() -> context.publishEvent(inbound));
+            assertTrue(context.getBean(ByValueRecorder.class).finish().isEmpty());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_evt_15_values_are_copied_per_listener_and_original_mutation_is_plain_assertion(String mode) {
+        runner(mode, true).run(context -> {
+            var original = new Mutable("published");
+            var event = new PayloadApplicationEvent<>(this, original);
+            context.publishEvent(event);
+            var policy = context.getBean(io.github.rey5137.topolith.spring.boot.internal.EventValuePolicy.class);
+            var first = (Mutable) policy.copy(event, original);
+            var second = (Mutable) policy.copy(event, original);
+            assertNotSame(original, first);
+            assertNotSame(first, second);
+            first.name = "listener changed";
+            assertEquals("published", second.name);
+            original.name = "publisher changed";
+            var violations = context.getBean(ByValueRecorder.class).finish();
+            assertEquals(1, violations.size());
+            assertTrue(violations.getFirst().getMessage().contains("$.name"));
+            assertFalse(violations.getFirst().getMessage().contains("TL0070"));
+            assertFalse(violations.getFirst().getMessage().contains("publisher changed"));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_evt_15_post_publish_mutation_warns_tl0045_without_a_tl0070_failure(String mode) {
+        Logger logger = (Logger) LoggerFactory.getLogger(ByValueRecorder.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            runner(mode, true).withPropertyValues("topolith.test.parity=warn").run(context -> {
+                var original = new Mutable("published");
+                context.publishEvent(original);
+                original.name = "private change";
+                assertTrue(context.getBean(ByValueRecorder.class).finish().isEmpty());
+                assertEquals(1, appender.list.size());
+                String message = appender.list.getFirst().getFormattedMessage();
+                assertTrue(message.startsWith("TL0045"));
+                assertTrue(message.contains("$.name"));
+                assertFalse(message.contains("private change"));
+                assertFalse(message.contains("TL0070"));
+            });
+        } finally { logger.detachAppender(appender); appender.stop(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_evt_15_post_publish_mutation_records_a_plain_assertion_in_both_placements(String mode) {
+        runner(mode, true).run(context -> {
+            var original = new Mutable("published");
+            context.publishEvent(original);
+            original.name = "private change";
+            var violations = context.getBean(ByValueRecorder.class).finish();
+            assertEquals(1, violations.size());
+            assertEquals(AssertionError.class, violations.getFirst().getClass());
+            assertTrue(violations.getFirst().getMessage().contains("$.name"));
+            assertFalse(violations.getFirst().getMessage().contains("TL0070"));
+            assertFalse(violations.getFirst().getMessage().contains("private change"));
         });
     }
 

@@ -22,7 +22,7 @@ import org.springframework.core.Ordered;
 @AutoConfiguration
 @AutoConfigureOrder(Ordered.HIGHEST_PRECEDENCE)
 @Import({TopolithModuleImportSelector.class, TopolithEndpointConfiguration.class,
-        ModuleClientsCheckConfiguration.class})
+        ModuleClientsCheckConfiguration.class, EventListenerConfiguration.class})
 public class TopolithAutoConfiguration {
 
     @Bean
@@ -41,6 +41,14 @@ public class TopolithAutoConfiguration {
     EventListenerCheck topolithEventListenerCheck(
             org.springframework.beans.factory.config.ConfigurableListableBeanFactory beans) {
         return new EventListenerCheck(beans);
+    }
+
+    @Bean
+    @Lazy(false)
+    EventTransportRuntime topolithEventTransportRuntime(
+            org.springframework.beans.factory.config.ConfigurableListableBeanFactory beans,
+            Environment environment, Topology topology) {
+        return new EventTransportRuntime(beans, environment, topology);
     }
 
     /** What a refresh left behind, read by the actuator endpoint (D-50). */

@@ -101,6 +101,10 @@ externalize the event a second time. The inbound marks its delivery with an `App
 `shouldHandle`. Modulith's payload-only `ConditionalEventListener.supports` cannot perform that check. Resubmitting
 a failed inbound publication uses its stored listener id and skips the decorator, reaching only that listener.
 Implements D-177.
+Inbound copies carry the listening module and reach only that module's listeners (D-192).
+The listener decorator preserves ordinary Spring application event types and condition evaluation. Async context
+propagation belongs to listener invocations and does not replace host executor beans; transaction-specific factories
+load only when `spring-tx` is present (D-195).
 
 - AC-EVT-11 (M11.3): Internal-to-internal delivery uses Spring events, with Modulith's registry when present;
   transport crossings suppress the original in-process copy and accept the inbound copy exactly once per delivery.
@@ -127,13 +131,28 @@ under D-90's encoding. Its inbound half registers subscriptions for event types 
 With multiple transport beans, the host must select one using `topolith.events.transport=<bean name>`; without
 selection startup fails with TL0073. Topolith never chooses a winner (INV-4, D-178).
 
+D-190 fixes the SPI: `send(destination, Envelope)` returns `CompletionStage<Void>` after broker acceptance, in
+bounded time. It runs outside a transaction after commit, concurrently and on resubmission; throws or failed stages
+leave the publication failed. `supportsInbound()` is read once at startup without contacting the broker.
+`subscribe(Subscription, Consumer<Envelope>)` starts during `SmartLifecycle.start`, after all singletons and before
+the web server; its idempotent close handle stops delivery and is closed on shutdown. Consumer threads call the
+callback; return means the REQUIRES_NEW inbound transaction committed, throws require redelivery without ack.
+The immutable `Envelope` fields are `eventType`, `publisherModule`, JSON-string `payload` and D-90 string `headers`;
+`Subscription` fields are `eventType`, `destination`, `listeningModule` and `application`, with consumer group
+`application + "." + listeningModule`. Event types and default destinations are descriptor binary class names.
+Adapters do not re-serialize payload JSON; future envelope metadata uses `topolith-`-prefixed headers.
+D-191 captures payload and context on the publishing thread in the envelope publication; resubmission reuses them.
+
 A crossing without a transport on either side fails startup with TL0072, naming the publisher, listener and missing
 transport. This includes loopback, using the same diagnostic as an external crossing (D-120, D-182).
 
 `topolith-spring-test` provides a test-only in-memory `EventTransport`. Every envelope JSON round-trips through the
 real inbound path; the transport can inject duplicates and reordering. Selecting it outside a test or for an
 `external` crossing fails startup with TL0076. It supports broker-free placement tests, not production delivery
-(D-183).
+(D-183). Register it explicitly in a by-value test context. Its `hold()` and `release(reverse, copies)` controls
+queue and release a batch, including duplicate copies and reversed order; `awaitIdle(Duration)` bounds waits and
+surfaces consumer failures, which remain queued per subscription and copy for explicit redelivery. A failed subscriber
+does not stop healthy subscribers, and redelivery does not repeat their successful deliveries (D-194).
 
 - AC-EVT-18 (M11.3): The public, `@Incubating` `EventTransport` in
   `io.github.rey5137.topolith.spring.boot` passes the serialized event type, module id, payload and D-90 context
@@ -200,12 +219,17 @@ through the selected transport. Loopback is a crossing under R-EVT-03 even with 
 - AMQP: a `spring-amqp` queue per host and module, bound to the destination exchange.
 - Cloud Stream: a functional consumer binding.
 
-The inbound deserializes the envelope, restores D-90's call context and republishes the event in a local transaction.
+The inbound deserializes the envelope, restores D-90's call context and republishes the event in a local REQUIRES_NEW
+transaction (D-190).
 The registry records the publication under each listener's id, enabling transactional event listeners.
 `@ApplicationModuleListener` runs after commit, asynchronously and in its own transaction. The broker acknowledges
 the message only after the inbound transaction commits. The registry then owns redelivery to each listener,
 providing at-least-once delivery. A subscribed event without an inbound fails startup with TL0077 naming the
 publisher, listener and missing inbound (D-180, D-182).
+The subscription set and deserialization lookup come only from resolved internal/loopback modules' `listens`.
+TL0077 is validated with TL0072/TL0073/TL0076 before subscribing, using `supportsInbound()`; an unsupported
+`subscribe` also raises TL0077. With subscriptions, blank `spring.application.name` fails with TL0079 naming the
+listening module and property; without subscriptions no name is required (D-190, D-193).
 
 Kafka and AMQP inbound are tested with Testcontainers; Cloud Stream uses its test binder (D-183). The publisher's
 externalized-event and transport report and the listener-side warning are specified in R-VAL-04 (E-7, D-181).

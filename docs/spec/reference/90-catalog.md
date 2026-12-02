@@ -90,6 +90,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0076 | Invalid in-memory transport use (D-182) | failure | M11.3 (AC-EVT-21) |
 | TL0077 | Subscribed event has no inbound (D-182) | failure | M11.3 (AC-EVT-33) |
 | TL0078 | Publisher omits a listened event or uses another transport (D-181) | warning | M11.6 (AC-VAL-16) |
+| TL0079 | Event subscription needs a nonblank spring.application.name (D-193) | failure | M11.3 (AC-EVT-33) |
 
 TL0075 rejects a host-defined `EventExternalizationConfiguration` unless it composes Topolith's configuration.
 TL0076 rejects selecting the in-memory transport outside a test or with an `external` crossing, including in a test.

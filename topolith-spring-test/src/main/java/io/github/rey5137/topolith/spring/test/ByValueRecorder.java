@@ -23,7 +23,9 @@ import org.slf4j.LoggerFactory;
 final class ByValueRecorder {
     private static final Logger LOG = LoggerFactory.getLogger(ByValueRecorder.class);
     /** An object a provider holds, with its form when the call ended. */
-    record Kept(String where, Object object, Type type, Object tree) { }
+    record Kept(String where, Object object, Type type, Object tree, ByValueSerializer codec) {
+        Kept(String where, Object object, Type type, Object tree) { this(where, object, type, tree, null); }
+    }
 
     private final Supplier<ByValueSerializer> factory;
     private final Supplier<Boolean> warn;
@@ -76,7 +78,8 @@ final class ByValueRecorder {
             Kept item = each.next();
             String path;
             try {
-                path = ByValueJson.diff(item.tree(), serializer().tree(item.object(), item.type()), "$");
+                var codec = item.codec() == null ? serializer() : item.codec();
+                path = ByValueJson.diff(item.tree(), codec.tree(item.object(), item.type()), "$");
             } catch (RuntimeException e) {
                 path = "$";
             }

@@ -69,10 +69,11 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
             var initializer = code.getMethods().add("registerRecordedTopology", method -> method
                     .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                     .addParameter(DefaultListableBeanFactory.class, "beanFactory")
-                    .addStatement("$T topology = new $T($L, $L, $L, $L)", RecordedTopology.class,
+                    .addStatement("$T topology = new $T($L, $L, $L, $L, $L, $L, $L)", RecordedTopology.class,
                             RecordedTopology.class, values.generateCode(recorded.modes()),
                             values.generateCode(recorded.exposed()), values.generateCode(recorded.audiences()),
-                            values.generateCode(recorded.serviceIds()))
+                            values.generateCode(recorded.serviceIds()), values.generateCode(recorded.audiencePaths()),
+                            values.generateCode(recorded.gateways()), values.generateCode(recorded.httpInterfaces()))
                     .addStatement("beanFactory.registerSingleton($S, topology)",
                             RecordedTopology.BEAN_NAME)
                     .addStatement("beanFactory.registerSingleton($S, new $T($L, $L, $L, $L))",

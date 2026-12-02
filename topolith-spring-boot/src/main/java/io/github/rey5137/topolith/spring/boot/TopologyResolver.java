@@ -181,7 +181,7 @@ final class TopologyResolver {
                 }
                 runtime = DescriptorDiscovery.runtime(classLoader, ids);
             }
-            AotTopologySettings.check(recorded, env, runtime);
+            AotTopologySettings.check(recorded, env, runtime, found);
         }
         Topology topology = Topology.resolve(found.modules(), found.apis(), modes, standalone(env));
         List<Diagnostic> problems = new ArrayList<>();
@@ -263,9 +263,13 @@ final class TopologyResolver {
         Set<String> mapped = new TreeSet<>();
         found.modules().stream().filter(module -> topology.internal().contains(module.id()))
                 .forEach(module -> module.audiences().stream().filter(audiences::containsKey).forEach(mapped::add));
-        return new Resolution(topology, found.importOwners(), found.rootOwners(), List.copyOf(warnings), contracts,
-                Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions), mappings, idempotent,
-                Map.copyOf(listed), audiences, gatewayRoutes, mapped);
+        Resolution resolution = new Resolution(topology, found.importOwners(), found.rootOwners(),
+                List.copyOf(warnings), contracts, Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions),
+                mappings, idempotent, Map.copyOf(listed), audiences, gatewayRoutes, mapped);
+        if (recorded != null) {
+            AotTopologySettings.checkWiring(recorded, resolution);
+        }
+        return resolution;
     }
 
     /**

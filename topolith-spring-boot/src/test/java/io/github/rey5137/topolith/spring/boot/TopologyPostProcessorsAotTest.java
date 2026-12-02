@@ -126,7 +126,8 @@ class TopologyPostProcessorsAotTest {
                     var beans = context.getBeanFactory();
                     beans.registerSingleton(RecordedTopology.BEAN_NAME, new RecordedTopology(Map.of("sample", mode),
                             mode.equals("loopback") ? Set.of("sample") : Set.of(),
-                            mode.equals("none") ? Map.of() : Map.of("sample", Set.of()), Map.of()));
+                            mode.equals("none") ? Map.of() : Map.of("sample", Set.of()), Map.of(), Map.of(), Map.of(),
+                            Map.of()));
                     beans.registerSingleton(RecordedDescriptors.BEAN_NAME, new RecordedDescriptors(
                             Map.of(resource.toUri().toString(), descriptor.toString()),
                             Map.of(), Map.of(), mode.equals("none") ? Map.of() : Map.of("sample", Set.of())));

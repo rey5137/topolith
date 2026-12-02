@@ -96,6 +96,8 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud` and `topolith-spring-cloud-gateway` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).
+  Spring AOT generated classes in a host are exempt: they may reference the `Recorded*` records, a contract with
+  generated code only (D-188).
 
 ### R-BUILD-07 — Invariant changes
 

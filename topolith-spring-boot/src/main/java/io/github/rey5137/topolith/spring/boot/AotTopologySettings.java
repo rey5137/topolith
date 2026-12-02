@@ -1,5 +1,8 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -9,8 +12,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import io.github.rey5137.topolith.core.ApiDescriptor;
+import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
@@ -44,7 +50,67 @@ final class AotTopologySettings {
                 serviceIds.put(id, service);
             }
         });
-        return new RecordedTopology(modes, resolution.exposed(), audiences, serviceIds);
+        return new RecordedTopology(modes, resolution.exposed(), audiences, serviceIds, resolution.audiences(),
+                gateways(resolution), resolution.httpInterfaces());
+    }
+
+    /**
+     * Each gateway-enabled audience to its served modules' client prefixes (D-188). An audience whose routes all go to
+     * {@code none} modules keeps an empty entry: its gateway still decides imports, but no {@code none} id is recorded.
+     */
+    private static Map<String, Map<String, String>> gateways(TopologyResolver.Resolution resolution) {
+        Map<String, Map<String, String>> gateways = new TreeMap<>();
+        resolution.gatewayRoutes().forEach(route -> {
+            Map<String, String> prefixes = gateways.computeIfAbsent(route.audience(), key -> new TreeMap<>());
+            if (route.served()) {
+                prefixes.put(route.module(), route.clientPrefix());
+            }
+        });
+        return gateways;
+    }
+
+    /**
+     * Compares what generated imports and bean definitions fixed at build time with the runtime resolution (D-188):
+     * audience source paths, gateway-enabled audiences with their served client prefixes, and client modules'
+     * {@code remote.http-interface} mappings.
+     */
+    static void checkWiring(RecordedTopology recorded, TopologyResolver.Resolution resolution) {
+        List<Diagnostic> problems = new ArrayList<>();
+        wiring(problems, "audience", "path", recorded.audiencePaths(), resolution.audiences());
+        Map<String, Map<String, String>> gateways = gateways(resolution);
+        Set<String> names = new TreeSet<>(recorded.gateways().keySet());
+        names.addAll(gateways.keySet());
+        names.forEach(name -> {
+            boolean before = recorded.gateways().containsKey(name);
+            if (before != gateways.containsKey(name)) {
+                problems.add(diagnostic("audience '" + name + "'", "gateway.enabled", before, !before));
+            } else {
+                wiring(problems, "audience '" + name + "' module", "gateway client prefix",
+                        recorded.gateways().get(name), gateways.get(name));
+            }
+        });
+        Set<String> clients = new TreeSet<>(recorded.httpInterfaces().keySet());
+        clients.addAll(resolution.httpInterfaces().keySet());
+        clients.forEach(id -> compare(problems, id, "remote.http-interface",
+                recorded.httpInterfaces().getOrDefault(id, Map.of()),
+                resolution.httpInterfaces().getOrDefault(id, Map.of())));
+        if (!problems.isEmpty()) {
+            throw new TopolithException(problems);
+        }
+    }
+
+    /** One TL0063 per key whose value differs between the recorded and runtime maps. */
+    private static void wiring(List<Diagnostic> problems, String subject, String key, Map<String, ?> recorded,
+            Map<String, ?> runtime) {
+        Set<String> names = new TreeSet<>(recorded.keySet());
+        names.addAll(runtime.keySet());
+        names.forEach(name -> {
+            Object before = recorded.containsKey(name) ? recorded.get(name) : "<absent>";
+            Object after = runtime.containsKey(name) ? runtime.get(name) : "<absent>";
+            if (!Objects.equals(before, after)) {
+                problems.add(diagnostic(subject + " '" + name + "'", key, before, after));
+            }
+        });
     }
 
     static void eagerLoad(Environment environment, RecordedTopology recorded) {
@@ -58,7 +124,13 @@ final class AotTopologySettings {
                 new MapPropertySource(EAGER_SOURCE, Map.of(EAGER_CLIENTS, List.copyOf(clients))));
     }
 
-    static void check(RecordedTopology recorded, Environment environment, DescriptorDiscovery.Found found) {
+    /**
+     * Compares the recorded topology with the runtime settings and descriptors (R-AOT-01, R-AOT-02). On JVM AOT
+     * {@code found} holds the classpath descriptors and differs from the generated {@code snapshot}; their content is
+     * then compared for every module that is not {@code none} (D-188). In a native image both are the snapshot.
+     */
+    static void check(RecordedTopology recorded, Environment environment, DescriptorDiscovery.Found found,
+            DescriptorDiscovery.Found snapshot) {
         Binder binder = Binder.get(environment);
         Map<String, Set<String>> audiences = new TreeMap<>();
         Set<String> known = new TreeSet<>();
@@ -94,8 +166,12 @@ final class AotTopologySettings {
             } catch (BindException e) {
                 // Let TopologyResolver report invalid exposure as TL0003, as it does without AOT.
             }
-            compare(problems, id, "listed audiences", recorded.audiences().getOrDefault(id, Set.of()),
-                    audiences.getOrDefault(id, Set.of()));
+            Set<String> listed = recorded.audiences().getOrDefault(id, Set.of());
+            if (!listed.equals(audiences.getOrDefault(id, Set.of()))) {
+                drift(problems, id, "listed audiences", listed, audiences.getOrDefault(id, Set.of()));
+            } else if (snapshot != found) {
+                compare(problems, id, "descriptor content", contents(snapshot, id), contents(found, id));
+            }
             if (mode.equals(Mode.EXTERNAL.id())) {
                 compare(problems, id, "service-id", recorded.serviceIds().get(id), serviceId(environment, id));
             }
@@ -103,6 +179,30 @@ final class AotTopologySettings {
         if (!problems.isEmpty()) {
             throw new TopolithException(problems);
         }
+    }
+
+    /** The written module and API descriptors with {@code id}, one entry per distinct content. */
+    private static Set<String> contents(DescriptorDiscovery.Found found, String id) {
+        Set<String> contents = new TreeSet<>();
+        try {
+            for (ModuleDescriptor module : found.modules()) {
+                if (module.id().equals(id)) {
+                    StringWriter content = new StringWriter();
+                    Descriptors.write(module, content);
+                    contents.add("module{" + content.toString().strip().replaceAll("\\R+", "; ") + "}");
+                }
+            }
+            for (ApiDescriptor api : found.apis()) {
+                if (api.id().equals(id)) {
+                    StringWriter content = new StringWriter();
+                    Descriptors.write(api, content);
+                    contents.add("api{" + content.toString().strip().replaceAll("\\R+", "; ") + "}");
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return contents;
     }
 
     private static String serviceId(Environment environment, String id) {
@@ -117,8 +217,12 @@ final class AotTopologySettings {
     }
 
     private static void drift(List<Diagnostic> problems, String id, String key, Object recorded, Object runtime) {
-        problems.add(new Diagnostic(TopolithCode.TL0063, "AOT topology drift for module '" + id + "': " + key
+        problems.add(diagnostic("module '" + id + "'", key, recorded, runtime));
+    }
+
+    private static Diagnostic diagnostic(String subject, String key, Object recorded, Object runtime) {
+        return new Diagnostic(TopolithCode.TL0063, "AOT topology drift for " + subject + ": " + key
                 + " recorded '" + recorded + "', runtime '" + runtime + "'.",
-                "Restore the recorded topology settings, or rebuild the AOT host."));
+                "Restore the recorded topology settings, or rebuild the AOT host.");
     }
 }

@@ -9,14 +9,19 @@ The Maven verification goal is specified in `delivery/61-build-release.md`; nati
 ### R-AOT-01 — Recorded topology and drift
 
 Topolith's `BeanFactoryInitializationAotProcessor` writes each module's resolved mode, `expose` set and listed
-audiences into generated code. It also records each external module's `service-id`. With AOT enabled, startup resolves
-the same keys from the runtime environment and compares them with the recorded values. Any difference fails startup
-with TL0063, naming the module, the recorded value and the runtime value. This applies to JVM AOT and native hosts.
-For a `none` module, only its `none` mode is recorded; it contributes no eager-load client, module bean or activation
-at build time or runtime (INV-2). Implements INV-9 and D-170.
+audiences into generated code. It also records each external module's `service-id`, and every other value it uses to
+decide imports or write generated bean definitions (D-188): each configured audience's source path, which audiences
+have `gateway.enabled`, the served `(module, client prefix)` gateway pairs, and each external or loopback module's
+`remote.http-interface` mappings. With AOT enabled, startup resolves the same keys from the runtime environment and
+compares them with the recorded values. Any difference fails startup with TL0063, naming the module or audience, the
+recorded value and the runtime value. This applies to JVM AOT and native hosts.
+For a `none` module, only its `none` mode is recorded; it contributes no eager-load client, gateway pair, mapping,
+module bean or activation at build time or runtime (INV-2). An audience's path is host-wide configuration, recorded
+even when only `none` modules declare the audience. Implements INV-9, D-170 and D-188.
 
 Endpoints (`url`), timeouts and resilience settings remain runtime settings, read at startup rather than fixed by the
-AOT topology. Spring Cloud imposes two AOT restrictions:
+AOT topology. Audience paths, gateway enablement and client prefixes, and `remote.http-interface` mappings are fixed at
+build time. Spring Cloud imposes two AOT restrictions:
 
 - `spring.cloud.refresh.enabled=false` is required: `RefreshScope` cannot be generated ahead of time, including
   Resilience4J's refresh-scoped registry. If refresh is enabled, Topolith's AOT processor fails the build with TL0065,
@@ -26,11 +31,15 @@ AOT topology. Spring Cloud imposes two AOT restrictions:
   time so Spring Cloud LoadBalancer can generate its child context. The ids are recorded with the topology, and the
   startup drift check covers them. Service ids cannot change at runtime under AOT.
 
-- AC-AOT-01 (M10.2): AOT processing records every module's resolved mode and, for non-`none` modules, its `expose` set
-  and listed audiences, plus each external module's `service-id`; both JVM AOT and native startup compare the
-  corresponding runtime values.
-- AC-AOT-02 (M10.2): Changing a recorded mode, `expose` set, listed audience set or external `service-id` fails AOT
-  startup with TL0063 naming the module, the recorded value and the runtime value; unchanged topology starts.
+- AC-AOT-01 (M10.2, M10 gate): AOT processing records every module's resolved mode and, for non-`none` modules, its
+  `expose` set and listed audiences, plus each external module's `service-id`, each audience's source path, the
+  gateway-enabled audiences with their served client prefixes, and each external or loopback module's
+  `remote.http-interface` mappings; both JVM AOT and native startup compare the corresponding runtime values.
+- AC-AOT-02 (M10.2, M10 gate): Changing a recorded mode, `expose` set, listed audience set, external `service-id`,
+  audience path or audience set, `gateway.enabled`, served gateway client prefix or `remote.http-interface` mapping
+  fails AOT startup with TL0063 naming the module or audience, the recorded value and the runtime value; on a JVM AOT
+  host, so does a non-`none` module whose runtime module or API descriptor content (such as `api-version`) differs
+  from the snapshot, including a differing second copy on the classpath. Unchanged topology starts.
 - AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
   topology drift and take effect at startup; an AOT host does not refresh them afterward.
 - AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming
@@ -53,6 +62,11 @@ active handler beans; generated hosts retain the handler and route checks at run
 classes. Contract-exception validation likewise runs against the fixed topology before recording it, without an API
 class scan at AOT runtime. The optional JPA entity check records internal modules' entity names at build time and
 uses those names to check the runtime entity-manager factories, retaining TL0007 and TL0021. Implements D-186.
+
+On a JVM AOT host, the runtime content of each non-`none` module's module and API descriptors is compared with the
+generated snapshot; any difference, such as a swapped API JAR with another `api-version`, `provides` or `idempotent`
+set, fails startup with TL0063 rather than running on the recorded content. A native image has only the snapshot, so
+descriptor content is fixed at build time there. Implements D-188.
 
 A `RuntimeHintsRegistrar` registers the following for every module whose mode is not `none` (D-172):
 

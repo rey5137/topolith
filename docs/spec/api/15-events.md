@@ -120,6 +120,9 @@ load only when `spring-tx` is present (D-195).
   duplicates and reordering agree without relying on a shared transaction.
 - AC-EVT-16 (M11.4): Internal-to-external delivery externalizes on the publisher's host and arrives through the
   listener host's broker inbound rather than an in-process listener.
+  Covered by `AmqpAdapterTest.ac_evt_16_internal_publisher_externalizes_then_listener_host_receives_inbound`
+  (including failed-publication resubmission) and
+  `KafkaAdapterTest.ac_evt_16_internal_publisher_externalizes_then_listener_host_receives_inbound`.
 - AC-EVT-17 (M11.7): An `OrderPlaced`-style event crosses payment→user with the same observable behavior in the
   monolith and Kafka hybrid sample hosts; the native job also passes the monolith's payment suite.
 
@@ -191,14 +194,24 @@ adapter is tested against every supported Modulith version. Topolith does not in
 - AC-EVT-24 (M11.4): With a transport, a host externalizes every marked event of its internal modules, including an
   event with no locally visible listener, and the loopback local publisher uses the same path. Without a transport
   an all-internal host delivers in-process only.
+  Covered by `EventDeliveryTest.ac_evt_24_*`, `ModulithAdapterTest.ac_evt_24_*` and
+  `ModulithPersistenceTest.ac_evt_24_ac_evt_25_persistent_registry_resubmits_original_envelope_and_context`.
 - AC-EVT-25 (M11.4): Externalization defaults to the event type's name and honors
   `topolith.events.destinations.<type>` when configured.
+  Covered by `ModulithAdapterTest.ac_evt_25_*` and
+  `ModulithPersistenceTest.ac_evt_24_ac_evt_25_persistent_registry_resubmits_original_envelope_and_context`.
 - AC-EVT-26 (M11.4): An externalizing host without a persistent Modulith Event Publication Registry fails startup
   with TL0074 naming the publisher, listener when known and missing persistent registry; an in-memory registry does
   not satisfy the requirement and there is no opt-out.
+  Covered by `ModulithAdapterTest.ac_evt_26_missing_or_memory_only_registry_raises_tl0074`, including publisher and
+  known listener names. `EventAdapterActivationTest.ac_evt_26_*` also covers a Kafka publisher with Modulith
+  absent and a publisher without a selected transport.
 - AC-EVT-27 (M11.4): The adapter supplies Topolith's `EventExternalizationConfiguration`. A host configuration
   replacing it fails startup with TL0075 naming the conflicting configuration; composing Topolith's configuration
   preserves its event selection and starts. The documented composition is exercised.
+  Covered by `ModulithAdapterTest.ac_evt_27_*`; the composition example in the events guide is exercised with Modulith
+  auto-configuration enabled, including ordinary host events using the host transport and retrying failed delivery,
+  and a composed host configuration with no active Topolith publisher.
 - AC-EVT-28 (M11.5): Cloud Stream outbound runs through Modulith's `EventExternalizerModuleListener` and an
   `EventExternalizationTransport` over `StreamBridge`. The test binder proves the publication is recorded in the
   publishing transaction and the send occurs after commit on the listener's thread; a rollback sends nothing.
@@ -206,6 +219,8 @@ adapter is tested against every supported Modulith version. Topolith does not in
   These adapter checks run against every supported Modulith version.
 - AC-EVT-30 (M11.4): A `none` module adds no externalizer listener, publication or destination, including when its
   descriptors, marked types and leftover destination settings are present (INV-2).
+  Covered by `ModulithAdapterTest.ac_evt_30_*`, `EventDeliveryTest.ac_evt_30_*` and `AmqpAdapterTest.ac_evt_37_*`,
+  with descriptors and leftover destination settings.
 - AC-EVT-31 (M11.5): A `none` module creates no Cloud Stream outbound binding, destination, publication or listener
   (INV-2).
 
@@ -242,14 +257,24 @@ externalized-event and transport report and the listener-side warning are specif
 - AC-EVT-34 (M11.4): Kafka inbound uses a listener container with consumer group `spring.application.name` plus
   the listening module; AMQP inbound uses a queue per host and module bound to the destination exchange. Separate
   hosts and modules receive their own deliveries. Both adapters pass Testcontainers integration tests.
+  Covered by `AmqpAdapterTest.ac_evt_34_*` and `KafkaTransportTest.ac_evt_34_35_*`. `KafkaAdapterTest.ac_evt_34_*`
+  supplies broker integration coverage, including two event types sharing one single-partition topic and group;
+  the AMQP checks cover both shared exchanges and separate exchanges feeding one module queue. Both broker tests
+  also cover modules with disjoint subscriptions sharing a destination, skipping unrelated event types.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
   retry belongs to the registry and does not rerun a successful listener merely because another failed.
+  Covered by `AmqpAdapterTest.ac_evt_35_*` (real inbound rollback, broker redelivery and independent registry retry)
+  and `KafkaTransportTest.ac_evt_34_35_*` (twelve failures without offset advance). `KafkaAdapterTest.ac_evt_35_*`
+  supplies real Kafka inbound coverage, including offset checks across more than the default retry budget.
+  Both broker tests verify that skipping unrelated types does not acknowledge a failing subscribed event.
 - AC-EVT-36 (M11.5): A Cloud Stream functional consumer subscribes for the listened event through the selected
   transport; its test binder exercises deserialization, restored context, local-transaction publication and
   acknowledgment after commit, including redelivery after a failed inbound transaction.
 - AC-EVT-37 (M11.4): An internal listener subscribes only for a transport crossing. A `none` publisher or listener
   contributes no Kafka container or consumer group, AMQP queue or binding, destination, subscription or listener
   (INV-2).
+  Covered by `AmqpAdapterTest.ac_evt_37_*` and `EventTransportTest` mode-selection checks.
+  `KafkaAdapterTest.ac_evt_37_*` supplies broker group/destination absence checks.
 - AC-EVT-38 (M11.5): A `none` publisher or listener contributes no Cloud Stream functional consumer, binding,
   subscription or destination (INV-2).

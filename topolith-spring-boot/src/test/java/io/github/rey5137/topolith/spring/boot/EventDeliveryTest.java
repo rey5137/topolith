@@ -195,7 +195,7 @@ class EventDeliveryTest {
     }
 
     @Test
-    void ac_evt_11_internal_registry_records_both_local_listeners_without_a_transport_send() {
+    void ac_evt_24_internal_registry_records_local_listeners_and_externalizes_with_transport() {
         var stored = new ArrayList<Stored>();
         var transport = new Transport();
         runner("internal", "internal", transport, stored).run(context -> {
@@ -204,16 +204,46 @@ class EventDeliveryTest {
                     .executeWithoutResult(status -> context.publishEvent(new Created("internal")));
             assertNotNull(context.getBean("first", Listener.class).received().poll(5, TimeUnit.SECONDS));
             assertNotNull(context.getBean("second", Listener.class).received().poll(5, TimeUnit.SECONDS));
-            assertEquals(1, stored.size());
-            assertEquals(2, stored.getFirst().targets().size());
-            assertInstanceOf(Created.class, stored.getFirst().payload());
+            assertEquals(2, stored.size());
+            var local = stored.stream().filter(value -> value.payload() instanceof Created).findFirst().orElseThrow();
+            assertEquals(2, local.targets().size());
             assertTrue(transport.subscriptions.isEmpty());
+            assertNotNull(context.getBean(Externalizer.class).sent.poll(5, TimeUnit.SECONDS));
+        });
+    }
+
+    @Test void ac_evt_24_transport_absent_keeps_internal_publication_in_process() {
+        var stored = new ArrayList<Stored>();
+        runner("internal", "internal", null, stored).run(context -> {
+            assertNull(context.getStartupFailure());
+            new TransactionTemplate(context.getBean(EventTransportTest.Manager.class))
+                    .executeWithoutResult(status -> context.publishEvent(new Created("internal")));
+            assertNotNull(context.getBean("first", Listener.class).received().poll(5, TimeUnit.SECONDS));
+            assertNotNull(context.getBean("second", Listener.class).received().poll(5, TimeUnit.SECONDS));
+            assertEquals(1, stored.size());
+            assertInstanceOf(Created.class, stored.getFirst().payload());
             assertTrue(context.getBean(Externalizer.class).sent.isEmpty());
         });
     }
 
+    @Test void ac_evt_24_internal_or_loopback_publisher_externalizes_without_local_listeners() {
+        for (String mode : List.of("internal", "loopback")) {
+            var stored = new ArrayList<Stored>();
+            var transport = new Transport();
+            runner(mode, "none", "none", transport, stored).run(context -> {
+                assertNull(context.getStartupFailure());
+                new TransactionTemplate(context.getBean(EventTransportTest.Manager.class))
+                        .executeWithoutResult(status -> context.publishEvent(new Created("outbound")));
+                assertNotNull(context.getBean(Externalizer.class).sent.poll(5, TimeUnit.SECONDS));
+                assertEquals(1, stored.size());
+                assertInstanceOf(EventTransport.Envelope.class, stored.getFirst().payload());
+                assertTrue(transport.subscriptions.isEmpty());
+            });
+        }
+    }
+
     @Test
-    void ac_evt_14_none_publisher_or_listener_has_no_delivery_inbound_or_externalization() {
+    void ac_evt_30_none_publisher_has_no_externalization_and_none_listener_has_no_delivery() {
         for (boolean publisherNone : List.of(true, false)) {
             var transport = new Transport();
             var stored = new ArrayList<Stored>();
@@ -228,10 +258,14 @@ class EventDeliveryTest {
                     assertTrue(stored.isEmpty());
                 } else {
                     assertNotNull(second.received().poll(5, TimeUnit.SECONDS));
-                    assertEquals(1, stored.getFirst().targets().size());
+                    var local = stored.stream().filter(value -> value.payload() instanceof Created)
+                            .findFirst().orElseThrow();
+                    assertEquals(1, local.targets().size());
                 }
                 assertTrue(transport.subscriptions.isEmpty());
-                assertTrue(context.getBean(Externalizer.class).sent.isEmpty());
+                var externalizer = context.getBean(Externalizer.class);
+                if (publisherNone) { assertTrue(externalizer.sent.isEmpty()); }
+                else { assertNotNull(externalizer.sent.poll(5, TimeUnit.SECONDS)); }
             });
         }
     }

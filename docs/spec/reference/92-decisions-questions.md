@@ -205,6 +205,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-193 | **Named event subscribers; see below** | R-EVT-06, AC-EVT-33 | M11.3; owner |
 | D-194 | **Deterministic in-memory event delivery; see below** | R-EVT-04, AC-EVT-22, INV-6 | M11.3; builder |
 | D-195 | **Listener-scoped asynchronous event context; see below** | R-EVT-03, INV-6, INV-7 | M11.3; builder |
+| D-196 | **Kafka inbound retries without exhaustion; see below** | R-EVT-06, AC-EVT-35 | M11.4; builder |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1236,6 +1237,34 @@ context in the invocation and restores it on the listener thread. Executor beans
 unrelated executor tasks and asynchronous methods receive no Topolith context propagation. This also supports
 named async executors without replacing the host's executor selection.
 Source: M11.3 review round 1, 2026-12-02; implementation choice preserving AC-EVT-11, AC-EVT-15 and INV-7.
+
+### D-196 — Kafka inbound retries without exhaustion (M11.4)
+
+Kafka containers use record acknowledgment, explicitly disable consumer auto-commit, and retry every inbound
+exception with a one-second unbounded backoff. Spring Kafka's finite default error-handler backoff eventually
+recovers a record and advances its offset; that would lose an event whose inbound transaction has never committed.
+There is no automatic dead-letter destination. An operator must repair a permanently failing message or handler;
+that partition remains blocked until the inbound succeeds. The Testcontainers failure lasts beyond the default
+retry budget and checks the group's offset before and after the real inbound transaction commits.
+
+Broker adapters carry event identity in `topolith-event-type` and `topolith-publisher-module` headers. Captured
+context entries use `topolith-context-` plus the URL-safe Base64 encoding of their UTF-8 keys, keeping arbitrary
+context names (including reserved metadata names) reversible. The payload JSON string remains unchanged.
+
+The optional events module may use the `spring.boot.internal` event externalization seam (R-BUILD-02). A host
+configuration replaces the generated configuration only after explicit composition validation; multiple host
+configurations fail with TL0075. A host configuration is never silently preferred over another provider. Composed non-envelope events retain
+the host's single `EventExternalizationTransport`; Topolith envelopes use the selected `EventTransport`.
+The composed host-event listener remains active even when Topolith has no active publisher.
+The persistent-registry requirement also fails with TL0074 when Modulith itself is absent.
+
+Kafka shares one container per destination and consumer group, dispatching records by `topolith-event-type`.
+AMQP shares one queue listener per host and module across exchange bindings and event types. Closing one
+subscription leaves the other event types active; closing the last subscription stops the container.
+On a shared destination, an event type absent from a module's subscriptions is acknowledged and skipped with a
+debug log, without invoking inbound. A failing subscribed event retains the broker's redelivery behavior.
+
+Source: M11.4 carried Kafka retry requirement, 2026-12-02.
 
 ## Open questions
 

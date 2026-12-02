@@ -13,6 +13,24 @@
     <description>Topolith spring test module</description>
     <dependencies>
         <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-events</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Only to compile the AC-BUILD-27 fixtures: surefire excludes these broker jars below. ArchUnit
+             reads their type references from bytecode without loading the libraries' global AOT registrars. -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.modulith</groupId>
             <artifactId>spring-modulith-events-api</artifactId>
             <scope>test</scope>
@@ -158,6 +176,8 @@
                     <classpathDependencyExcludes>
                         <classpathDependencyExclude>org.springframework.cloud:spring-cloud-gateway-server-webmvc
                         </classpathDependencyExclude>
+                        <classpathDependencyExclude>org.springframework.kafka:spring-kafka</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.springframework.amqp:spring-rabbit</classpathDependencyExclude>
                     </classpathDependencyExcludes>
                 </configuration>
             </plugin>

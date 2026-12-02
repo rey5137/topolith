@@ -1,0 +1,4 @@
+io.github.rey5137.topolith.events.TopolithModulithAutoConfiguration
+io.github.rey5137.topolith.events.TopolithEventRegistryAutoConfiguration
+io.github.rey5137.topolith.events.TopolithKafkaAutoConfiguration
+io.github.rey5137.topolith.events.TopolithAmqpAutoConfiguration

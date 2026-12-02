@@ -34,8 +34,7 @@ final class EventPublicationCapture implements GenericApplicationListener {
         Object payload = EventDeliveryPolicy.payload(event);
         String type = payload.getClass().getName();
         String module = runtime.events().publishers().get(type);
-        if (module == null || !runtime.events().topology().internal().contains(module)
-                || runtime.events().crossings().stream().noneMatch(crossing -> crossing.eventType().equals(type))) {
+        if (runtime.transport() == null || module == null || !runtime.events().topology().internal().contains(module)) {
             return;
         }
         JsonMapper mapper = beans.getBean(JsonMapper.class);

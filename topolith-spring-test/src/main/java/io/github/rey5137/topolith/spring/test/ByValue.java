@@ -25,6 +25,7 @@ import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.DeclaredExceptions;
+import io.github.rey5137.topolith.spring.boot.internal.EventValuePolicy;
 import io.github.rey5137.topolith.spring.boot.internal.ListedContracts;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
@@ -72,7 +73,9 @@ final class ByValue {
         ByValueRecorder recorder = new ByValueRecorder(() -> serializer(beans),
                 () -> "warn".equals(context.getEnvironment().getProperty("topolith.test.parity", "fail")));
         beans.registerSingleton(RECORDER, recorder);
-        context.addApplicationListener(new EventByValue(beans, recorder));
+        var events = new EventByValue(beans, recorder);
+        beans.registerSingleton(EventValuePolicy.class.getName(), events);
+        context.addApplicationListener(events);
         context.addBeanFactoryPostProcessor(factory -> {
             String parity = context.getEnvironment().getProperty("topolith.test.parity", "fail");
             if (!parity.equals("fail") && !parity.equals("warn")) {

@@ -6,6 +6,9 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.EventValuePolicy;
+import io.github.rey5137.topolith.spring.boot.internal.InboundEvent;
+import io.github.rey5137.topolith.spring.boot.internal.OutboundEvent;
 import io.github.rey5137.topolith.core.Topology;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ApplicationEvent;
@@ -16,12 +19,14 @@ import org.springframework.core.ResolvableType;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Synchronous publication check only; delivery and mutation tracking belong to the event transport (D-189). */
-final class EventByValue implements GenericApplicationListener {
+/** Captures detached local values and tracks the published original for post-publication mutation (D-189). */
+final class EventByValue implements GenericApplicationListener, EventValuePolicy {
     private final ConfigurableListableBeanFactory beans;
     private final ByValueRecorder recorder;
     private final Set<String> warned = new HashSet<>();
     private ByValueSerializer serializer;
+    private final Map<ApplicationEvent, Object> snapshots =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     EventByValue(ConfigurableListableBeanFactory beans, ByValueRecorder recorder) {
         this.beans = beans;
@@ -42,6 +47,8 @@ final class EventByValue implements GenericApplicationListener {
 
     @Override
     public void onApplicationEvent(ApplicationEvent event) {
+        if (event instanceof InboundEvent<?>
+                || event instanceof OutboundEvent) { return; }
         Map<String, String> publishers = publishers();
         if (publishers.isEmpty()) { return; }
         ByValueSerializer codec = serializer();
@@ -50,9 +57,10 @@ final class EventByValue implements GenericApplicationListener {
         String module = publishers.get(type);
         if (module == null) { return; }
         String path;
+        ByValueSerializer.Copy detached = null;
         try {
-            var copy = codec.copy(value, value.getClass());
-            path = ByValueJson.diff(copy.tree(), codec.tree(copy.copy(), value.getClass()), "$");
+            detached = codec.copy(value, value.getClass());
+            path = ByValueJson.diff(detached.tree(), codec.tree(detached.copy(), value.getClass()), "$");
         } catch (RuntimeException failure) {
             path = "$";
             if (failure instanceof JacksonException jackson) {
@@ -62,7 +70,12 @@ final class EventByValue implements GenericApplicationListener {
                 }
             }
         }
-        if (path == null) { return; }
+        if (path == null) {
+            snapshots.put(event, detached.copy());
+            recorder.keep(module, new ByValueRecorder.Kept("event " + type, value, value.getClass(),
+                    detached.tree(), codec));
+            return;
+        }
         if (recorder.warning()) {
             synchronized (warned) {
                 if (warned.add(type + ":" + path)) { recorder.warning(module, "event " + type, path); }
@@ -73,11 +86,18 @@ final class EventByValue implements GenericApplicationListener {
                 + "' does not survive the JSON round trip at " + path));
     }
 
+    @Override
+    public Object copy(ApplicationEvent event, Object payload) {
+        Object snapshot = snapshots.get(event);
+        return snapshot == null ? payload : serializer().copy(snapshot, snapshot.getClass()).copy();
+    }
+
     private Map<String, String> publishers() {
         Map<String, String> result = new TreeMap<>();
         if (!beans.containsSingleton("topolithTopology")) { return result; }
         Topology topology = beans.getBean("topolithTopology", Topology.class);
-        for (String id : topology.idsOf(Mode.INTERNAL)) {
+        for (String id : topology.known()) {
+            if (topology.mode(id) != Mode.INTERNAL && topology.mode(id) != Mode.LOOPBACK) { continue; }
             topology.graph().module(id).orElseThrow().publishes().forEach(type -> result.put(type, id));
         }
         return result;

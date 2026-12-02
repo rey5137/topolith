@@ -199,6 +199,12 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-187 | **Pre-generated contract proxies; see below** | R-AOT-02, INV-6 | M10.6d; owner |
 | D-188 | **AOT-recorded wiring and the internal seam; see below** | R-AOT-01, R-AOT-02, AC-BUILD-17, INV-4, INV-9 | M10 gate; owner |
 | D-189 | **Test-time event publication parity; see below** | R-EVT-01, R-TEST-04, INV-2, INV-6 | M11.2, 2026-12-02; owner |
+| D-190 | **Event transport contract; see below** | R-EVT-04, INV-4 | M11.3; owner |
+| D-191 | **Event context captured at publication; see below** | R-EVT-06, INV-6 | M11.3; owner |
+| D-192 | **Module-scoped inbound copies; see below** | R-EVT-03, INV-2, INV-6 | M11.3; owner |
+| D-193 | **Named event subscribers; see below** | R-EVT-06, AC-EVT-33 | M11.3; owner |
+| D-194 | **Deterministic in-memory event delivery; see below** | R-EVT-04, AC-EVT-22, INV-6 | M11.3; builder |
+| D-195 | **Listener-scoped asynchronous event context; see below** | R-EVT-03, INV-6, INV-7 | M11.3; builder |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1158,6 +1164,78 @@ test publishes are checked, as for contracts. Q-35 leaves the component-type res
 AOT event metadata is retained in the canonical descriptor content in `RecordedDescriptors` (D-186, D-188);
 hint generation selects event types using the recorded module modes. No additional host setting is baked in.
 Source: M11.2, 2026-12-02; owner. AC-EVT-05, AC-EVT-06, AC-AOT-16.
+
+### D-190 — Event transport contract (M11.3)
+
+`EventTransport.send(String destination, Envelope envelope)` returns `CompletionStage<Void>`, completing once the
+broker accepts. It runs after commit on the externalizer thread, outside a transaction, concurrently and again on
+resubmission; throws and failed stages both leave the publication failed. Completion must be bounded.
+`supportsInbound()` is read once during startup validation, without contacting the broker, before any subscription.
+`subscribe(Subscription subscription, Consumer<Envelope> inbound)` returns an idempotently closeable handle.
+Topolith subscribes during `SmartLifecycle.start`, after singletons and before the web server, and closes every
+handle on stop. Consumer threads invoke the callback, which returns only after the local REQUIRES_NEW inbound
+transaction commits. Throws mean no acknowledgement and require redelivery. Unsupported subscription is a TL0077
+backstop; the normal TL0077 check uses the capability in the TL0072/TL0073/TL0076 startup validation pass.
+
+The public nested `@Incubating` records are `Envelope(String eventType, String publisherModule, String payload,
+Map<String,String> headers)` and `Subscription(String eventType, String destination, String listeningModule,
+String application)`. Envelope fields are non-null and headers are copied immutably. Subscription's consumer group
+is `application + "." + listeningModule`. No broker, Jackson or Modulith type enters the SPI. Payload is a JSON
+string from the Boot mapper (D-189); adapters never re-serialize it. Destinations are separate from envelopes;
+future metadata uses `topolith-`-prefixed headers. Event types and default destinations use the descriptor's Java
+binary class name, including `$` for nested types. Subscriptions and deserialization types come only from resolved
+internal/loopback modules' `listens`, never a classpath scan. In-memory delivery uses its own executor.
+Source: M11.3, 2026-12-02; owner. AC-EVT-18..23, AC-EVT-32, AC-EVT-33.
+
+### D-191 — Event context captured at publication (M11.3)
+
+Capture D-90's encoded string headers on the publishing thread at publication, along with the serialized payload.
+Keep that envelope with the publication so an externalizer thread and every resubmission send the same context.
+An outbound-only Spring event carries the envelope as its payload, allowing M11.4's persistent registry to store
+the serializable envelope instead of reading thread context at send time. Internal and loopback placement tests
+assert the same restored context.
+Source: M11.3, 2026-12-02; owner (G1). AC-EVT-15, AC-EVT-18, AC-EVT-32.
+
+### D-192 — Module-scoped inbound copies (M11.3)
+
+The inbound ApplicationEvent carries its listening module. The D-177 decorator delivers it only to that module's
+listeners: two subscribing modules each receive exactly one copy per delivery; an internal listener does not see
+the inbound copy intended for a loopback listener of the same type.
+Source: M11.3, 2026-12-02; owner (G2). AC-EVT-11, AC-EVT-12.
+
+### D-193 — Named event subscribers (M11.3)
+
+When any subscription exists, blank `spring.application.name` fails startup with TL0079 naming the listening
+module and the property. No subscription means no application-name requirement.
+Source: M11.3, 2026-12-02; owner (G3). AC-EVT-33.
+
+### D-194 — Deterministic in-memory event delivery (M11.3)
+
+The explicitly registered `InMemoryEventTransport` is also a test-only outbound listener. It captures the envelope
+from D-191 and schedules sends after commit on its own executor; production externalization remains M11.4.
+Only the selected transport consumes that outbound event; its source identifies the selected instance, and an
+internal event field holds the resolved destination separately from the registry's envelope payload.
+`hold()` queues accepted envelopes; `release(reverse, copies)` releases the current batch in either order with a
+positive copy count. Duplicate sends remain independent publications. Successful deliveries leave the queue;
+consumer failures are retained per subscription and copy, so healthy subscriptions continue and successful
+deliveries are not repeated on retry. New sends never release failed deliveries. Failures await explicit release
+and are surfaced by the completion stage and bounded `awaitIdle(Duration)` method. Each subscription gets its own copy
+through the real inbound.
+Closing the transport is idempotent, clears pending work and shuts down its executor. The test opt-in is the existing
+by-value test context marker; an explicit transport never activates itself or hides another candidate (INV-4).
+Event mutation tracking retains the host mapper used for its original snapshot, independently of the RPC codec.
+Source: M11.3, 2026-12-02; implementation choice within the approved test transport. AC-EVT-15, AC-EVT-21, AC-EVT-22.
+
+### D-195 — Listener-scoped asynchronous event context (M11.3)
+
+Listener adapters retain delivery metadata separately from the event passed to Spring argument resolution and SpEL
+conditions. Ordinary application events retain their original identity and type. Transactional listener factories
+and adapters load only behind the optional `spring-tx` classpath condition.
+For an asynchronous event listener, paired advice immediately before and after Spring's async advice captures D-90
+context in the invocation and restores it on the listener thread. Executor beans retain their original types;
+unrelated executor tasks and asynchronous methods receive no Topolith context propagation. This also supports
+named async executors without replacing the host's executor selection.
+Source: M11.3 review round 1, 2026-12-02; implementation choice preserving AC-EVT-11, AC-EVT-15 and INV-7.
 
 ## Open questions
 

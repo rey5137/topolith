@@ -1,0 +1,162 @@
+package io.github.rey5137.topolith.spring.boot;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.spring.boot.internal.TestEventTransport;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.core.env.Environment;
+import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Resolves the transport and validates all crossings before any adapter subscribes (D-182, D-190). */
+final class EventTransportRuntime implements SmartInitializingSingleton, SmartLifecycle, ApplicationContextAware {
+    static final String TRANSPORT = "topolith.events.transport";
+    private final ConfigurableListableBeanFactory beans;
+    private final Environment environment;
+    private final EventTopology events;
+    private EventTransport transport;
+    private List<EventTransport.Subscription> subscriptions = List.of();
+    private final List<AutoCloseable> handles = new ArrayList<>();
+    private ApplicationContext context;
+    private boolean running;
+
+    EventTransportRuntime(ConfigurableListableBeanFactory beans, Environment environment, Topology topology) {
+        this(beans, environment, EventTopology.discover(beans, topology));
+    }
+
+    EventTransportRuntime(ConfigurableListableBeanFactory beans, Environment environment, EventTopology events) {
+        this.beans = beans;
+        this.environment = environment;
+        this.events = events;
+    }
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        Map<String, EventTransport> candidates = new TreeMap<>(beans.getBeansOfType(EventTransport.class));
+        String selected = environment.getProperty(TRANSPORT);
+        if (selected != null && !selected.isBlank()) {
+            transport = candidates.get(selected);
+            if (transport == null) { throw selection(candidates); }
+        } else if (candidates.size() > 1) {
+            throw selection(candidates);
+        } else if (candidates.size() == 1) {
+            transport = candidates.values().iterator().next();
+        }
+        List<Diagnostic> problems = new ArrayList<>();
+        List<EventTransport.Subscription> requested = new ArrayList<>();
+        String application = environment.getProperty("spring.application.name", "");
+        for (var crossing : events.crossings()) {
+            if (transport == null) {
+                problems.add(problem(TopolithCode.TL0072, crossing, "transport is missing"));
+            }
+            if (transport instanceof TestEventTransport test && (!test.inTestContext()
+                    || events.topology().mode(crossing.publisher()) == Mode.EXTERNAL
+                    || events.topology().mode(crossing.listener()) == Mode.EXTERNAL)) {
+                problems.add(problem(TopolithCode.TL0076, crossing, "in-memory transport use is invalid"));
+            }
+            if (events.topology().internal().contains(crossing.listener())) {
+                if (application.isBlank()) {
+                    problems.add(problem(TopolithCode.TL0079, crossing, "spring.application.name is blank"));
+                }
+                requested.add(new EventTransport.Subscription(crossing.eventType(), destination(crossing.eventType()),
+                        crossing.listener(), application));
+            }
+        }
+        if (transport instanceof TestEventTransport test && !test.inTestContext() && events.crossings().isEmpty()) {
+            problems.add(new Diagnostic(TopolithCode.TL0076, "The in-memory event transport is outside a test.",
+                    "Use a production EventTransport or a Spring test context."));
+        }
+        if (transport != null && !requested.isEmpty() && !transport.supportsInbound()) {
+            for (var crossing : events.crossings()) {
+                if (events.topology().internal().contains(crossing.listener())) {
+                    problems.add(problem(TopolithCode.TL0077, crossing, "selected transport has no inbound"));
+                }
+            }
+        }
+        if (!problems.isEmpty()) { throw new TopolithException(problems); }
+        subscriptions = List.copyOf(requested);
+    }
+
+    EventTransport transport() { return transport; }
+    EventTopology events() { return events; }
+    List<EventTransport.Subscription> subscriptions() { return subscriptions; }
+    ClassLoader classLoader() { return beans.getBeanClassLoader(); }
+
+    @Override public void setApplicationContext(ApplicationContext context) { this.context = context; }
+    @Override public boolean isRunning() { return running; }
+    @Override public int getPhase() { return 0; }
+
+    @Override
+    public void start() {
+        if (running) { return; }
+        if (!subscriptions.isEmpty()) {
+            var inbound = new EventInbound(this, context, beans.getBean(JsonMapper.class),
+                    beans.getBeanProvider(ContextPropagation.class).getIfAvailable(),
+                    beans.getBean(PlatformTransactionManager.class));
+            try {
+                for (var subscription : subscriptions) {
+                    try {
+                        handles.add(java.util.Objects.requireNonNull(transport.subscribe(subscription,
+                                envelope -> inbound.accept(subscription, envelope)), "subscription handle"));
+                    } catch (UnsupportedOperationException failure) {
+                        throw new TopolithException(List.of(problem(TopolithCode.TL0077,
+                                new EventTopology.Crossing(subscription.eventType(),
+                                        events.publishers().get(subscription.eventType()),
+                                        subscription.listeningModule()),
+                                "selected transport rejected inbound")));
+                    }
+                }
+            } catch (RuntimeException | Error failure) {
+                try { stop(); } catch (RuntimeException close) { failure.addSuppressed(close); }
+                throw failure;
+            }
+        }
+        running = true;
+    }
+
+    @Override
+    public void stop() {
+        RuntimeException failure = null;
+        for (var handle : List.copyOf(handles)) {
+            try { handle.close(); }
+            catch (Exception exception) {
+                if (failure == null) {
+                    failure = new IllegalStateException("Cannot close event subscription", exception);
+                }
+                else { failure.addSuppressed(exception); }
+            }
+        }
+        handles.clear();
+        running = false;
+        if (failure != null) { throw failure; }
+    }
+
+    String destination(String eventType) {
+        return environment.getProperty("topolith.events.destinations." + eventType, eventType);
+    }
+
+    private TopolithException selection(Map<String, EventTransport> candidates) {
+        return new TopolithException(List.of(new Diagnostic(TopolithCode.TL0073,
+                "Event transport selection '" + environment.getProperty(TRANSPORT) + "' with candidates "
+                        + candidates.keySet() + " is ambiguous or unknown.",
+                "Set " + TRANSPORT + " to an EventTransport bean name.")));
+    }
+
+    static Diagnostic problem(TopolithCode code, EventTopology.Crossing crossing, String missing) {
+        return new Diagnostic(code, "Event '" + crossing.eventType() + "' from publisher '" + crossing.publisher()
+                + "' to listener '" + crossing.listener() + "': " + missing + ".",
+                "Configure the transport and inbound for this crossing.");
+    }
+}

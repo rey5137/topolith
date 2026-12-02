@@ -15,6 +15,7 @@ import java.util.jar.JarFile;
 import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
@@ -27,6 +28,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 
 /** Verifies Topolith module descriptors against compiled classes. */
+@Incubating
 @Mojo(name = "verify", defaultPhase = LifecyclePhase.VERIFY, threadSafe = true,
         requiresDependencyResolution = ResolutionScope.COMPILE)
 public final class VerifyMojo extends AbstractMojo {

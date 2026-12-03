@@ -14,6 +14,10 @@
     <description>Shared payment test cases every sample host runs</description>
     <dependencies>
         <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>payment-api</artifactId>
             <version>${project.version}</version>

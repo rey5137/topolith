@@ -12,6 +12,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.consul.ConsulContainer;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.containers.Network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,6 +31,7 @@ class HybridConsulPaymentTest extends AbstractPaymentTest {
     private static final int PAYMENT_PORT = PaymentServiceContainers.freePort();
 
     private static Network network;
+    private static KafkaContainer kafka;
     private static ConsulContainer consul;
     private static int consulPort;
     private static GenericContainer<?> paymentService;
@@ -43,11 +45,13 @@ class HybridConsulPaymentTest extends AbstractPaymentTest {
     static void consulProperties(DynamicPropertyRegistry registry) {
         if (consul == null) {
             network = Network.newNetwork();
+            kafka = PaymentServiceContainers.kafka(network);
+            kafka.start();
             consul = new ConsulContainer("hashicorp/consul:1.20")
                     .withNetwork(network)
                     .withNetworkAliases("consul");
             consul.start();
-            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT)
+            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT, network)
                     .withNetwork(network)
                     .withEnv("SPRING_APPLICATION_NAME", SERVICE_ID)
                     .withEnv("SPRING_CLOUD_CONSUL_ENABLED", "true")
@@ -63,6 +67,7 @@ class HybridConsulPaymentTest extends AbstractPaymentTest {
             PaymentServiceContainers.awaitRegistration(consulPort);
         }
         int port = consulPort;
+        registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers);
         registry.add("topolith.modules.payment.remote.service-id", () -> SERVICE_ID);
         registry.add("topolith.modules.payment.remote.url", () -> "");
         registry.add("spring.cloud.consul.enabled", () -> "true");
@@ -82,6 +87,10 @@ class HybridConsulPaymentTest extends AbstractPaymentTest {
         if (consul != null) {
             consul.stop();
             consul = null;
+        }
+        if (kafka != null) {
+            kafka.stop();
+            kafka = null;
         }
         if (network != null) {
             network.close();

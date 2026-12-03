@@ -14,6 +14,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.kafka.KafkaContainer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,6 +34,8 @@ class HybridPaymentTest extends AbstractPaymentTest {
     private static final String PAYMENT_PACKAGE = "io.github.rey5137.topolith.samples.payment.";
     private static final int PAYMENT_PORT = PaymentServiceContainers.freePort();
 
+    private static Network network;
+    private static KafkaContainer kafka;
     private static GenericContainer<?> paymentService;
 
     @Autowired
@@ -40,9 +44,13 @@ class HybridPaymentTest extends AbstractPaymentTest {
     @DynamicPropertySource
     static void paymentServiceUrl(DynamicPropertyRegistry registry) {
         if (paymentService == null) {
-            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT);
+            network = Network.newNetwork();
+            kafka = PaymentServiceContainers.kafka(network);
+            kafka.start();
+            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT, network);
             paymentService.start();
         }
+        registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers);
         registry.add("topolith.modules.payment.remote.url", () -> "http://localhost:" + PAYMENT_PORT);
     }
 // snippet:end hybrid-payment-test
@@ -57,6 +65,14 @@ class HybridPaymentTest extends AbstractPaymentTest {
         if (paymentService != null) {
             paymentService.stop();
             paymentService = null;
+        }
+        if (kafka != null) {
+            kafka.stop();
+            kafka = null;
+        }
+        if (network != null) {
+            network.close();
+            network = null;
         }
     }
 

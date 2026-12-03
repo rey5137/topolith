@@ -73,6 +73,7 @@ class PaymentHostPaymentTest extends AbstractPaymentTest {
                 tables.add(result.getString("TABLE_NAME").toLowerCase(Locale.ROOT));
             }
         }
+        assertFalse(tables.contains("user_payment_receipt"), "user receipt table " + tables);
         assertFalse(tables.contains("user_order"), "user table " + tables);
         assertFalse(tables.contains("flyway_schema_history_user"), "user migration history " + tables);
         assertTrue(tables.contains("payment_charge"), "payment table " + tables);

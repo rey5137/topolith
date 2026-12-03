@@ -139,6 +139,7 @@ public class PaymentController implements PaymentApi {
 <!-- snippet: samples/payment/payment-module/src/main/java/io/github/rey5137/topolith/samples/payment/PaymentController.java#payment-charge -->
 ```java
 @Override
+@Transactional
 public ChargeResult charge(ChargeRequest request) {
     BigDecimal amount = request.amount();
     if (amount == null || amount.signum() <= 0) {
@@ -150,9 +151,13 @@ public ChargeResult charge(ChargeRequest request) {
     String id = UUID.randomUUID().toString();
     jdbc.update("insert into payment_charge (id, reference, amount, status, tags) values (?, ?, ?, ?, ?)",
             id, request.reference(), amount, "CHARGED", String.join(TAG_SEPARATOR, request.tags()));
+    events.publishEvent(new PaymentCharged(id, request.reference(), amount, Tenants.current()));
     return new ChargeResult(id, request.reference(), amount, "CHARGED", request.tags());
 }
 ```
+
+The controller constructor receives an `ApplicationEventPublisher`; the successful charge publishes
+`PaymentCharged` inside its transaction. User records a receipt asynchronously after commit; see [events](../events.md).
 
 The module ships its own defaults in code, because a module JAR carries no root `application.yml`. A host overrides
 them with ordinary properties, for example `payment.max-amount: 500`:
@@ -222,7 +227,7 @@ public class UserController implements UserApi {
         String id = UUID.randomUUID().toString();
         jdbc.update("insert into user_order (id, payment_id, reference, amount) values (?, ?, ?, ?)",
                 id, charge.id(), request.reference(), amount);
-        return new OrderView(id, charge.id(), request.reference(), amount);
+        return new OrderView(id, charge.id(), request.reference(), amount, false);
     }
 ```
 
@@ -483,6 +488,8 @@ class HybridPaymentTest extends AbstractPaymentTest {
     private static final String PAYMENT_PACKAGE = "io.github.rey5137.topolith.samples.payment.";
     private static final int PAYMENT_PORT = PaymentServiceContainers.freePort();
 
+    private static Network network;
+    private static KafkaContainer kafka;
     private static GenericContainer<?> paymentService;
 
     @Autowired
@@ -491,9 +498,13 @@ class HybridPaymentTest extends AbstractPaymentTest {
     @DynamicPropertySource
     static void paymentServiceUrl(DynamicPropertyRegistry registry) {
         if (paymentService == null) {
-            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT);
+            network = Network.newNetwork();
+            kafka = PaymentServiceContainers.kafka(network);
+            kafka.start();
+            paymentService = PaymentServiceContainers.paymentService(PAYMENT_PORT, network);
             paymentService.start();
         }
+        registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers);
         registry.add("topolith.modules.payment.remote.url", () -> "http://localhost:" + PAYMENT_PORT);
     }
 ```

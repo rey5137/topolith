@@ -125,6 +125,9 @@ load only when `spring-tx` is present (D-195).
   `KafkaAdapterTest.ac_evt_16_internal_publisher_externalizes_then_listener_host_receives_inbound`.
 - AC-EVT-17 (M11.7): An `OrderPlaced`-style event crosses payment→user with the same observable behavior in the
   monolith and Kafka hybrid sample hosts; the native job also passes the monolith's payment suite.
+  The sample uses `PaymentCharged`: user stores an idempotent receipt and exposes the order's `paid` state;
+  `AbstractPaymentTest.ac_evt_17_payment_event_marks_user_order_paid` polls that state in each topology.
+  Mocked external publishers use a test-only stub transport and emit no events (D-201).
 
 ### R-EVT-04 — Transport SPI and selection
 

@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.samples.hosts.monolith;
 
+import io.github.rey5137.topolith.samples.paymenttests.StubPaymentEvents;
+
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -16,11 +18,13 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** The circuit breaker in the external column (AC-TEST-24): declared payment exceptions keep their type. */
+@Import(StubPaymentEvents.class)
 @SpringBootTest(classes = MonolithApplication.class,
         properties = {"spring.datasource.url=jdbc:h2:mem:monolith-mock-breaker;DB_CLOSE_DELAY=-1",
                 "topolith.modules.payment.remote.circuit-breaker.enabled=true",

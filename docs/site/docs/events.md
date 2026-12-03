@@ -1,60 +1,70 @@
 # Events
 
-## Optional broker adapter (M11 development)
+Declare cross-module events in the publisher's API with `@TopolithEvent`. Module descriptors record `publishes` and
+`listens`, and startup validates listener dependencies, placement and transport selection. Cross-module listeners
+must run asynchronously after commit (`@Async` with `@TransactionalEventListener`, or `@ApplicationModuleListener`).
 
-The development branch provides `topolith-events`. Its optional integrations activate only when their libraries
-are present. Add Spring Kafka or Spring Rabbit and a persistent Spring Modulith Event Publication Registry
-(for example, the JDBC starter). With multiple transports, select the bean name using
-`topolith.events.transport=topolithKafkaEventTransport` or `topolithAmqpEventTransport`.
-Every internal or loopback publisher externalizes its marked events, even without a local listener. Override a
-destination using `topolith.events.destinations.<binary-event-type-name>`; the default is that binary type name.
+## Sample: payment to user
 
-The adapter supplies event selection and routing. If the host supplies an `EventExternalizationConfiguration`,
-compose it with the Topolith hook; replacing it fails with TL0075. This example preserves Topolith's selection:
+Payment publishes `PaymentCharged` inside the successful charge transaction. User records the payment id in its own
+receipt table and exposes `paid` through `GET /user/orders/{id}`. A rolled-back charge produces no receipt; duplicate
+receipts are safe because payment id is the table's key. The receipt is independent of order creation, so an event
+that arrives before the order is saved is still reflected when the order is read.
 
+<!-- snippet: samples/payment/payment-api/src/main/java/io/github/rey5137/topolith/samples/payment/api/PaymentCharged.java#payment-charged -->
 ```java
-@Configuration(proxyBeanMethods = false)
-class ComposingHost {
-    @Bean
-    EventExternalizationConfiguration hostConfiguration(TopolithEventExternalization topolith) {
-        return topolith.compose(EventExternalizationConfiguration.disabled());
+/** A successful charge, identified by payment id so consumers can tolerate duplicate delivery. */
+@TopolithEvent
+public record PaymentCharged(String id, String reference, BigDecimal amount, String tenant) {
+}
+```
+
+<!-- snippet: samples/user/user-module/src/main/java/io/github/rey5137/topolith/samples/user/PaymentReceipts.java#payment-receipt-listener -->
+```java
+@Async
+@TransactionalEventListener
+public void charged(PaymentCharged event) {
+    try {
+        jdbc.update("insert into user_payment_receipt (payment_id) values (?)", event.id());
+    } catch (DuplicateKeyException ignored) {
+        // Redelivery of an already recorded payment is harmless.
     }
 }
 ```
 
-The types are `org.springframework.modulith.events.EventExternalizationConfiguration` and
-`io.github.rey5137.topolith.events.TopolithEventExternalization`. The hook also accepts an existing host
-configuration in place of `disabled()`. Missing persistent storage fails with TL0074.
+The shared `ac_evt_17_payment_event_marks_user_order_paid` test places an order and polls until it is paid. It runs
+in the monolith, loopback, Kafka hybrid (fixed URL and Consul), and the monolith's native job. The `none` host has no
+user listener or receipt table. HTTP mock contexts emit no payment events; see [testing](testing.md).
 
-Composed ordinary host events use the host's `EventExternalizationTransport` bean.
-A host with an internal publisher and a selected transport requires the persistent registry even when Modulith
-is absent; startup fails with TL0074.
+## Placement and transports
 
-Kafka uses a consumer group named `<spring.application.name>.<module>` and retries failed inbound transactions
-without exhaustion. Event types mapped to the same destination and group share one listener container. A
-permanently failing message blocks its partition until repaired. AMQP uses a durable queue
-with the same name, bound to each destination's durable fanout exchange. Both acknowledge after the inbound
-transaction commits; retries of individual after-commit listeners belong to Modulith's registry (D-196).
-Modules in `none` mode contribute no subscriptions, queues, groups or externalizer publications.
+When payment and user are both internal, the monolith delivers the Spring event in process without a transport.
+A loopback side crosses a transport even in one JVM; the monolith loopback tests select `InMemoryEventTransport`.
+That transport is test-only and cannot serve an external crossing.
 
-Mode-aware events are **not part of 0.1**. This page describes the intended design so you can plan for it.
+In the hybrid sample payment runs in `payment-service` and user stays internal. Payment externalizes through Kafka;
+the hybrid host subscribes using `spring.application.name` and the listening module id as its consumer group.
+The tests start Kafka and payment-service on one Testcontainers network. Payment uses the network listener, while
+the host uses Kafka's mapped port. Both processes configure `spring.kafka.bootstrap-servers` (or
+`KAFKA_BOOTSTRAP_SERVERS`, default `localhost:9092` for a local run).
 
-!!! warning "Roadmap"
-    Only the "What works today" section describes 0.1 behaviour. See the [roadmap](roadmap.md).
+An internal publisher externalizes when a transport is selected, even if no listener is visible in its host.
+A module in `none` contributes no listener, subscription or destination. Delivery can repeat: consumers should
+handle duplicate events using an event or business id. Topolith ships no broker.
 
-## What works today
+## Optional broker adapters
 
-Topolith does not change how Spring application events behave. Between two internal modules in the same host, a
-normal Spring application event is delivered in-process as usual. Topolith does not inspect event types, and it does
-not check that an event would be lost when a listener's module becomes `external` or `none`. If you publish events
-across modules, check this yourself before you change a mode.
+Add `topolith-events` with Spring Kafka or Spring AMQP and the corresponding Spring Boot broker auto-configuration.
+The externalizing payment-service uses Spring Modulith's JDBC Event Publication Registry
+(`spring-modulith-starter-jdbc`), with schema initialization enabled. Its sample datasource is H2 in memory; use a
+persistent datasource in a deployment that must recover outstanding publications after a process restart.
+An externalizing host without a persistent registry fails with TL0074. Configure async execution in that host.
 
-## Planned design
+When several transports exist, explicitly select one with `topolith.events.transport`. A host-defined Modulith
+`EventExternalizationConfiguration` must compose Topolith's configuration through
+`TopolithEventExternalization.compose(hostConfiguration)`; replacing it fails with TL0075.
+The optional `topolith-spring-cloud` integration also provides a Cloud Stream transport, including inbound delivery.
 
-- Modules publish events declared in their `*-api`.
-- When publisher and listener are both internal, delivery is the normal Spring application event.
-- When either one is external, delivery goes through an externalization SPI, with adapters for Spring Modulith event
-  externalization (using the transactional outbox), Spring Cloud Stream, or your own.
-- When an event would cross a process boundary and no adapter is available, startup fails and names the publisher, the
-  listener and the missing adapter.
-- Topolith ships no broker.
+The module's `/<id>/.topolith/handshake` reports externalized events, destinations and broker families. A listener
+checks its publisher's handshake and warns with TL0078 on incompatible placement. See [diagnostics](diagnostics.md)
+and [running the samples](guide/getting-started.md#5-running-monolith-vs-hybrid).

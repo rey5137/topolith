@@ -101,9 +101,9 @@ HTTP routes from the contract's mappings.
 
 ## Version readiness
 
-At readiness the host compares the major `api-version` of its `*-api` JAR with the remote provider's, read from
-`/<id>/.topolith/handshake`. A mismatch logs `TL0023`; an unreachable or unreadable endpoint logs `TL0015`. Neither
-fails startup.
+At readiness the host compares the major `api-version` of its `*-api` JAR with the remote provider's
+`apiVersion`, read from `/<id>/.topolith/handshake`. A mismatch logs `TL0023`; an unreachable or unreadable endpoint
+logs `TL0015`. Neither fails startup.
 
 ## Retry, circuit breaker and idempotency
 

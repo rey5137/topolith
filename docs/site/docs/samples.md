@@ -56,7 +56,8 @@ The source paths `/source/mobile/user/token` and `/source/partner/user/token` an
 Each gateway has its own `X-Audience` response filter. See [gateway audiences](audiences.md) for the configuration.
 
 The sample echoes the incoming `Authorization` header unchanged to demonstrate token pass-through. After building,
-run the packaged host and send a demonstration token:
+start Kafka as shown in [Getting started](guide/getting-started.md#5-running-monolith-vs-hybrid), then run the packaged host
+and send a demonstration token:
 
 ```bash
 java -jar samples/hosts/gateway/target/sample-gateway-0.1.0-SNAPSHOT.jar
@@ -67,7 +68,8 @@ curl http://localhost:8080/actuator/topolith
 
 Both token requests return `Bearer sample-client-token`; the actuator lists both audiences and the loopback target.
 The normal verification run needs no Docker for this host. Its tests repeat the token and table assertions with user
-internal, and check that user `none` leaves no audience handler or gateway route:
+internal or payment external, selecting a test-only stub for event transport. They also check that user `none`
+leaves no audience handler or gateway route:
 
 ```bash
 ./mvnw -q verify -pl samples/hosts/gateway -am -Dsurefire.timeout=300
@@ -77,7 +79,9 @@ internal, and check that user `none` leaves no audience handler or gateway route
 
 `samples/payment-tests` holds the payment test cases that run unchanged against the monolith, hybrid and `none` hosts.
 The hybrid end-to-end tests start `payment-service` in a Testcontainers container and reach it by fixed URL and through
-Consul discovery. They need Docker and the packaged `payment-service` JAR.
+Consul discovery, with a Kafka Testcontainer shared with payment-service. They need Docker and the packaged
+`payment-service` JAR. The shared suite also polls user orders until the `PaymentCharged` receipt marks them paid;
+the monolith and its native job exercise the same event in process. See [events](events.md).
 
 `PaymentApi.find` is `@Idempotent`. The monolith's resilience tests use it: with retry on and a seeded loopback fault
 it recovers, while `charge` makes one attempt; with the circuit breaker on, `PaymentDeclinedException` and
@@ -92,12 +96,17 @@ Install the reactor once, then run a host:
 ./mvnw -pl samples/hosts/monolith spring-boot:run
 ```
 
-For the hybrid topology, start `payment-service` first (port 8081), then the hybrid host (port 8080):
+For the hybrid topology, start Kafka on port 9092, then `payment-service` (port 8081) and the hybrid host (port 8080):
 
 ```bash
 ./mvnw -pl samples/payment/payment-service spring-boot:run
 ./mvnw -pl samples/hosts/hybrid spring-boot:run
 ```
+
+`user-service`, hybrid and gateway use Kafka for events crossing module boundaries. Each reads
+`KAFKA_BOOTSTRAP_SERVERS` (default `localhost:9092`); the standalone user service receives payment events while
+calling payment over HTTP. Gateway also uses Kafka when user runs in loopback mode. Its internal payment publisher
+uses a JDBC publication registry, with the sample database held in memory.
 
 See [Getting started](guide/getting-started.md) for the short tour, and the [Worked example](guide/worked-example.md)
 for every piece of the samples explained step by step, with recorded requests and responses.

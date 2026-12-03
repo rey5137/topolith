@@ -210,6 +210,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-198 | **Cloud Stream transport and shared envelope codec; see below** | R-EVT-04..06 | M11.5; owner, 2026-12-02 |
 | D-199 | **Outbound preparation failure is TL0080; see below** | R-EVT-04..05, INV-10 | owner, 2026-12-02 |
 | D-200 | **One handshake per exposed module; broker per destination; see below** | R-VAL-04, R-EVT-04, INV-2, INV-4, INV-7 | M11.6, 2026-12-03; owner |
+| D-201 | **Mock external publishers use a test stub transport; see below** | R-EVT-04, R-EVT-06 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1450,3 +1451,12 @@ Destination mismatch causes silent loss; broker family determines delivery, whil
 interoperate. The handshake discloses event types, destinations and broker families; edge gateways should not route
 `/*/.topolith/**`. Amends D-22, D-24, D-181 and D-190. Widening TL0015 and TL0078 is safe under INV-10 because these
 changes are unreleased.
+
+
+### D-201 — Mocked external publishers (M11.7)
+
+A sample test that runs payment as `external` against a mocked HTTP server uses a test-only stub `EventTransport`.
+The stub advertises inbound support, returns a no-op subscription handle, never delivers, completes sends normally,
+and reports a neutral `stub` broker id. The mocked publisher emits no events, just as its HTTP calls are stubbed.
+This does not permit `InMemoryEventTransport` for external crossings: TL0076 and transport validation stay unchanged.
+Real external-publisher delivery is exercised by the Kafka hybrid sample; mock contexts test HTTP behavior only.

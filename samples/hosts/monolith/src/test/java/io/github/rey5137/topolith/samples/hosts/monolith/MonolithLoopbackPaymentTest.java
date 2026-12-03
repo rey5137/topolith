@@ -22,7 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** The loopback column of the payment mode matrix: payment runs in this host, every call over HTTP (R-TEST-05). */
-@Import({MonolithLoopbackPaymentTest.PaymentRequestCounter.class, PaymentObservations.class})
+@Import({MonolithLoopbackPaymentTest.PaymentRequestCounter.class, PaymentObservations.class,
+        SampleEventTransport.class})
 // snippet:start monolith-loopback-payment-test
 @SpringBootTest(classes = MonolithApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,

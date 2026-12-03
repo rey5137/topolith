@@ -31,6 +31,7 @@ final class TopolithEndpointRuntimeHints implements RuntimeHintsRegistrar {
             "org.springframework.cloud.loadbalancer.blocking.client.BlockingLoadBalancerClient",
             "org.springframework.http.HttpStatus",
             "org.springframework.http.ProblemDetail",
+            "org.springframework.modulith.events.core.EventPublicationRegistry",
             "org.springframework.security.core.context.SecurityContextHolder",
             "org.springframework.security.oauth2.client.web.client.OAuth2ClientHttpRequestInterceptor",
             "org.springframework.security.oauth2.server.resource.authentication.AbstractOAuth2TokenAuthenticationToken",

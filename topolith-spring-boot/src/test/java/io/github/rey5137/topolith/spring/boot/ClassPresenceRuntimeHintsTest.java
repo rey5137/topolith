@@ -80,12 +80,12 @@ class ClassPresenceRuntimeHintsTest {
                 }
             }
         });
-        // Descriptor contracts/mappings and exception names are handled by TopologyRuntimeHints.
+        // Descriptor contracts/mappings, exception names and published event types are handled by TopologyRuntimeHints.
         // Persistence configuration names come from Spring's condition report, not a fixed probe.
         // TopologyRuntimeHints probes mapped interfaces at AOT build time only, to register their hints.
         assertEquals(Set.of("ContractCallTranslator.java:className", "ContractExceptions.java:name",
-                "ContractTransactionBoundary.java:name", "ExternalContracts.java:mapped",
-                "ExternalContracts.java:name", "ExternalHttpServicesRegistrar.java:name",
+                "ContractTransactionBoundary.java:name", "EventListenerCheck.java:name",
+                "ExternalContracts.java:mapped", "ExternalContracts.java:name", "ExternalHttpServicesRegistrar.java:name",
                 "IdempotencyCheck.java:name", "ModuleExceptionResolver.java:name",
                 "TopolithPersistenceCheck.java:configName", "TopologyRuntimeHints.java:name"), computed);
         assertTrue(names.contains("org.slf4j.MDC"));

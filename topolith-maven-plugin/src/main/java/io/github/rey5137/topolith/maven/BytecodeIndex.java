@@ -154,7 +154,10 @@ final class BytecodeIndex {
                 return "an inner class";
             }
         }
-        return null;
+        for (var inner : node.innerClasses) {
+            if (inner.name.equals(node.name) && inner.outerName == null) { return "a local or anonymous class"; }
+        }
+        return node.outerMethod != null ? "a local or anonymous class" : null;
     }
 
     Set<String> publishes(String root, Set<String> apiPackages) throws IOException {

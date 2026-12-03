@@ -547,10 +547,12 @@ class DescriptorVerificationTest {
                     public final class Inner { }
                     @io.github.rey5137.topolith.annotation.TopolithEvent public record Valid(String name) { }
                     public static final class Closed { }
+                    static void method() { final class Local { } }
                 }
                 """, "example/user/Module.java", "package example.user; public class Module {}"), false);
         Map<String, String> reasons = Map.of("Contract", "an interface", "Marker", "an annotation", "Kind", "an enum",
-                "Base", "an abstract class", "Open", "a non-final class", "Inner", "an inner class");
+                "Base", "an abstract class", "Open", "a non-final class", "Inner", "an inner class",
+                "1Local", "a local or anonymous class");
         for (var reason : reasons.entrySet()) {
             String name = "example.api.Kinds$" + reason.getKey();
             descriptor(output, module().apiPackages(Set.of("example.api"))

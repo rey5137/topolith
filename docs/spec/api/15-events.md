@@ -18,7 +18,9 @@ Listener metadata resolves inherited generic parameters in the concrete listener
 `PayloadApplicationEvent<T>` parameters, and reads event classes through composed annotations and their `@AliasFor`
 attributes.
 
-A marker outside its module's api packages fails with TL0068. A listener on an undeclared module's event fails with
+A marker outside its module's api packages fails with TL0068. So does a marker on anything but a record or a final,
+concrete top-level or static nested class (an interface, annotation, enum, abstract class, non-final class or inner
+class), because events are routed by exact class (D-204); the processor, `topolith:verify` and startup check it. A listener on an undeclared module's event fails with
 TL0069, as for the descriptor's dependency declarations. In a Spring TestContext, each event an `internal` module
 publishes is round-tripped as JSON at publication with the host's `JsonMapper`, the mapper every event transport
 uses for payloads. A value that does not survive fails the test with an `AssertionError` carrying TL0070, or logs
@@ -32,8 +34,10 @@ not a separate event criterion.
 - AC-EVT-02 (M11.2): Processing records marked event types in `publishes` and other modules' event types accepted
   by each of `@EventListener`, `@TransactionalEventListener` and `@ApplicationModuleListener` in `listens`.
   Descriptors with and without these fields parse; absent or empty lists mean none (D-27).
-- AC-EVT-03 (M11.2): A misplaced `@TopolithEvent` fails with TL0068 naming the type, its module and the api-package
-  requirement.
+- AC-EVT-03 (M11.2, widened by D-204): A misplaced `@TopolithEvent`, or one on an interface, annotation, enum,
+  abstract class, non-final class or inner class, fails with TL0068 naming the type, its module and the api-package
+  or kind requirement. A record and a final class are accepted. A hand-written descriptor listing a disallowed kind
+  fails with TL0068 in `topolith:verify` and at startup, and a `none` module's entries are not loaded.
 - AC-EVT-04 (M11.2): A listener on an undeclared module's event fails with TL0069 naming the publisher, the listener
   and the missing declaration; declaring the dependency permits it.
 - AC-EVT-05 (M11.2): A published event value that does not round-trip as JSON fails the test with TL0070 naming the

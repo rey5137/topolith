@@ -141,6 +141,22 @@ final class BytecodeIndex {
         }
     }
 
+    /** Why a published class cannot be routed by exact class (D-204), or null for a record or final, concrete class. */
+    static String disallowedKind(ClassNode node) {
+        if ((node.access & Opcodes.ACC_ANNOTATION) != 0) { return "an annotation"; }
+        if ((node.access & Opcodes.ACC_INTERFACE) != 0) { return "an interface"; }
+        if ((node.access & Opcodes.ACC_ENUM) != 0) { return "an enum"; }
+        if ((node.access & Opcodes.ACC_ABSTRACT) != 0) { return "an abstract class"; }
+        boolean record = "java/lang/Record".equals(node.superName);
+        if (!record && (node.access & Opcodes.ACC_FINAL) == 0) { return "a non-final class"; }
+        for (var inner : node.innerClasses) {
+            if (inner.name.equals(node.name) && inner.outerName != null && (inner.access & Opcodes.ACC_STATIC) == 0) {
+                return "an inner class";
+            }
+        }
+        return null;
+    }
+
     Set<String> publishes(String root, Set<String> apiPackages) throws IOException {
         String marker = "Lio/github/rey5137/topolith/annotation/TopolithEvent;";
         Map<String, ClassNode> candidates = new HashMap<>(local);

@@ -13,7 +13,8 @@ Planned as 0.1.0.
 - **Mode-aware events (M11).** `@TopolithEvent` API declarations and descriptor `publishes`/`listens`, with
   after-commit async listeners, mode-aware activation and AOT/native hints. Internal modules deliver in process;
   external and loopback crossings use the `EventTransport` SPI, with an in-memory test transport. A host passes
-  every inbound subscription to the transport in one batch `subscribe` call (D-202).
+  every inbound subscription to the transport in one batch `subscribe` call (D-202). `@TopolithEvent` marks only
+  records and final classes, since events are routed by exact class (D-204).
 - **Event adapters.** Optional `topolith-events` integrates Spring Modulith's persistent Event Publication Registry
   with Kafka and AMQP; `topolith-spring-cloud` supplies a Cloud Stream transport with inbound delivery.
   Startup diagnostics TL0068–TL0080 cover declarations, listener semantics, transports and publisher handshakes.

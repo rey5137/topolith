@@ -79,7 +79,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0065 | An AOT build has Spring Cloud refresh enabled (D-170) | failure | M10.2 (AC-AOT-04) |
 | TL0066 | Descriptor verify-goal mismatch (D-173) | failure | M10.5 (AC-BUILD-22), M11.2 (AC-BUILD-23) |
 | TL0067 | An internal module's contract provider comes from an interface-returning factory, so AOT cannot pre-generate its boundary proxy (D-187); raised at native startup only, before the class proxy is created | failure | M10 gate (AC-AOT-17) |
-| TL0068 | Misplaced `@TopolithEvent` (D-175) | failure | M11.2 (AC-EVT-03) |
+| TL0068 | Misplaced or non-final `@TopolithEvent` (D-175, D-204) | failure | M11.2 (AC-EVT-03) |
 | TL0069 | Listener on an undeclared module's event (D-175) | failure | M11.2 (AC-EVT-04) |
 | TL0070 | Published event value does not round-trip as JSON; raised in a Spring TestContext (D-175, D-183, D-189) | failure | M11.2 (AC-EVT-05) |
 | TL0071 | Cross-module listener lacks after-commit async (D-176) | failure | M11.2 (AC-EVT-08) |

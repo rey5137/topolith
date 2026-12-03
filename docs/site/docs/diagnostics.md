@@ -125,7 +125,7 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0071` | Cross-module listener lacks after-commit async (D-176) | failure | Use an after-commit async listener. |
 | `TL0072` | Crossing event lacks transport (D-120, D-182) | failure | Configure an event transport. |
 | `TL0073` | Several transports without explicit selection (D-178) | failure | Select topolith.events.transport explicitly. |
-| `TL0074` | Externalizing host lacks a persistent registry (D-179) | failure | Configure a persistent JDBC registry. |
+| `TL0074` | Host with a selected transport lacks durable delivery: an internal publisher without a registry-backed externalizer, or a subscription without a persistent registry (D-179, D-203) | failure | Add `topolith-events` and Spring Modulith with a persistent registry, such as `spring-modulith-starter-jdbc`. |
 | `TL0075` | Host externalization configuration replaces Topolith's (D-179) | failure | Compose Topolith’s externalization configuration. |
 | `TL0076` | Invalid in-memory transport use (D-182) | failure | Use in-memory only in tests without external crossings. |
 | `TL0077` | Subscribed event has no inbound (D-182) | failure | Choose an inbound-capable transport. |

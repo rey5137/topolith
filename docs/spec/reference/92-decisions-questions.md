@@ -212,6 +212,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-200 | **One handshake per exposed module; broker per destination; see below** | R-VAL-04, R-EVT-04, INV-2, INV-4, INV-7 | M11.6, 2026-12-03; owner |
 | D-201 | **Mock external publishers use a test stub transport; see below** | R-EVT-04, R-EVT-06 | owner, 2026-12-03 |
 | D-202 | **The transport SPI subscribes every subscription in one batch call; see below** | R-EVT-04, R-EVT-06, INV-4 | owner, 2026-12-03 |
+| D-203 | **Every host with a selected transport needs durable delivery, checked in topolith-spring-boot; see below** | R-EVT-05, R-EVT-06, INV-4, INV-10 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1461,6 +1462,7 @@ The stub advertises inbound support, returns a no-op subscription handle, never 
 and reports a neutral `stub` broker id. The mocked publisher emits no events, just as its HTTP calls are stubbed.
 This does not permit `InMemoryEventTransport` for external crossings: TL0076 and transport validation stay unchanged.
 Real external-publisher delivery is exercised by the Kafka hybrid sample; mock contexts test HTTP behavior only.
+Under D-203 the stub is `topolith-spring-test`'s public `StubEventTransport`.
 
 ### D-202 — Batch subscribe (M11 gate)
 
@@ -1481,3 +1483,48 @@ transports, and adapter modules that must not depend on `spring.boot.internal`, 
 destinations and consumer groups, with no call-order contract. The SPI is still `@Incubating`.
 Alternatives: a javadoc-only ordering rule (unimplementable for custom transports, which never learn when
 subscribing ends); a `default void start()` hook (needs a matching stop rule and is easy to misimplement).
+
+### D-203 — Delivery durability for every transport (M11 gate)
+
+A host with a selected event transport requires durable delivery whenever it has an internal publisher or at least
+one subscription. `topolith-spring-boot` checks this once the transport is selected, before any subscription, so
+custom and future transports are covered and no adapter repeats the rule:
+
+- **Internal publisher.** Every `@TopolithEvent` of an internal module is externalized (R-EVT-05), whether or not a
+  listener of it is visible in this host, so the rule covers every internal publisher, not only publishers of a
+  crossing event. It needs a registry-backed externalizer over a persistent Event Publication Registry.
+- **Subscription.** It needs a persistent Event Publication Registry: the inbound republication is recorded, so a
+  failed after-commit listener is resubmitted after the broker has acknowledged the message.
+- Otherwise startup fails with TL0074: one diagnostic naming the internal publishers and known listeners, and one
+  per subscription naming its event, publisher and listener. The message adds "Spring Modulith is missing" when
+  Modulith's registry class is absent. TL0074 is unreleased, so widening it is allowed under INV-10 (as D-200 did
+  for TL0015 and TL0078).
+
+Detection goes through the internal seam `spring.boot.internal.EventDeliveryDurability`, with no compile dependency
+on Modulith. `topolith-events`' Modulith adapter supplies it: inbound is durable with exactly one
+`EventPublicationRegistry` and one `EventPublicationRepository` (a registry alone is memory-only); outbound is durable
+when, in addition, Topolith's registry-backed externalizer is registered. Only the selected transport, or a seam bean
+that is not a transport, counts. The per-adapter `TopolithEventRegistryAutoConfiguration` is removed; the adapter
+keeps its earlier TL0074 fail-fast while it creates the externalizer.
+
+Test transports (`InMemoryEventTransport` and any internal `TestEventTransport`) satisfy both directions through the
+seam and keep their own redelivery semantics (D-194); TL0076 still restricts the in-memory transport only. When a
+registry-backed externalizer is present, the in-memory transport leaves sending to it, so each event is sent once.
+
+- **Stub transport.** `topolith-spring-test` adds the public `@Incubating` `StubEventTransport` for D-201 contexts,
+  where a publisher or listener is mocked or absent and delivery is not under test. It takes a broker family token
+  (default `stub`), records each send and each subscription as read-only views, advertises inbound support, returns
+  a no-op idempotent subscription handle and never delivers. It satisfies both directions through the internal seam
+  (its two seam methods are documented as internal; callers need no internal type), and is not a
+  `TestEventTransport`, so it may serve external crossings. The samples use
+  it in place of their hand-written stub; sample code imports no `spring.boot.internal` type. Delivery tests use
+  `InMemoryEventTransport` or a real broker.
+
+An event of an internal module published while a transport exists but before it is resolved, during singleton
+initialization, fails with `IllegalStateException` instead of being dropped.
+
+Rationale: the registry check lived only in `topolith-events`, so a Cloud Stream host without it, or a custom
+transport on `topolith-spring-boot`, dropped every event silently, and a listener-only host ran without the registry
+R-EVT-06's at-least-once delivery relies on (INV-4).
+Alternatives: a TL0074 check per adapter (reproduces the gap for every custom and future adapter); documenting
+at-most-once delivery for listener-only hosts (rejected by owner).

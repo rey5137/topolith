@@ -13,6 +13,11 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
+  modulith:
+    events:
+      jdbc:
+        schema-initialization:
+          enabled: true
   datasource:
     url: jdbc:h2:mem:user-service;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
 # snippet:start user-service-modes

@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
+import io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability;
 import io.github.rey5137.topolith.spring.boot.internal.EventExternalizationSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -103,6 +104,28 @@ class ModulithAdapterTest {
             source.result.complete(null);
             assertThat(result).isCompleted();
         });
+    }
+
+    /** D-203: the seam topolith-spring-boot checks reports persistence and the registry-backed externalizer. */
+    @Test void ac_evt_26_durability_seam_reports_persistent_registry_and_externalizer() {
+        persistent(new Source()).run(context -> {
+            var durability = context.getBean(EventDeliveryDurability.class);
+            assertThat(durability.durableInbound()).isTrue();
+            assertThat(durability.durableOutbound()).isTrue();
+        });
+        var listenerOnly = new Source();
+        listenerOnly.enabled = false;
+        persistent(listenerOnly).run(context -> {
+            var durability = context.getBean(EventDeliveryDurability.class);
+            assertThat(durability.durableInbound()).isTrue();
+            assertThat(durability.durableOutbound()).isFalse();
+        });
+        runner(listenerOnly).withBean(EventPublicationRegistry.class, () -> standIn(EventPublicationRegistry.class))
+                .run(context -> {
+                    var durability = context.getBean(EventDeliveryDurability.class);
+                    assertThat(durability.durableInbound()).isFalse();
+                    assertThat(durability.durableOutbound()).isFalse();
+                });
     }
 
     @Test void ac_evt_26_missing_or_memory_only_registry_raises_tl0074() {

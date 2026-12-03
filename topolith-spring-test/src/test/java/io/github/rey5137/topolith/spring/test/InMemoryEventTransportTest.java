@@ -229,6 +229,35 @@ class InMemoryEventTransportTest {
         }
     }
 
+    /** D-203: with a registry-backed externalizer present, it alone sends, through this transport, exactly once. */
+    @Test
+    void ac_evt_24_registry_backed_externalizer_present_sends_once_through_the_transport() {
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("topolithEventDeliveryDurability",
+                new io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability() {
+                    @Override public boolean durableOutbound() { return true; }
+                    @Override public boolean durableInbound() { return true; }
+                });
+        try (var transport = new InMemoryEventTransport(mapper)) {
+            transport.setBeanFactory(beans);
+            beans.registerSingleton("transport", transport);
+            var received = new ArrayList<Envelope>();
+            subscribe(transport, subscription("listener"), received::add);
+            new TransactionTemplate(new Manager()).executeWithoutResult(status -> {
+                transport.onApplicationEvent(new OutboundEvent(transport, Created.class.getName(), envelope("once")));
+                // The externalizer, which a persistent registry runs after commit, sends through the transport.
+                TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override public void afterCommit() {
+                                transport.send(Created.class.getName(), envelope("once"));
+                            }
+                        });
+            });
+            transport.awaitIdle(Duration.ofSeconds(5));
+            assertEquals(List.of(envelope("once")), received);
+        }
+    }
+
     @Test
     void ac_evt_19_unselected_transport_is_passive_and_selected_transport_uses_the_resolved_destination() {
         try (var selected = transport(); var unselected = transport()) {

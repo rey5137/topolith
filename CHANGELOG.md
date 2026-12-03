@@ -17,6 +17,9 @@ Planned as 0.1.0.
 - **Event adapters.** Optional `topolith-events` integrates Spring Modulith's persistent Event Publication Registry
   with Kafka and AMQP; `topolith-spring-cloud` supplies a Cloud Stream transport with inbound delivery.
   Startup diagnostics TL0068–TL0080 cover declarations, listener semantics, transports and publisher handshakes.
+  Any host with a selected transport and an internal publisher or a subscription requires a persistent registry,
+  checked for every transport, including Cloud Stream and custom ones (TL0074, D-203).
+  `topolith-spring-test` adds `StubEventTransport` for tests where events are not under test (D-201, D-203).
 - **Payment-to-user sample.** Payment publishes `PaymentCharged` in its transaction; user records receipts and
   exposes paid orders. A shared test covers monolith, loopback, Kafka hybrid and the native job.
 - **Module handshake.** `GET /<id>/.topolith/handshake` reports API version and externalized event types,

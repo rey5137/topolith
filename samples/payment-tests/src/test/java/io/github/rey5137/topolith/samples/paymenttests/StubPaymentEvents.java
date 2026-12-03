@@ -1,11 +1,6 @@
 package io.github.rey5137.topolith.samples.paymenttests;
 
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.function.Consumer;
-
-import io.github.rey5137.topolith.spring.boot.EventTransport;
+import io.github.rey5137.topolith.spring.test.StubEventTransport;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
@@ -14,24 +9,8 @@ import org.springframework.context.annotation.Bean;
 public class StubPaymentEvents {
     // snippet:start stub-payment-events
     @Bean
-    EventTransport mockedPaymentEvents() {
-        return new EventTransport() {
-            @Override
-            public String broker(String destination) { return "stub"; }
-
-            @Override
-            public boolean supportsInbound() { return true; }
-
-            @Override
-            public CompletionStage<Void> send(String destination, Envelope envelope) {
-                return CompletableFuture.completedFuture(null);
-            }
-
-            @Override
-            public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
-                return () -> { };
-            }
-        };
+    StubEventTransport mockedPaymentEvents() {
+        return new StubEventTransport();
     }
     // snippet:end stub-payment-events
 }

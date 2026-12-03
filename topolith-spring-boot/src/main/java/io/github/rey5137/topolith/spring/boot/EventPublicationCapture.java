@@ -34,9 +34,14 @@ final class EventPublicationCapture implements GenericApplicationListener {
         Object payload = EventDeliveryPolicy.payload(event);
         String type = payload.getClass().getName();
         String module = runtime.events().publishers().get(type);
-        if (runtime.transport() == null || module == null || !runtime.events().topology().internal().contains(module)) {
-            return;
+        if (module == null || !runtime.events().topology().internal().contains(module)) { return; }
+        if (!runtime.resolved()) {
+            if (beans.getBeanNamesForType(EventTransport.class, false, false).length == 0) { return; }
+            // D-203: its in-process copy may already be suppressed, so dropping it here would lose it silently.
+            throw new IllegalStateException("Event '" + type + "' from internal module '" + module
+                    + "' was published before the event transport was resolved; publish it after startup.");
         }
+        if (runtime.transport() == null) { return; }
         JsonMapper mapper = beans.getBean(JsonMapper.class);
         ContextPropagation context = beans.getBeanProvider(ContextPropagation.class).getIfAvailable();
         var envelope = new EventTransport.Envelope(type, module, mapper.writeValueAsString(payload),

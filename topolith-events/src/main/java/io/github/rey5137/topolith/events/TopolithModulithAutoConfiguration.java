@@ -8,6 +8,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.EventTransport.Envelope;
 import io.github.rey5137.topolith.spring.boot.TopolithAutoConfiguration;
+import io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability;
 import io.github.rey5137.topolith.spring.boot.internal.EventExternalizationSource;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -38,6 +39,16 @@ public class TopolithModulithAutoConfiguration {
         @Bean EventExternalizationConfiguration topolithEventExternalizationConfiguration(
                 TopolithEventExternalization hook) {
             return hook.configuration();
+        }
+
+        // D-203: topolith-spring-boot raises TL0074 from this seam, for every transport including custom ones.
+        @Bean EventDeliveryDurability topolithEventDeliveryDurability(ConfigurableListableBeanFactory beans) {
+            return new EventDeliveryDurability() {
+                @Override public boolean durableInbound() { return persistent(beans); }
+                @Override public boolean durableOutbound() {
+                    return persistent(beans) && beans.containsBeanDefinition("topolithEventExternalizer");
+                }
+            };
         }
 
         // Register one provider, then validate a host replacement explicitly; never choose between beans silently.
@@ -76,8 +87,7 @@ public class TopolithModulithAutoConfiguration {
                         "Conflicting event externalization configuration: " + configurations.keySet(),
                         "Compose the host configuration with TopolithEventExternalization.compose(host)."));
             }
-            if (beans.getBeanNamesForType(EventPublicationRegistry.class).length != 1
-                    || beans.getBeanNamesForType(EventPublicationRepository.class).length != 1) {
+            if (!persistent(beans)) {
                 throw new TopolithException(new Diagnostic(TopolithCode.TL0074,
                         "Internal publishers " + source.publishingModules()
                                 + "; known listeners " + source.listeningModules()
@@ -99,6 +109,12 @@ public class TopolithModulithAutoConfiguration {
                 }
                 return completed;
             }, beans);
+        }
+
+        /** A registry without a repository is memory-only and does not count (AC-EVT-26). */
+        private static boolean persistent(ConfigurableListableBeanFactory beans) {
+            return beans.getBeanNamesForType(EventPublicationRegistry.class).length == 1
+                    && beans.getBeanNamesForType(EventPublicationRepository.class).length == 1;
         }
     }
 }

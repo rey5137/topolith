@@ -74,7 +74,7 @@ class EventDeliveryTest {
         public void externalize(Object payload) { sent.add((EventTransport.Envelope) payload); }
     }
 
-    static class Transport implements EventTransport {
+    static class Transport implements DurableEventTransport {
         final List<Subscription> subscriptions = new ArrayList<>();
         final List<Consumer<Envelope>> callbacks = new ArrayList<>();
         int closed;

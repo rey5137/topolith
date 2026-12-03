@@ -91,33 +91,19 @@ sequenceDiagram
 
 ## Mocked external publishers
 
-When an internal listener depends on a publisher mocked by `@TopolithMock`, provide a test-only stub
-`EventTransport` and import its test configuration (D-201). It advertises inbound support but never delivers;
-the mocked HTTP publisher emits no events. Normal transport validation still applies, including explicit selection
-when several transports are present. `InMemoryEventTransport` remains invalid for external crossings (TL0076).
-Use a real broker test to verify event delivery, as the hybrid sample does.
+When an internal listener depends on a publisher mocked by `@TopolithMock`, or a module's events are otherwise not
+under test, declare `StubEventTransport` from `topolith-spring-test` as a bean and import its test configuration
+(D-201). It records each send and subscription (`sent()`, `subscriptions()`), advertises inbound support but never
+delivers; the mocked HTTP publisher emits no events. Having nothing to redeliver, it needs no persistent registry
+for TL0074 (D-203). Normal transport validation still applies, including explicit selection when several transports
+are present. `InMemoryEventTransport` remains invalid for external crossings (TL0076); use it, or a real broker test
+as the hybrid sample does, to verify event delivery.
 
 <!-- snippet: samples/payment-tests/src/test/java/io/github/rey5137/topolith/samples/paymenttests/StubPaymentEvents.java#stub-payment-events -->
 ```java
 @Bean
-EventTransport mockedPaymentEvents() {
-    return new EventTransport() {
-        @Override
-        public String broker(String destination) { return "stub"; }
-
-        @Override
-        public boolean supportsInbound() { return true; }
-
-        @Override
-        public CompletionStage<Void> send(String destination, Envelope envelope) {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        @Override
-        public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
-            return () -> { };
-        }
-    };
+StubEventTransport mockedPaymentEvents() {
+    return new StubEventTransport();
 }
 ```
 

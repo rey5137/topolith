@@ -196,8 +196,12 @@ transport, delivery is in-process only; a transport crossing still fails under R
 uses the same outbound path. The default destination is the event type's name; the host can override it with
 `topolith.events.destinations.<type>` (D-179).
 
-An externalizing host requires Spring Modulith's persistent Event Publication Registry, with no opt-out in 0.1.0;
-without it startup fails with TL0074. The Modulith adapter supplies Topolith's `EventExternalizationConfiguration`.
+An externalizing host requires Spring Modulith's persistent Event Publication Registry, with no opt-out in 0.1.0.
+With a selected transport, every internal publisher counts, not only publishers of a crossing event, whatever the
+transport (Cloud Stream and custom transports included): without a registry-backed externalizer over a persistent
+registry, startup fails with TL0074, checked in `topolith-spring-boot` (D-203). An event of an internal module
+published before the transport is resolved fails with `IllegalStateException` rather than being dropped.
+The Modulith adapter supplies Topolith's `EventExternalizationConfiguration`.
 A host-defined configuration fails startup with TL0075 unless it composes Topolith's configuration. The docs show
 that composition rather than replacing Topolith's event selection.
 
@@ -227,10 +231,19 @@ a matrix execution of AC-EVT-28 and AC-EVT-29 is added when a second Boot/Moduli
   `ModulithPersistenceTest.ac_evt_24_ac_evt_25_persistent_registry_resubmits_original_envelope_and_context`.
 - AC-EVT-26 (M11.4): An externalizing host without a persistent Modulith Event Publication Registry fails startup
   with TL0074 naming the publisher, listener when known and missing persistent registry; an in-memory registry does
-  not satisfy the requirement and there is no opt-out.
+  not satisfy the requirement and there is no opt-out. Under D-203 this holds for every selected transport, and a
+  host with a subscription also fails with TL0074, once per subscription, without a persistent registry.
   Covered by `ModulithAdapterTest.ac_evt_26_missing_or_memory_only_registry_raises_tl0074`, including publisher and
   known listener names. `EventAdapterActivationTest.ac_evt_26_*` also covers a Kafka publisher with Modulith
-  absent and a publisher without a selected transport.
+  absent and a publisher without a selected transport. `EventTransportTest.ac_evt_26_*` covers a custom transport on
+  `topolith-spring-boot` alone for publisher and listener-only hosts and the seam per direction;
+  `CloudStreamAdapterTest.ac_evt_26_cloud_stream_without_topolith_events_raises_tl0074` a Cloud Stream host without
+  `topolith-events`; `ModulithPersistenceTest.ac_evt_26_listener_only_host_requires_a_persistent_registry` a
+  listener-only host failing without Modulith or with a memory-only registry and starting with the JDBC registry;
+  `ModulithAdapterTest.ac_evt_26_durability_seam_reports_persistent_registry_and_externalizer` the adapter's seam.
+  `InMemoryEventTransportTest.ac_evt_24_registry_backed_externalizer_present_sends_once_through_the_transport` and
+  `EventTransportTest.ac_evt_24_an_event_published_before_the_transport_is_resolved_fails_instead_of_being_dropped`
+  cover the in-memory hand-off and the early publication.
 - AC-EVT-27 (M11.4): The adapter supplies Topolith's `EventExternalizationConfiguration`. A host configuration
   replacing it fails startup with TL0075 naming the conflicting configuration; composing Topolith's configuration
   preserves its event selection and starts. The documented composition is exercised.
@@ -283,7 +296,8 @@ transaction (D-190).
 The registry records the publication under each listener's id, enabling transactional event listeners.
 `@ApplicationModuleListener` runs after commit, asynchronously and in its own transaction. The broker acknowledges
 the message only after the inbound transaction commits. The registry then owns redelivery to each listener,
-providing at-least-once delivery. A subscribed event without an inbound fails startup with TL0077 naming the
+providing at-least-once delivery, so a host with a subscription requires a persistent registry under any transport;
+without one startup fails with TL0074 for each subscription (D-203). A subscribed event without an inbound fails startup with TL0077 naming the
 publisher, listener and missing inbound (D-180, D-182).
 The subscription set and deserialization lookup come only from resolved internal/loopback modules' `listens`.
 TL0077 is validated with TL0072/TL0073/TL0076 before subscribing, using `supportsInbound()`; an unsupported

@@ -215,6 +215,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-203 | **Every host with a selected transport needs durable delivery, checked in topolith-spring-boot; see below** | R-EVT-05, R-EVT-06, INV-4, INV-10 | owner, 2026-12-03 |
 | D-204 | **`@TopolithEvent` marks only a record or a final, concrete top-level or static nested class; anything else fails with TL0068, at compile time, in `topolith:verify` and at startup; see below** | R-EVT-01, R-EVT-03, INV-4, INV-6, INV-10 | owner, 2026-12-03 |
 | D-205 | **AMQP adapters share one durable fanout exchange and one `<destination>.<group>` queue; see below** | R-EVT-06, AC-EVT-34, AC-EVT-39, D-200 | owner, 2026-12-03 |
+| D-206 | **After Cloud Stream binds Topolith's bindings, Topolith verifies them: a listener fails startup with TL0077 and a publisher with TL0080, except that a publisher whose broker is unreachable starts and its sends fail; see below** | R-EVT-06, AC-EVT-39, D-198, D-199, D-203, D-205, INV-4 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1585,15 +1586,15 @@ under the same name, and the two named their queues differently. Whichever decla
   native adapter's `subscribe` raises `EventSubscriptionLifecycle.ActivationFailure`, which the host reports as TL0077
   naming destination, consumer group and the broker's cause; a native send's exchange declaration failure names the
   destination. In Cloud Stream, any non-duplicate `RuntimeException` from a consumer binding in `subscribe` is wrapped the
-  same way, so an adopter sees one code whichever adapter is selected. The wrap is reached only when the binder raises:
-  Cloud Stream reschedules a failed binding in the background (`spring.cloud.stream.binding-retry-interval`, default
-  30 seconds) and the RabbitMQ binder logs a failed exchange or queue declaration, so by default neither surfaces from
-  `subscribe`. Duplicate-subscription `IllegalStateException`s stay raw.
+  same way, so an adopter sees one code whichever adapter is selected. Cloud Stream's background binding retry and
+  the RabbitMQ binder's logged declaration failures would hide such a failure; D-206 verifies every binding instead.
+  Duplicate-subscription `IllegalStateException`s stay raw.
 - **Kafka** needed no change: both adapters use the topic as the destination, the UTF-8 JSON payload with no key,
   `topolith-*` header bytes (including `topolith-context-<base64url key>`) and the consumer group id
   `application.listeningModule`; the tests show a native and a Cloud Stream listener of one subscription join one group.
 - **Migration (unreleased).** An exchange declared as a topic exchange by an earlier Cloud Stream run (the binder
-  default) conflicts with the fanout declaration: delete it (or use another destination) before starting the host.
+  default) conflicts with the fanout declaration: delete it (or use another destination) before starting the host;
+  otherwise the host fails startup with TL0077 or TL0080 (D-206).
   Native hosts always declared fanout. Native queues were named `<group>` before; queues left under that name receive
   nothing and can be deleted.
 - **Limit.** A Cloud Stream binder other than RabbitMQ, Kafka or the test binder stays unsupported (D-198). A consumer
@@ -1606,3 +1607,60 @@ Alternatives: one queue per host and module with Cloud Stream `queueNameGroupOnl
 restructure, since the destination's binding and callbacks are per destination); documenting that a group must not span
 adapters (a rolling switch would duplicate or lose events).
 Source: M11 gate, 2026-12-03; owner. AC-EVT-34, AC-EVT-39, AC-VAL-16.
+
+### D-206 — Verified Cloud Stream bindings (M11 gate)
+
+D-205 left a gap: with the Cloud Stream adapter a broker failure while binding never surfaced. The RabbitMQ binder's
+provisioner only logs a failed exchange, queue or binding declaration (a 406 against a topic exchange, a refused
+connection), and Cloud Stream retries a binding the binder did raise in the background
+(`spring.cloud.stream.binding-retry-interval`, default 30 seconds). A listener host started without consuming while
+publishers' events were confirmed and dropped as unroutable (D-197): silent loss (INV-4). Now, after Cloud Stream binds
+each Topolith binding, `StreamBinderPolicy` verifies it, without changing any binder setting of the adopter's:
+
+- **Bound.** A binding Cloud Stream handed to its background retry (`BindingService.LateBinding`) is a failure.
+- **RabbitMQ.** Through the binder's own connection factory (the producer binding's `RabbitTemplate`, the binder's
+  `connectionFactory` for a consumer; `RabbitBindingCheck`, loaded only once the RabbitMQ binder is selected, so
+  spring-rabbit stays optional): the destination exchange exists and is the durable fanout D-205 declares (a passive
+  declare, then an equivalent declare, which a broker answers with 406 on a type mismatch); for a consumer also that the
+  `<destination>.<group>` queue exists, and its binding to the exchange is re-declared (AMQP has no passive binding
+  check; the declaration is idempotent). The check uses a plain template with no retry on the binder's main
+  connection. When the check is what opens that connection (the deferred producer check below), the binder's admin
+  re-runs its own declarations first, and its fixed retry adds about 17 seconds before a rejected one fails.
+- **Running.** A consumer binding with auto-startup that is not running after binding is a failure. With auto-startup
+  `false` the running check is skipped; the bound and RabbitMQ checks still run.
+- **Listener: fail closed.** Any failure of a consumer binding, including a binder whose internals differ from what
+  the check reads (no connection factory), fails `subscribe` with `ActivationFailure`, which the host reports as
+  TL0077 naming destination, group and the broker's cause. A listener that never consumes is silent loss, and the
+  native AMQP adapter raises TL0077 on any declaration failure too.
+- **Publisher: structural or configuration failure.** A broker that answers but rejects Topolith (406 wrong exchange
+  type, 403 `ACCESS_REFUSED`, an authentication failure), a binding Cloud Stream retries for another reason, or binder
+  internals the check cannot read (no endpoint or `RabbitTemplate`) fail `prepareOutput` with TL0080 naming the
+  destination and the broker's cause.
+- **Publisher: unreachable broker.** A publisher whose broker cannot be reached at startup logs a WARN naming the
+  destination and the cause, and starts. Publications are durable in the registry (D-203), so an outage at startup is no
+  loss: sends fail, publications stay incomplete and are resubmitted, as with the native AMQP adapter, which starts
+  and fails per send. The unreachable class is a cause chain holding `java.net.ConnectException`,
+  `java.net.UnknownHostException`, `java.net.NoRouteToHostException`, `java.net.SocketTimeoutException`,
+  `java.util.concurrent.TimeoutException`, `org.springframework.amqp.AmqpTimeoutException`, or Kafka's
+  `org.apache.kafka.common.errors.TimeoutException`, `DisconnectException` or `NetworkException` (matched by class
+  name, so neither broker client becomes mandatory). A Kafka producer binding that Cloud Stream retries counts as
+  unreachable only when its recorded error names one of those Kafka or JDK classes or is empty (`LateBinding` keeps
+  only the cause's message, and the Kafka provisioner's own 30-second operation timeout is a message-less
+  `java.util.concurrent.TimeoutException`); Cloud Stream keeps retrying it, and sends fail ("no subscribers") until
+  the retry binds. A RabbitMQ
+  producer binding is created even with the broker down (the provisioner defers its declarations), so its exchange
+  check is deferred instead: `StreamTransport.bindOutput` runs it before the first send to that destination and
+  again before each later send until it passes, then never again for that destination (a destination at a time, not
+  per send). A 406 then fails that send with TL0080 naming the destination, so the publication stays incomplete; a
+  send is never confirmed and then dropped. A Kafka binder that raises directly (`binding-retry-interval=0`) is
+  discarded and bound again by the next send.
+- **Bound on waiting.** Topolith adds no wait of its own: the checks run once, right after binding, bounded by the
+  binder's own timeouts (`spring.rabbitmq.connection-timeout` and channel RPC timeout; the Kafka admin client's
+  `default.api.timeout.ms` times the provisioner's fixed metadata retries).
+
+Rationale: one loud diagnostic whichever adapter an adopter chooses, and a publisher's availability not coupled to
+the broker's at startup, which the durable registry already makes safe.
+Alternatives: documenting the limit (silent loss stays); forcing `binding-retry-interval=0` (overrides an adopter
+setting and still misses the RabbitMQ provisioner's logged declarations); failing a publisher on an unreachable
+broker (couples publisher availability to the broker, unlike the native adapters).
+Source: M11 gate, 2026-12-03; owner. AC-EVT-39.

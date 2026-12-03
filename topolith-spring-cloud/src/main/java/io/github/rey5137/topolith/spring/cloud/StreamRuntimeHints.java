@@ -22,6 +22,8 @@ final class StreamRuntimeHints implements RuntimeHintsRegistrar {
         for (String type : new String[] {
                 "org.springframework.cloud.stream.binder.rabbit.properties.RabbitProducerProperties",
                 "org.springframework.cloud.stream.binder.rabbit.properties.RabbitConsumerProperties",
+                // D-206: RabbitBindingCheck reads the binder's connection factory.
+                "org.springframework.cloud.stream.binder.rabbit.RabbitMessageChannelBinder",
                 "org.springframework.integration.amqp.outbound.AmqpOutboundEndpoint",
                 "org.springframework.amqp.rabbit.core.RabbitTemplate",
                 "org.springframework.amqp.rabbit.connection.CachingConnectionFactory"}) {

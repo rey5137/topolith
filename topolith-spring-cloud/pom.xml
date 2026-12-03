@@ -45,6 +45,12 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <!-- D-206: verifies Rabbit binder bindings; loaded only when the Rabbit binder is selected. -->
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-events</artifactId>
             <version>${project.version}</version>

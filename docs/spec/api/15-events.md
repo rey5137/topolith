@@ -163,7 +163,9 @@ D-191 captures payload and context on the publishing thread in the envelope publ
 The Cloud Stream adapter supports the Kafka and RabbitMQ binders, plus the test binder. Other binders fail startup
 before creating Topolith bindings: TL0077 for inbound and TL0080 for outbound preparation (D-198, D-199).
 TL0080 names the publisher module, destination, binder and corrective action, including enabling correlated
-publisher confirms for RabbitMQ.
+publisher confirms for RabbitMQ. After binding, Topolith verifies each Cloud Stream binding (D-206): a failed or
+mis-declared consumer binding is TL0077, and a publisher's TL0080 also covers a broker that rejects its exchange or
+credentials; a publisher whose broker is unreachable starts and its sends fail until it is reachable.
 
 A crossing without a transport on either side fails startup with TL0072, naming the publisher, listener and missing
 transport. This includes loopback, using the same diagnostic as an external crossing (D-120, D-182).
@@ -329,16 +331,21 @@ externalized-event and transport report and the listener-side warning are specif
   types on one group (D-202), a backlog of both waiting across a restart is delivered, closing while both are
   published loses no record, a second batch overlapping an open group is rejected, and a failed start releases the
   groups it registered; the Kafka test also shows a failed container start stops the container already started.
-- AC-EVT-39 (M11 gate; D-200, D-205): The native and Cloud Stream adapters of one broker family deliver to each
+- AC-EVT-39 (M11 gate; D-200, D-205, D-206): The native and Cloud Stream adapters of one broker family deliver to each
   other in both directions, each asserting the event type, publisher module and D-90 context. AMQP: both adapters
   declare the same durable fanout exchange, so either may declare it first; a native listener and a Cloud Stream
   listener of one subscription consume one shared `<destination>.<group>` queue and each event is delivered once.
   Kafka: both use the same topic, UTF-8 JSON payload, `topolith-*` header bytes and consumer group id. An exchange of
   another type under the destination's name fails the native adapter's `subscribe` with TL0077 naming the
-  destination, group and broker cause, and its send with a failure naming the destination. A Cloud Stream Kafka
-  `subscribe` failure that the binder raises becomes the same TL0077; Cloud Stream's own background binding retry and
-  RabbitMQ binder's logged declaration failures do not surface (D-205). Covered by
-  `CloudStreamCrossAdapterTest.ac_evt_39_*`, `AmqpAdapterTest.ac_evt_39_*` and
+  destination, group and broker cause, and its send with a failure naming the destination. Cloud Stream bindings are
+  verified after binding (D-206): a RabbitMQ listener host against a topic exchange, with auto-startup on or off, or
+  with its broker down, and a Kafka listener host with an unreachable broker under the default background
+  `binding-retry-interval` fail startup with TL0077 naming destination, group and cause; a RabbitMQ publisher host
+  against a topic exchange or with refused credentials fails with TL0080 naming the destination. A publisher host
+  whose broker is unreachable starts: its sends fail and the publication stays incomplete; on RabbitMQ, once the broker
+  is reachable a resubmission is delivered through the durable fanout, and the deferred exchange check fails each send
+  against a topic exchange with TL0080. Covered by `CloudStreamCrossAdapterTest.ac_evt_39_*`,
+  `CloudStreamRabbitBinderTest.ac_evt_39_*`, `AmqpAdapterTest.ac_evt_39_*`, `StreamBinderPolicyTest.ac_evt_39_*` and
   `StreamBinderPolicyTest.ac_evt_36_rabbit_durable_group_*`.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener

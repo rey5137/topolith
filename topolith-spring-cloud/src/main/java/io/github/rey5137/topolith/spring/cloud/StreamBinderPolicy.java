@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.cloud;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -82,6 +83,74 @@ final class StreamBinderPolicy {
         return false;
     }
 
+    /**
+     * D-206: Topolith's consumer binding is bound, its broker objects are as declared and it is running. Cloud Stream
+     * hides a failed binding behind its background retry and the Rabbit binder only logs failed declarations.
+     */
+    static void verifyConsumer(BindingService bindings, String binding, Collection<? extends Binding<?>> bound,
+            boolean autoStartup, boolean rabbit, String destination, String group) {
+        bound.forEach(each -> requireBound(each, "consumer"));
+        if (rabbit) {
+            var binder = bindings.createBinderWrapper(null, binding, MessageChannel.class).binder();
+            RabbitBindingCheck.consumer(binder, destination, group);
+        }
+        if (!autoStartup) { return; }
+        for (var each : bound) {
+            if (!each.isRunning()) { throw new IllegalStateException("the consumer binding is not running"); }
+        }
+    }
+
+    /**
+     * D-206: Topolith's producer binding is bound rather than left to Cloud Stream's background retry. A Kafka binding
+     * that failed only because the broker is unreachable stays in that retry ({@link Unreachable}); any other failure,
+     * and every failed Rabbit binding (its binder defers broker declarations instead of failing), fails closed.
+     * The retry keeps only the cause's message: a missing one is the Kafka provisioner's own operation timeout, a bare
+     * {@code java.util.concurrent.TimeoutException}.
+     */
+    static void verifyProducer(Binding<?> output, boolean rabbit) {
+        if (!rabbit && output instanceof BindingService.LateBinding<?> late && (late.getError() == null
+                || CONNECTIVITY.stream().anyMatch(late.getError()::contains))) {
+            throw new Unreachable("the binder retries the producer binding in the background: " + late.getError());
+        }
+        requireBound(output, "producer");
+    }
+
+    /** D-206: the Rabbit producer's exchange is the durable fanout D-200 declares, checked through its own template. */
+    static void verifyRabbitProducer(Binding<?> output, String destination) {
+        RabbitBindingCheck.producer(PropertyAccessorFactory.forBeanPropertyAccess(endpoint(output, destination))
+                .getPropertyValue("rabbitTemplate"), destination);
+    }
+
+    /**
+     * D-206: the broker cannot be reached at all (refused, unknown host, connect or channel timeout, Kafka metadata
+     * timeout), as opposed to a broker that rejects Topolith's declarations or credentials.
+     */
+    static boolean unreachable(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof Unreachable || CONNECTIVITY.contains(cause.getClass().getName())) { return true; }
+        }
+        return false;
+    }
+
+    /** Matched by name, so neither broker client becomes a mandatory dependency (no class is loaded). */
+    private static final java.util.List<String> CONNECTIVITY = java.util.List.of("java.net.ConnectException",
+            "java.net.UnknownHostException", "java.net.NoRouteToHostException", "java.net.SocketTimeoutException",
+            "java.util.concurrent.TimeoutException", "org.springframework.amqp.AmqpTimeoutException",
+            "org.apache.kafka.common.errors.TimeoutException", "org.apache.kafka.common.errors.DisconnectException",
+            "org.apache.kafka.common.errors.NetworkException");
+
+    /** D-206: a publisher whose broker is unreachable starts; its sends fail until the binding is in place. */
+    static final class Unreachable extends IllegalStateException {
+        Unreachable(String message) { super(message); }
+    }
+
+    private static void requireBound(Binding<?> binding, String side) {
+        if (binding instanceof BindingService.LateBinding<?> late) {
+            throw new IllegalStateException("the binder failed the " + side
+                    + " binding and would only retry it in the background: " + late.getError());
+        }
+    }
+
     /** The native AMQP adapter's exchange: a durable fanout, so both adapters declare the same one (D-200). */
     private static void fanout(BeanWrapper settings) {
         settings.setPropertyValue("exchangeType", "fanout");
@@ -90,13 +159,16 @@ final class StreamBinderPolicy {
     }
 
     static void customizeBinding(Binding<?> binding, String destination, Duration timeout) {
+        customizeProducer((MessageHandler) endpoint(binding, destination), destination, timeout);
+    }
+
+    private static Object endpoint(Binding<?> binding, String destination) {
         var method = ReflectionUtils.findMethod(binding.getClass(), "getEndpoint");
         if (method == null) {
             throw new UnsupportedOperationException("Rabbit output has no endpoint: " + destination);
         }
         ReflectionUtils.makeAccessible(method);
-        var endpoint = ReflectionUtils.invokeMethod(method, binding);
-        customizeProducer((MessageHandler) endpoint, destination, timeout);
+        return ReflectionUtils.invokeMethod(method, binding);
     }
 
     static void customizeProducer(MessageHandler handler, String destination, Duration timeout) {

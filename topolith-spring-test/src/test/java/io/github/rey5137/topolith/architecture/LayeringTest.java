@@ -44,7 +44,9 @@ class LayeringTest {
             .resideInAPackage("org.springframework.modulith..").allowEmptyShould(true);
     private static final ArchRule KAFKA_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".events..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework.kafka..").allowEmptyShould(true);
-    private static final ArchRule AMQP_ONLY = noClasses().that().resideOutsideOfPackage(BASE + ".events..")
+    // D-207: the Cloud Stream module's Rabbit binder check also uses spring-amqp, loaded only with that binder.
+    private static final ArchRule AMQP_ONLY = noClasses().that()
+            .resideOutsideOfPackages(BASE + ".events..", BASE + ".spring.cloud..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework.amqp..").allowEmptyShould(true);
     // D-109 / R-BUILD-02: the internal seam is shared by Spring integrations, including optional event adapters.
     private static final ArchRule INTERNAL_SEAM = noClasses().that().resideOutsideOfPackages(
@@ -194,8 +196,13 @@ class LayeringTest {
             String packageName = BASE + "." + module + ".badevents";
             assertViolation(MODULITH_ONLY, packageName, "BadEvents");
             assertViolation(KAFKA_ONLY, packageName, "BadEvents");
-            assertViolation(AMQP_ONLY, packageName, "BadEvents");
+            if (module.equals("spring.boot")) { assertViolation(AMQP_ONLY, packageName, "BadEvents"); }
         }
+        // D-207: spring.cloud may use spring-amqp, so its fixture passes the AMQP rule.
+        JavaClasses cloud = fixture(BASE + ".spring.cloud.badevents");
+        assertTrue(noClasses().should().dependOnClassesThat().resideInAPackage("org.springframework.amqp..")
+                .evaluate(cloud).hasViolation());
+        assertFalse(AMQP_ONLY.evaluate(cloud).hasViolation());
     }
 
     @Test void ac_build_27_rejects_unguarded_event_configurations() {

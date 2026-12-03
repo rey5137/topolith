@@ -60,7 +60,7 @@ start Kafka as shown in [Getting started](guide/getting-started.md#5-running-mon
 and send a demonstration token:
 
 ```bash
-java -jar samples/hosts/gateway/target/sample-gateway-0.1.0-SNAPSHOT.jar
+java -jar samples/hosts/gateway/target/sample-gateway-<version>.jar   # the jar built in that target/ directory
 curl -H 'Authorization: Bearer sample-client-token' http://localhost:8080/api/mobile/user/token
 curl -H 'Authorization: Bearer sample-client-token' http://localhost:8080/api/partner/user/token
 curl http://localhost:8080/actuator/topolith

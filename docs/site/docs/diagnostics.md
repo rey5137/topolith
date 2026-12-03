@@ -105,7 +105,7 @@ keeps running.
 
 | Code | Meaning | Severity | Fix |
 |---|---|---|---|
-| `TL0010` | A refreshed mode, URL/service-id wiring change or loopback client setting (including `remote.retry.*` and `remote.circuit-breaker.*`) needs a restart, as does an external module's retry or circuit breaker turned on by a refresh while Spring Cloud's global HTTP-service breaker is applied (D-106). | warning | Restart the host. The running topology is unchanged until then. |
+| `TL0010` | A refreshed mode, URL/service-id wiring change or loopback client setting (including `remote.retry.*` and `remote.circuit-breaker.*`) needs a restart, as does an external module's retry or circuit breaker turned on by a refresh while Spring Cloud's global HTTP-service breaker is applied. | warning | Restart the host. The running topology is unchanged until then. |
 | `TL0011` | Refreshed endpoint, retry or circuit-breaker settings are invalid or the client rebuild failed. | warning | Correct the settings. The old client, retry policy and circuit breaker keep serving. |
 | `TL0014` | Cloud context classes are present without Topolith refresh integration. | warning | Add `topolith-spring-cloud` if you want refresh handling. |
 | `TL0015` | The remote module handshake is unavailable, inaccessible or unreadable. | warning | Check the remote provider and its exposure. The host stays ready. |
@@ -119,16 +119,16 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 
 | Code | Meaning | Severity | Fix |
 |---|---|---|---|
-| `TL0068` | Misplaced or non-final `@TopolithEvent` (D-175, D-204) | failure | Declare a record or final class in its publisher API. |
-| `TL0069` | Listener on an undeclared module's event (D-175) | failure | Declare the publisher dependency. |
-| `TL0070` | Published event value does not round-trip as JSON; raised in a Spring TestContext (D-175, D-183, D-189) | failure | Use JSON values that round-trip unchanged. |
-| `TL0071` | Cross-module listener lacks after-commit async (D-176) | failure | Use an after-commit async listener. |
-| `TL0072` | Crossing event lacks transport (D-120, D-182) | failure | Configure an event transport. |
-| `TL0073` | Several transports without explicit selection (D-178) | failure | Select topolith.events.transport explicitly. |
-| `TL0074` | Host with a selected transport lacks durable delivery: an internal publisher without a registry-backed externalizer, or a subscription without a persistent registry (D-179, D-203) | failure | Add `topolith-events` and Spring Modulith with a persistent registry, such as `spring-modulith-starter-jdbc`. |
-| `TL0075` | Host externalization configuration replaces Topolith's (D-179) | failure | Compose Topolith’s externalization configuration. |
-| `TL0076` | Invalid in-memory transport use (D-182) | failure | Use in-memory only in tests without external crossings. |
-| `TL0077` | Subscribed event has no inbound (D-182) | failure | Choose an inbound-capable transport. |
-| `TL0078` | The publisher's host does not externalize a listened event, or uses another broker per destination or destination (D-181, D-200) | warning | Align publisher destination and broker with the listener. |
-| `TL0079` | Event subscription needs a nonblank spring.application.name (D-193) | failure | Set spring.application.name. |
-| `TL0080` | Event transport cannot prepare its outbound destination (D-199) | failure | Check broker connectivity and destination configuration. |
+| `TL0068` | Misplaced or non-final `@TopolithEvent` | failure | Declare a record or final class in its publisher API. |
+| `TL0069` | Listener on an undeclared module's event | failure | Declare the publisher dependency. |
+| `TL0070` | Published event value does not round-trip as JSON; raised in a Spring TestContext | failure | Use JSON values that round-trip unchanged. |
+| `TL0071` | Cross-module listener lacks after-commit async | failure | Use an after-commit async listener. |
+| `TL0072` | Crossing event lacks transport | failure | Configure an event transport. |
+| `TL0073` | Several transports without explicit selection | failure | Select topolith.events.transport explicitly. |
+| `TL0074` | Host with a selected transport lacks durable delivery: an internal publisher without a registry-backed externalizer, or a subscription without a persistent registry | failure | Add `topolith-events` and Spring Modulith with a persistent registry, such as `spring-modulith-starter-jdbc`. |
+| `TL0075` | Host externalization configuration replaces Topolith's | failure | Compose Topolith’s externalization configuration. |
+| `TL0076` | Invalid in-memory transport use | failure | Use in-memory only in tests without external crossings. |
+| `TL0077` | Subscribed event has no inbound | failure | Choose an inbound-capable transport. |
+| `TL0078` | The publisher's host does not externalize a listened event, or uses another broker per destination or destination | warning | Align publisher destination and broker with the listener. |
+| `TL0079` | Event subscription needs a nonblank spring.application.name | failure | Set spring.application.name. |
+| `TL0080` | Event transport cannot prepare its outbound destination | failure | Check broker connectivity and destination configuration. |

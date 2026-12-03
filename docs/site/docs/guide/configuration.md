@@ -39,8 +39,8 @@ These terms are used in descriptors, configuration, diagnostics and the actuator
   `spring-boot-starter-restclient` on the host classpath (`TL0026`). On an `EnvironmentChangeEvent` (with
   `topolith-spring-cloud`), a mode change logs warning `TL0010` naming the running and requested modes and marks
   `restartPending` (`mode`) on the actuator endpoint without altering the running topology.
-- **`topolith.standalone`:** Names the single module id that a standalone `*-service`
-  defaults to `internal`. Exempts that module from host scan overlap (`TL0018`) and default-candidate infrastructure
+- **`topolith.standalone`:** Names the single module a standalone `*-service` runs; that module defaults to `internal`. Exempts that module from host scan overlap (`TL0018`) and
+  default-candidate infrastructure
   bean checks (`TL0019`). Fails with `TL0025` if any other module with a module descriptor is `internal`. Refreshing
   `topolith.standalone` re-evaluates requested modes, logs `TL0010` on any difference and marks `restartPending`.
 - **`topolith.modules.<id>.remote.url` and `topolith.modules.<id>.remote.service-id`:** Every

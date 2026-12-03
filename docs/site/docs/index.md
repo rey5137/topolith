@@ -6,6 +6,8 @@ Topolith lets a Spring Boot business module run **in-process**, **remote** or **
 configuration, without changing the module's code. The same `user` and `payment` modules can ship as one modular
 monolith, as separate services, or anything in between, and move between those shapes over time.
 
+A host's `application.yml`:
+
 ```text
 topolith:
   modules:
@@ -15,6 +17,24 @@ topolith:
       mode: external
       remote:
         url: http://payment-service:8081
+```
+
+## Install
+
+Import the BOM, then add the artifacts you need (see [Getting started](guide/getting-started.md)):
+
+```text
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-bom</artifactId>
+            <version>0.1.0</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
 ```
 
 ## What you get
@@ -41,6 +61,9 @@ topolith:
 | `topolith-spring-cloud` | Optional. Service-id discovery with Spring Cloud LoadBalancer and live refresh of external endpoints. |
 | `topolith-processor` | The annotation processor that generates module descriptors from `@TopolithModule`. |
 | `topolith-spring-test` | `@TopolithModuleMode`, `@TopolithMock`, the mock server, `TopolithArchitecture` and `TopolithBaseline`. |
+| `topolith-events` | Optional. Cross-module events over Spring Modulith's persistent registry with Kafka or AMQP. Add it when modules publish `@TopolithEvent`s across hosts. |
+| `topolith-spring-cloud-gateway` | Optional. Gateway audiences on a servlet Spring Cloud Gateway host. Add it to serve a module's audience to outside clients. |
+| `topolith-maven-plugin` | Optional. The `topolith:verify` goal that checks descriptors against compiled code. Add it to a module build you want verified. |
 
 ## Where next
 
@@ -49,4 +72,5 @@ topolith:
 - Adopting an existing service? Follow the [legacy adoption checklist](guide/legacy-adoption.md).
 - Looking up a property or an error code? See the [configuration reference](guide/configuration.md) and the
   [diagnostic codes](diagnostics.md).
-- Topolith is pre-1.0: read [API stability](stability.md).
+- Something failing at startup? See [Troubleshooting](guide/troubleshooting.md).
+- Topolith is pre-1.0 and 0.1.0 is released on Maven Central; read [API stability](stability.md).

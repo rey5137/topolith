@@ -1,9 +1,12 @@
 # Legacy Service Adoption Checklist
 
 This checklist covers the seven steps for refactoring an existing one-service-per-repo Spring Boot
-application into a Topolith module that can run as its own standalone service or bundled inside a composed host. Before step 7, or whenever a service is not ready to bundle in-JVM, other hosts consume it as `external`
-from day one (it only needs to publish `<id>-api`, or consumers write a client). In 0.1 the refactor is manual; a
-`topolith-maven-plugin` `adopt` goal mentioned in RFC 0001 §4.3 is planned for a later release.
+application into a Topolith module that can run as its own standalone service or bundled inside a composed host.
+
+Before step 7, or whenever a service is not ready to bundle in-JVM, other hosts consume it as `external` from day one
+(it only needs to publish `<id>-api`, or consumers write a client).
+
+The refactor is manual in 0.1.0; an `adopt` goal is planned (see the [roadmap](../roadmap.md)).
 
 ## 1. Split into a library JAR and a thin `main`
 
@@ -86,8 +89,8 @@ public class PaymentProperties {
 
 - **What to change:** Move the module's Flyway (or Liquibase) scripts out of `db/migration` into
   `classpath:db/modules/<id>` so each internal module runs its own migrations with its own tracking table after the
-  host's migrations and those of required modules. Note: D-32 replaces RFC 0001 §4.3's original
-  `db/migration/<id>` with `db/modules/<id>` because Flyway's recursive scan would otherwise run `none` modules' scripts.
+  host's migrations and those of required modules. Do not use `db/migration/<id>`: Flyway's recursive scan
+  would run `none` modules' scripts.
 - **How to check:** Any module migration that would not run exactly once (missing runner or `DataSource`, both tools
   present, or a host migration location reaching `db/modules/<id>`) fails startup with `TL0020`. A `none` or `external`
   module runs no migrations and creates no tables.

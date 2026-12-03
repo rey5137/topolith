@@ -59,4 +59,4 @@ fails with `TL0031` (persistence beans fail with `TL0019`).
 ## Planned
 
 An optional bridge to Spring Modulith's verification and data-ownership checks are on the [roadmap](roadmap.md); they
-are not in 0.1.
+are not in 0.1.0; see the [roadmap](roadmap.md) for what is planned.

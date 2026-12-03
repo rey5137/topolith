@@ -63,7 +63,7 @@ The externalizing payment-service uses Spring Modulith's JDBC Event Publication 
 (`spring-modulith-starter-jdbc`), with schema initialization enabled. Its sample datasource is H2 in memory; use a
 persistent datasource in a deployment that must recover outstanding publications after a process restart.
 Every host with a selected transport needs durable delivery, whatever the transport, including Cloud Stream and a
-custom `EventTransport` (D-203). A host with an internal publisher needs `topolith-events` and a persistent registry,
+custom `EventTransport`. A host with an internal publisher needs `topolith-events` and a persistent registry,
 so a failed send is resubmitted. A host with a subscription, including a listener-only host such as user-service,
 needs the persistent registry too: the inbound republication is recorded, so a failed after-commit listener runs
 again after the broker has acknowledged the message. Otherwise startup fails with TL0074. Configure async execution
@@ -73,12 +73,12 @@ A custom `EventTransport` receives every inbound subscription of the host in one
 must start consuming only inside that call and return one handle whose close stops consuming before it releases the
 callbacks. Then several event types can share one destination or consumer group without losing a waiting backlog.
 
-The Kafka and AMQP adapters interoperate with Cloud Stream's Kafka and RabbitMQ binders (D-205), so replicas of one
+The Kafka and AMQP adapters interoperate with Cloud Stream's Kafka and RabbitMQ binders, so replicas of one
 host may run either during a rolling switch. On RabbitMQ every destination is a durable fanout exchange and a
 subscription is the durable queue `<destination>.<application>.<module>`, which both adapters declare identically.
 Kafka uses the topic and the consumer group `<application>.<module>` in both. An exchange of another type under a
 destination's name fails the native adapter's startup with TL0077 and a broker 406. With Cloud Stream, Topolith checks
-each binding after the binder creates it, rather than relying on the binder's logs or its background retry (D-206): a
+each binding after the binder creates it, rather than relying on the binder's logs or its background retry: a
 listener whose binding fails, or whose exchange or queue is not what Topolith declares, fails startup with TL0077, and
 a publisher whose broker rejects its exchange or credentials fails with TL0080. An exchange that an earlier Cloud
 Stream run declared as a topic exchange (the binder default) must be deleted before the host starts. A publisher whose

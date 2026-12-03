@@ -1,5 +1,7 @@
 # External mode
 
+Read this when a module runs in another service and this host must call it over HTTP.
+
 In `external` mode a host calls a module through an HTTP client generated from the module's contract, and imports
 nothing of its implementation.
 

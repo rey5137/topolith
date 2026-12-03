@@ -1,31 +1,32 @@
 # Roadmap
 
-## What 0.1 ships
+## Released: 0.1.0
 
-- Modules: core, Spring Boot, optional Spring Cloud, the annotation processor, Spring test support and the BOM.
-- Modes `internal`, `external`, `loopback` and `none` with inclusion-based activation and persistence isolation.
-- External mode with a fixed `url` or a `service-id`, mandatory timeouts, ProblemDetail errors and live endpoint
-  refresh.
-- Startup validation with `TLnnnn` diagnostics, module handshake readiness warnings and the `topolith` actuator endpoint.
-- Descriptor-driven ArchUnit rules, a frozen baseline and the startup ownership check.
-- Parity through loopback HTTP, a by-value test proxy, latency and fault injection, and a mode matrix.
-- Call observations, MDC and tenant propagation, outgoing authentication and token relay.
-- Declared idempotency and per-group retry and circuit breakers.
-- Hardening for contract routes, persistence registration, migrations, HTTP errors and packaged applications.
-- The transaction boundary for internal contract calls.
-- [AOT and native build support](native.md), recorded topology, generated listed sets and runtime hints.
-- Mode-aware events: `@TopolithEvent`, publication/listener descriptors, transport placement validation,
-  Spring Modulith with Kafka/AMQP and a persistent registry, Cloud Stream, and the payment-to-user sample.
-- The `topolith:verify` Maven goal for checking descriptors against compiled declarations and bytecode.
-- A reference adopter in `samples/` whose monolith, hybrid and `none` hosts pass the same payment tests.
+Version 0.1.0 is on Maven Central. It ships:
+
+- **Four modes** (`internal`, `external`, `loopback`, `none`) chosen per host, with modules that are not `internal`
+  contributing nothing, including their data.
+- **Calls between modules** over HTTP with a fixed URL or service id, mandatory timeouts, declared exceptions that
+  cross the wire, retry and circuit breaker, and live endpoint refresh.
+- **Fail-fast startup** with `TLnnnn` diagnostics, plus readiness warnings and the `topolith` actuator endpoint.
+- **Boundary checks:** ArchUnit rules from the descriptors, a frozen baseline for legacy code and a startup check.
+- **Parity tools:** a loopback mode, a by-value test proxy, latency and fault injection, and a mode matrix.
+- **Call context:** MDC and tenant propagation, outgoing authentication and token relay.
+- **Events:** `@TopolithEvent` with Kafka or AMQP transports and a persistent registry, Cloud Stream and an
+  in-memory test transport (see [Events](events.md)).
+- **Gateway audiences** on a servlet Spring Cloud Gateway host (see [Gateway audiences](audiences.md)).
+- **AOT and native builds** ([guide](native.md)) and the `topolith:verify` Maven goal.
+- **Samples:** a reference app whose monolith, hybrid and `none` hosts pass the same payment tests.
 
 ## What comes after
 
+Plans are ordered, not dated; release numbers are provisional. No scope is fixed yet for 0.2 and 0.3.
+
 | Release | Scope |
 |---|---|
-| 0.4 | Topology as configuration (`topology.yml`) and an extraction report that shows what would break if a module were split out, and Helm and Kubernetes generation. |
-| 0.5 | Legacy adoption tooling: an adopt goal for the checklist, per-module configuration files and data-ownership checks. |
-| Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups and a Backstage catalog export and a Consul registrar SPI. |
+| 0.4 | Topology as configuration (`topology.yml`), an extraction report that shows what would break if a module were split out, and Helm and Kubernetes generation. |
+| 0.5 | Legacy adoption tooling: an `adopt` goal for the [checklist](guide/legacy-adoption.md), per-module configuration files and data-ownership checks. |
+| Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups, a Backstage catalog export and a Consul registrar SPI. |
 
 ## Native exceptions and restrictions
 
@@ -44,13 +45,9 @@ see the [build guide](native.md) for the commands and restrictions.
 
 ## Tested environments
 
-Tests start the packaged monolith JAR and its extracted layout, and exercise split Gradle-style class and resource
-directories and a restart-style child class loader. A real Gradle build, WAR packaging, a DevTools restart loader and
-AspectJ load-time weaving are deferred. JVM AOT and native payment contract jobs are configured separately. Native
-execution is validated in CI. With a hand-written Gradle descriptor in resources,
-startup scans no module classes; ArchUnit still checks the build. Deferred integration fixtures also include MyBatis
-registration failures, real persistence types in contract checks, resilience adapter failures and refresh without
-Spring Cloud Commons, bulkhead validation, conflicting relaxed module IDs, client customizer ordering and nested tests.
+Maven is the tested build, on a plain JVM and in the packaged monolith JAR. A real Gradle build, WAR packaging, a
+DevTools restart loader and AspectJ load-time weaving are not tested yet. A hand-written descriptor in a Gradle
+resources directory is not scanned at startup, although ArchUnit still checks the build.
 
 ## Not planned
 

@@ -10,8 +10,10 @@ import java.util.function.Consumer;
 
 import io.github.rey5137.topolith.spring.boot.EventTransport;
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle.ActivationFailure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.ImmediateRequeueAmqpException;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.BindingBuilder;
@@ -40,7 +42,9 @@ public class TopolithAmqpAutoConfiguration {
         private static final Logger LOG = LoggerFactory.getLogger(AmqpTransport.class);
         private final RabbitTemplate template;
         private final RabbitAdmin admin;
-        private final Map<String, Group> groups = new java.util.HashMap<>();
+        private final Map<GroupKey, Group> groups = new java.util.HashMap<>();
+
+        private record GroupKey(String destination, String consumerGroup) { }
 
         AmqpTransport(RabbitTemplate template) {
             this.template = template;
@@ -49,7 +53,11 @@ public class TopolithAmqpAutoConfiguration {
 
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             try {
-                admin.declareExchange(new FanoutExchange(destination));
+                try { admin.declareExchange(new FanoutExchange(destination)); }
+                catch (AmqpException failure) {
+                    throw new IllegalStateException("Cannot declare AMQP fanout exchange for destination "
+                            + destination + ": " + brokerCause(failure), failure);
+                }
                 var properties = new MessageProperties();
                 properties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
                 properties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
@@ -70,28 +78,38 @@ public class TopolithAmqpAutoConfiguration {
         @Override public String broker(String destination) { return "amqp"; }
         @Override public boolean supportsInbound() { return true; }
 
-        /** D-202: declares every queue and registers every callback before the first container starts. */
+        /**
+         * D-202: declares every queue and registers every callback before the first container starts. D-205: the
+         * queue is {@code <destination>.<group>}, Cloud Stream's name, so both adapters share it.
+         */
         @Override public synchronized AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
             var handle = new Handle();
             for (var entry : subscriptions.entrySet()) {
                 var subscription = entry.getKey();
-                String name = subscription.consumerGroup();
-                if (groups.containsKey(name)) {
+                var key = new GroupKey(subscription.destination(), subscription.consumerGroup());
+                if (groups.containsKey(key)) {
                     throw new IllegalStateException("Duplicate AMQP subscription for " + subscription);
                 }
-                Group group = handle.groups.computeIfAbsent(name, ignored -> new Group(name, handle));
+                Group group = handle.groups.computeIfAbsent(key, ignored -> new Group(key, subscription, handle));
                 if (group.callbacks.putIfAbsent(subscription.eventType(), entry.getValue()) != null) {
                     throw new IllegalStateException("Duplicate AMQP subscription for " + subscription);
                 }
             }
             groups.putAll(handle.groups);
             try {
-                for (var subscription : subscriptions.keySet()) {
-                    var exchange = new FanoutExchange(subscription.destination());
-                    var queue = new Queue(subscription.consumerGroup(), true);
-                    admin.declareExchange(exchange);
-                    admin.declareQueue(queue);
-                    admin.declareBinding(BindingBuilder.bind(queue).to(exchange));
+                for (var group : handle.groups.values()) {
+                    var exchange = new FanoutExchange(group.key.destination());
+                    var queue = new Queue(group.queue, true);
+                    try {
+                        admin.declareExchange(exchange);
+                        admin.declareQueue(queue);
+                        admin.declareBinding(BindingBuilder.bind(queue).to(exchange));
+                    } catch (AmqpException failure) {
+                        // An exchange of another type under the same name is a broker 406 (PRECONDITION_FAILED).
+                        throw new ActivationFailure(group.subscription, new UnsupportedOperationException(
+                                "cannot declare AMQP fanout exchange, queue or binding: " + brokerCause(failure),
+                                failure));
+                    }
                 }
                 handle.groups.values().forEach(group -> group.container.start());
             } catch (RuntimeException failure) {
@@ -102,8 +120,14 @@ public class TopolithAmqpAutoConfiguration {
             return handle;
         }
 
+        private static String brokerCause(Throwable failure) {
+            var cause = failure;
+            while (cause.getCause() != null && cause.getCause() != cause) { cause = cause.getCause(); }
+            return cause.getMessage() == null ? cause.getClass().getName() : cause.getMessage();
+        }
+
         private final class Handle implements AutoCloseable {
-            final Map<String, Group> groups = new LinkedHashMap<>();
+            final Map<GroupKey, Group> groups = new LinkedHashMap<>();
             final AtomicBoolean closing = new AtomicBoolean();
 
             /** Stops every container before releasing callbacks; a message seen while closing is requeued. */
@@ -124,9 +148,15 @@ public class TopolithAmqpAutoConfiguration {
 
         private final class Group {
             private final Map<String, Consumer<Envelope>> callbacks = new java.util.concurrent.ConcurrentHashMap<>();
+            private final GroupKey key;
+            private final Subscription subscription;
+            private final String queue;
             private final SimpleMessageListenerContainer container;
 
-            Group(String queue, Handle handle) {
+            Group(GroupKey key, Subscription subscription, Handle handle) {
+                this.key = key;
+                this.subscription = subscription;
+                this.queue = key.destination() + "." + key.consumerGroup();
                 container = new SimpleMessageListenerContainer(template.getConnectionFactory());
                 container.setQueueNames(queue);
                 container.setAcknowledgeMode(AcknowledgeMode.AUTO);
@@ -138,7 +168,7 @@ public class TopolithAmqpAutoConfiguration {
                     if (handle.closing.get()) { throw new IllegalStateException("Event subscriptions are closed"); }
                     Map<String, String> headers = new LinkedHashMap<>();
                     message.getMessageProperties().getHeaders()
-                            .forEach((key, value) -> headers.put(key, value.toString()));
+                            .forEach((name, value) -> headers.put(name, value.toString()));
                     var envelope = EnvelopeHeaders.decode(
                             new String(message.getBody(), StandardCharsets.UTF_8), headers);
                     var callback = callbacks.get(envelope.eventType());

@@ -65,10 +65,10 @@ class CloudStreamRabbitBinderTest {
         String destination = "orders-" + UUID.randomUUID();
         var queue = org.springframework.amqp.core.QueueBuilder.durable(destination + ".observer")
                 .maxLength(1).overflow(org.springframework.amqp.core.QueueBuilder.Overflow.rejectPublish).build();
-        var exchange = ExchangeBuilder.topicExchange(destination).durable(true).build();
+        var exchange = ExchangeBuilder.fanoutExchange(destination).durable(true).build();
         admin.declareExchange(exchange);
         admin.declareQueue(queue);
-        admin.declareBinding(BindingBuilder.bind(queue).to(exchange).with("#").noargs());
+        admin.declareBinding(BindingBuilder.bind(queue).to(exchange).with("").noargs());
         template.convertAndSend(destination, "", "full");
         CloudStreamHost.rabbitRunner("internal", "none", properties(destination)).run(context -> {
             assertThat(context).hasNotFailed();
@@ -123,9 +123,9 @@ class CloudStreamRabbitBinderTest {
                     assertThat(org.springframework.test.util.ReflectionTestUtils.getField(endpoint.get(),
                             "waitForConfirmTimeout")).isEqualTo(Duration.ofSeconds(30));
                     var queue = new Queue(destination + ".observer", true);
-                    var exchange = ExchangeBuilder.topicExchange(destination).durable(true).build();
+                    var exchange = ExchangeBuilder.fanoutExchange(destination).durable(true).build();
                     admin.declareQueue(queue);
-                    admin.declareBinding(BindingBuilder.bind(queue).to(exchange).with("host.route").noargs());
+                    admin.declareBinding(BindingBuilder.bind(queue).to(exchange).with("").noargs());
                     new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
                             .executeWithoutResult(status -> context.publishEvent(new OrderPlaced("customized")));
                     assertThat(template.receive(queue.getName(), 10_000)).isNotNull();

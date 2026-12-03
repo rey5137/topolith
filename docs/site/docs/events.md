@@ -73,6 +73,16 @@ A custom `EventTransport` receives every inbound subscription of the host in one
 must start consuming only inside that call and return one handle whose close stops consuming before it releases the
 callbacks. Then several event types can share one destination or consumer group without losing a waiting backlog.
 
+The Kafka and AMQP adapters interoperate with Cloud Stream's Kafka and RabbitMQ binders (D-205), so replicas of one
+host may run either during a rolling switch. On RabbitMQ every destination is a durable fanout exchange and a
+subscription is the durable queue `<destination>.<application>.<module>`, which both adapters declare identically.
+Kafka uses the topic and the consumer group `<application>.<module>` in both. An exchange of another type under a
+destination's name fails the native adapter's startup with TL0077 and a broker 406. Cloud Stream's RabbitMQ binder only
+logs such a failure, so check the broker's logs. An exchange that an earlier Cloud Stream run declared as a topic
+exchange (the binder default) must be deleted before the host starts. Cloud Stream retries a binding that fails at
+startup in the background every 30 seconds; set `spring.cloud.stream.binding-retry-interval=0` to fail startup instead
+(Kafka reports TL0077).
+
 When several transports exist, explicitly select one with `topolith.events.transport`. A host-defined Modulith
 `EventExternalizationConfiguration` must compose Topolith's configuration through
 `TopolithEventExternalization.compose(hostConfiguration)`; replacing it fails with TL0075.

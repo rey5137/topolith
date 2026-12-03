@@ -367,20 +367,16 @@ public final class TopolithArchitecture {
                 .addAll(module.provides()));
         apis.forEach(api -> provides.computeIfAbsent(api.id(), id -> new TreeSet<>())
                 .addAll(api.provides()));
-        Map<String, String> events = new TreeMap<>();
-        ownership.modules().forEach(module -> module.publishes().forEach(name -> events.putIfAbsent(name, module.id())));
-        apis.forEach(api -> api.publishes().forEach(name -> events.putIfAbsent(name, api.id())));
+        Map<String, String> publishers = new TreeMap<>();
+        ownership.modules().forEach(module -> module.publishes().forEach(name -> publishers.putIfAbsent(name, module.id())));
+        apis.forEach(api -> api.publishes().forEach(name -> publishers.putIfAbsent(name, api.id())));
         return new ArchCondition<>("expose only value types in contracts and events") {
             @Override
-            public void check(JavaClass type, ConditionEvents violations) {
-                String publisher = events.get(type.getName());
+            public void check(JavaClass type, ConditionEvents events) {
+                String publisher = publishers.get(type.getName());
                 if (publisher != null) {
-                    checkEvent(publisher, type, violations);
+                    checkEvent(publisher, type, events);
                 }
-                checkContract(type, violations);
-            }
-
-            private void checkContract(JavaClass type, ConditionEvents events) {
                 String module = ownership.isApi(type.getPackageName()) ? ownership.owner(type.getPackageName()) : null;
                 if (module == null || !isContract(type, provides.getOrDefault(module, Set.of()))) {
                     return;

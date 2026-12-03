@@ -66,30 +66,47 @@ public class TopolithKafkaAutoConfiguration {
         @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { return true; }
 
-        @Override public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
-            var key = new GroupKey(subscription.destination(), subscription.consumerGroup());
-            var group = groups.computeIfAbsent(key, Group::new);
-            if (group.callbacks.putIfAbsent(subscription.eventType(), inbound) != null) {
-                throw new IllegalStateException("Duplicate event subscription: " + subscription);
+        /** D-202: every callback is registered before the first container starts, so no group skips a backlog. */
+        @Override public synchronized AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
+            var handle = new Handle();
+            for (var entry : subscriptions.entrySet()) {
+                var subscription = entry.getKey();
+                var key = new GroupKey(subscription.destination(), subscription.consumerGroup());
+                if (groups.containsKey(key)) {
+                    throw new IllegalStateException("Duplicate event subscription: " + subscription);
+                }
+                var group = handle.groups.computeIfAbsent(key, ignored -> new Group(key, handle));
+                if (group.callbacks.putIfAbsent(subscription.eventType(), entry.getValue()) != null) {
+                    throw new IllegalStateException("Duplicate event subscription: " + subscription);
+                }
             }
-            try { group.container.start(); }
+            groups.putAll(handle.groups);
+            try { handle.groups.values().forEach(group -> group.container.start()); }
             catch (RuntimeException failure) {
-                unsubscribe(key, subscription.eventType());
+                try { handle.close(); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
-            var closed = new AtomicBoolean();
-            return () -> {
-                if (closed.compareAndSet(false, true)) { unsubscribe(key, subscription.eventType()); }
-            };
+            return handle;
         }
 
-        private synchronized void unsubscribe(GroupKey key, String type) {
-            var group = groups.get(key);
-            if (group == null) { return; }
-            group.callbacks.remove(type);
-            if (group.callbacks.isEmpty()) {
-                groups.remove(key);
-                group.container.stop();
+        private final class Handle implements AutoCloseable {
+            final Map<GroupKey, Group> groups = new LinkedHashMap<>();
+            final AtomicBoolean closing = new AtomicBoolean();
+
+            /** Stops every container before releasing callbacks; a record seen while closing is never committed. */
+            @Override public void close() {
+                if (!closing.compareAndSet(false, true)) { return; }
+                RuntimeException failure = null;
+                for (var group : groups.values()) {
+                    try { group.container.stop(); }
+                    catch (RuntimeException problem) {
+                        if (failure == null) { failure = problem; } else { failure.addSuppressed(problem); }
+                    }
+                }
+                synchronized (KafkaTransport.this) { KafkaTransport.this.groups.values().removeAll(groups.values()); }
+                groups.values().forEach(group -> group.callbacks.clear());
+                if (failure != null) { throw failure; }
             }
         }
 
@@ -97,7 +114,7 @@ public class TopolithKafkaAutoConfiguration {
             final Map<String, Consumer<Envelope>> callbacks = new ConcurrentHashMap<>();
             final ConcurrentMessageListenerContainer<String, String> container;
 
-            Group(GroupKey key) {
+            Group(GroupKey key, Handle handle) {
                 var properties = new ContainerProperties(key.destination());
                 properties.setGroupId(key.consumerGroup());
                 properties.setAckMode(ContainerProperties.AckMode.RECORD);
@@ -107,6 +124,7 @@ public class TopolithKafkaAutoConfiguration {
                 properties.setKafkaConsumerProperties(consumerProperties);
                 properties.setPollTimeout(1000);
                 properties.setMessageListener((MessageListener<String, String>) record -> {
+                    if (handle.closing.get()) { throw new IllegalStateException("Event subscriptions are closed"); }
                     Map<String, String> headers = new LinkedHashMap<>();
                     record.headers().forEach(header -> headers.put(header.key(),
                             new String(header.value(), StandardCharsets.UTF_8)));

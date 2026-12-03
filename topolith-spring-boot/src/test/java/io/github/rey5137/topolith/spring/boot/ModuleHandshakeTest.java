@@ -56,7 +56,7 @@ class ModuleHandshakeTest {
             return CompletableFuture.completedFuture(null);
         }
         @Override public boolean supportsInbound() { return true; }
-        @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> handler) {
+        @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
             return () -> { };
         }
     }
@@ -314,9 +314,9 @@ class ModuleHandshakeTest {
             @Override public String broker(String destination) {
                 return destination.equals("orders.v2") ? "amqp" : "kafka";
             }
-            @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> handler) {
-                subscribed.add(subscription);
-                return super.subscribe(subscription, handler);
+            @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
+                subscribed.addAll(subscriptions.keySet());
+                return super.subscribe(subscriptions);
             }
         };
         String original = ModuleHandshake.write("publisher", "1.0.0", List.of(FIRST), transport, type -> "orders.v1");

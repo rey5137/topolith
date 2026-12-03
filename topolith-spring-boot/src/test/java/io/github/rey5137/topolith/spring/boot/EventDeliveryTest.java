@@ -79,7 +79,7 @@ class EventDeliveryTest {
         final List<Consumer<Envelope>> callbacks = new ArrayList<>();
         int closed;
         boolean unsupported;
-        int failAt = -1;
+        int batches;
         boolean closeFails;
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             List.copyOf(callbacks).forEach(inbound -> inbound.accept(envelope));
@@ -87,12 +87,13 @@ class EventDeliveryTest {
         }
         @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { return true; }
-        @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
-            if (unsupported || subscriptions.size() == failAt) { throw new UnsupportedOperationException(); }
-            subscriptions.add(subscription);
-            callbacks.add(inbound);
+        @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> batch) {
+            if (unsupported) { throw new UnsupportedOperationException(); }
+            batches++;
+            subscriptions.addAll(batch.keySet());
+            callbacks.addAll(batch.values());
             return () -> {
-                callbacks.remove(inbound);
+                callbacks.clear();
                 closed++;
                 if (closeFails) { throw new IllegalStateException("close failure"); }
             };
@@ -295,29 +296,46 @@ class EventDeliveryTest {
     }
 
     @Test
-    void ac_evt_33_partial_subscription_failure_closes_open_handles() {
+    void ac_evt_33_unsupported_batch_reports_tl0077_for_each_subscription() {
         var transport = new Transport();
-        transport.failAt = 1;
+        transport.unsupported = true;
         runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
-            assertNotNull(context.getStartupFailure());
-            assertTrue(context.getStartupFailure().getCause().getMessage().contains("TL0077"));
-            assertEquals(1, transport.closed);
-            assertTrue(transport.callbacks.isEmpty());
+            Throwable failure = context.getStartupFailure();
+            assertNotNull(failure);
+            while (failure.getCause() != null) { failure = failure.getCause(); }
+            String message = failure.getMessage();
+            assertEquals(2, message.split("TL0077", -1).length - 1, message);
+            assertTrue(message.contains("listener 'first'") && message.contains("listener 'second'"), message);
+            assertEquals(0, transport.closed);
         });
     }
 
     @Test
-    void ac_evt_18_stop_attempts_every_handle_even_when_close_fails() {
+    void ac_evt_18_stop_closes_the_batch_handle_once_even_when_close_fails() {
         var transport = new Transport();
         runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
             if (context.getStartupFailure() != null) { throw new AssertionError(context.getStartupFailure()); }
             transport.closeFails = true;
             var runtime = context.getBean(EventTransportRuntime.class);
             assertThrows(IllegalStateException.class, runtime::stop);
-            assertEquals(2, transport.closed);
+            assertEquals(1, transport.closed);
             assertFalse(runtime.isRunning());
             runtime.stop();
-            assertEquals(2, transport.closed);
+            assertEquals(1, transport.closed);
+        });
+    }
+
+    @Test
+    void ac_evt_18_a_callback_reached_after_stop_throws_so_the_record_is_redelivered() {
+        var transport = new Transport();
+        runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
+            if (context.getStartupFailure() != null) { throw new AssertionError(context.getStartupFailure()); }
+            var callback = transport.callbacks.getFirst();
+            context.getBean(EventTransportRuntime.class).stop();
+            var envelope = new EventTransport.Envelope(Created.class.getName(), "publisher", "{\"order_id\":\"x\"}",
+                    Map.of());
+            var failure = assertThrows(IllegalStateException.class, () -> callback.accept(envelope));
+            assertTrue(failure.getMessage().contains("closed"), failure.getMessage());
         });
     }
 
@@ -360,7 +378,7 @@ class EventDeliveryTest {
                 assertEquals(1, stored.get(2).targets().size());
             } finally { MDC.remove("trace"); }
         });
-        assertEquals(2, transport.closed);
+        assertEquals(1, transport.closed);
         assertTrue(transport.callbacks.isEmpty());
     }
 
@@ -454,39 +472,35 @@ class EventDeliveryTest {
             runtime.start();
             runtime.stop();
             runtime.stop();
-            assertEquals(2, transport.closed);
+            assertEquals(1, transport.closed);
         });
     }
 
     @Test
-    void ac_evt_36_activation_waits_for_all_callbacks_and_duplicate_start_does_not_reactivate() {
-        class DeferredTransport extends Transport
-                implements io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle {
-            int activations;
-            @Override public void activateSubscriptions() {
-                assertEquals(2, callbacks.size());
-                activations++;
-            }
-        }
-        var transport = new DeferredTransport();
+    void ac_evt_36_one_batch_carries_every_callback_and_duplicate_start_does_not_resubscribe() {
+        var transport = new Transport();
         runner("loopback", "loopback", transport, new ArrayList<>()).run(context -> {
             if (context.getStartupFailure() != null) { throw new AssertionError(context.getStartupFailure()); }
             var runtime = context.getBean(EventTransportRuntime.class);
-            assertEquals(1, transport.activations);
+            assertEquals(1, transport.batches);
+            assertEquals(List.of("first", "second"), transport.subscriptions.stream()
+                    .map(EventTransport.Subscription::listeningModule).toList());
+            assertEquals(2, transport.callbacks.size());
             runtime.start();
-            assertEquals(1, transport.activations);
+            assertEquals(1, transport.batches);
             runtime.stop();
             runtime.start();
-            assertEquals(2, transport.activations);
+            assertEquals(2, transport.batches);
+            assertEquals(2, transport.callbacks.size());
         });
     }
 
     @Test
-    void ac_evt_36_activation_failure_maps_to_tl0077_and_closes_every_subscription() {
-        class UnsupportedTransport extends Transport
-                implements io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle {
-            @Override public void activateSubscriptions() {
-                throw new ActivationFailure(subscriptions.get(1), new UnsupportedOperationException("binder policy"));
+    void ac_evt_36_activation_failure_maps_to_tl0077_for_its_subscription_only() {
+        class UnsupportedTransport extends Transport {
+            @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> batch) {
+                throw new io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle.ActivationFailure(
+                        List.copyOf(batch.keySet()).get(1), new UnsupportedOperationException("binder policy"));
             }
         }
         var transport = new UnsupportedTransport();
@@ -494,12 +508,11 @@ class EventDeliveryTest {
             Throwable failure = context.getStartupFailure();
             assertNotNull(failure);
             while (failure.getCause() != null) { failure = failure.getCause(); }
-            assertTrue(failure.getMessage().contains("TL0077"), failure.getMessage());
-            assertTrue(failure.getMessage().contains("binder policy"), failure.getMessage());
-            assertTrue(failure.getMessage().contains("group=delivery.second"), failure.getMessage());
-            assertFalse(failure.getMessage().contains("group=delivery.first"), failure.getMessage());
-            assertEquals(2, transport.closed);
-            assertTrue(transport.callbacks.isEmpty());
+            String message = failure.getMessage();
+            assertEquals(1, message.split("TL0077", -1).length - 1, message);
+            assertTrue(message.contains("binder policy"), message);
+            assertTrue(message.contains("group=delivery.second"), message);
+            assertFalse(message.contains("group=delivery.first"), message);
         });
     }
 

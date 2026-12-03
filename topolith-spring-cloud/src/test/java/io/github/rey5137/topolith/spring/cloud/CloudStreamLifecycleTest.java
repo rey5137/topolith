@@ -55,7 +55,6 @@ class CloudStreamLifecycleTest {
                 attempted.countDown();
                 if (failing.get()) { throw new IllegalStateException("transaction rolled back"); }
             });
-            fixture.transport.activateSubscriptions();
             var delivery = CompletableFuture.runAsync(() -> fixture.consumer.get().accept(message()));
             try {
                 assertThat(attempted.await(2, TimeUnit.SECONDS)).isTrue();
@@ -85,12 +84,10 @@ class CloudStreamLifecycleTest {
         var release = new CountDownLatch(1);
         try (var fixture = new Fixture(Duration.ofSeconds(5))) {
             var callbacks = new AtomicInteger();
-            var handle = fixture.subscribe(TYPE, envelope -> {
+            var handle = fixture.subscribe(java.util.Map.of(TYPE, envelope -> {
                 callbacks.incrementAndGet();
                 if (!beforeLookup) { block(entered, release); }
-            });
-            var other = fixture.subscribe("payment.api.Other", envelope -> { });
-            fixture.transport.activateSubscriptions();
+            }, "payment.api.Other", envelope -> { }));
             Message<String> incoming = message();
             if (beforeLookup) {
                 incoming = mock(Message.class);
@@ -105,7 +102,7 @@ class CloudStreamLifecycleTest {
             try {
                 assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
                 handle.close();
-                verify(fixture.bindings, never()).unbindConsumers(anyString());
+                verify(fixture.bindings).unbindConsumers(anyString());
                 var replacements = new AtomicInteger();
                 var replacement = fixture.subscribe(TYPE, envelope -> replacements.incrementAndGet());
                 assertThatThrownBy(() -> fixture.subscribe(TYPE, envelope -> { }))
@@ -119,7 +116,7 @@ class CloudStreamLifecycleTest {
                 assertThat(replacements).hasValue(1);
                 replacement.close();
                 replacement.close();
-            } finally { release.countDown(); handle.close(); other.close(); }
+            } finally { release.countDown(); handle.close(); }
         }
     }
 
@@ -128,7 +125,6 @@ class CloudStreamLifecycleTest {
         try (var fixture = new Fixture(Duration.ofSeconds(5))) {
             var callbacks = new AtomicInteger();
             fixture.subscribe(TYPE, envelope -> callbacks.incrementAndGet());
-            fixture.transport.activateSubscriptions();
             var consumer = fixture.consumer.get();
             assertThatThrownBy(() -> consumer.accept(MessageBuilder.withPayload(ENVELOPE.payload())
                     .setHeader("topolith-publisher-module", "payment").build()))
@@ -163,7 +159,6 @@ class CloudStreamLifecycleTest {
                         return new BinderWrapper("secondary".equals(binder) ? secondary : primary, name, name);
                     });
             fixture.subscribe(TYPE, envelope -> { });
-            fixture.transport.activateSubscriptions();
             fixture.transport.prepareOutputs(java.util.List.of("orders"));
             fixture.transport.send("orders", ENVELOPE).toCompletableFuture().get(2, TimeUnit.SECONDS);
             assertThat(selected).containsExactly("secondary", "secondary");
@@ -270,7 +265,14 @@ class CloudStreamLifecycleTest {
         }
 
         AutoCloseable subscribe(String type, Consumer<EventTransport.Envelope> callback) {
-            return transport.subscribe(new EventTransport.Subscription(type, "orders", "user", "host"), callback);
+            return subscribe(java.util.Map.of(type, callback));
+        }
+
+        AutoCloseable subscribe(java.util.Map<String, Consumer<EventTransport.Envelope>> callbacks) {
+            var batch = new java.util.LinkedHashMap<EventTransport.Subscription, Consumer<EventTransport.Envelope>>();
+            callbacks.forEach((type, callback) ->
+                    batch.put(new EventTransport.Subscription(type, "orders", "user", "host"), callback));
+            return transport.subscribe(batch);
         }
 
         @Override public void close() { transport.destroy(); }

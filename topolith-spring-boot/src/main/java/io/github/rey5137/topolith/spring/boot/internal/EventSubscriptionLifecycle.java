@@ -3,7 +3,7 @@ package io.github.rey5137.topolith.spring.boot.internal;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.spring.boot.EventTransport.Subscription;
 
-/** Internal barrier: every inbound callback is registered before a transport starts delivery. */
+/** Internal outbound seam; inbound starts in the batch {@code EventTransport.subscribe} call (D-202). */
 @Incubating
 public interface EventSubscriptionLifecycle {
     default void prepareOutputs(java.util.Collection<String> destinations) { }
@@ -12,8 +12,7 @@ public interface EventSubscriptionLifecycle {
         prepareOutputs(java.util.List.of(destination));
     }
 
-    void activateSubscriptions();
-
+    /** Thrown from {@code subscribe} to attribute a rejected inbound to one subscription (TL0077). */
     final class ActivationFailure extends UnsupportedOperationException {
         private final Subscription subscription;
 

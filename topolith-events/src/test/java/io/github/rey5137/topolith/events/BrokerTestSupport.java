@@ -74,15 +74,91 @@ final class BrokerTestSupport {
         }
         @Override public String broker(String destination) { return delegate.broker(destination); }
         @Override public boolean supportsInbound() { return delegate.supportsInbound(); }
-        @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
-            subscriptions.add(subscription);
-            return delegate.subscribe(subscription, envelope -> {
+        @Override public AutoCloseable subscribe(java.util.Map<Subscription, Consumer<Envelope>> batch) {
+            subscriptions.addAll(batch.keySet());
+            java.util.Map<Subscription, Consumer<Envelope>> wrapped = new java.util.LinkedHashMap<>();
+            batch.forEach((subscription, inbound) -> wrapped.put(subscription, envelope -> {
                 inbound.accept(envelope);
                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                 afterInbound.run();
                 returned.incrementAndGet();
-            });
+            }));
+            return delegate.subscribe(java.util.Collections.unmodifiableMap(wrapped));
         }
+    }
+
+    /** Two types on one consumer group: a backlog of both, waiting while the host is down, is delivered on restart. */
+    static void restartWithBacklogLosesNothing(EventTransport transport, String firstDestination,
+            String secondDestination, String host) throws Exception {
+        var first = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        var second = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        var batch = batch(firstDestination, secondDestination, host, first, second, 0);
+        try (var running = transport.subscribe(batch)) {
+            send(transport, firstDestination, "first", 0);
+            send(transport, secondDestination, "second", 1);
+            await(() -> first.size() == 1 && second.size() == 1);
+        }
+        for (int id = 2; id < 12; id++) {
+            send(transport, id % 2 == 0 ? firstDestination : secondDestination, id % 2 == 0 ? "first" : "second", id);
+        }
+        try (var restarted = transport.subscribe(batch)) {
+            await(() -> first.size() == 6 && second.size() == 6,
+                    () -> "backlog delivered: first=" + first + ", second=" + second);
+        }
+    }
+
+    /** Closing while two types are published to one group loses nothing: unacknowledged records come back. */
+    static void closeWhilePublishingLosesNothing(EventTransport transport, String destination, String host)
+            throws Exception {
+        var first = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        var second = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        var batch = batch(destination, destination, host, first, second, 20);
+        int count = 40;
+        var handle = transport.subscribe(batch);
+        var published = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            for (int id = 0; id < count; id++) { send(transport, destination, id % 2 == 0 ? "first" : "second", id); }
+        });
+        try {
+            await(() -> first.size() + second.size() >= 6);
+        } finally { handle.close(); }
+        published.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        try (var restarted = transport.subscribe(batch)) {
+            await(() -> first.size() == count / 2 && second.size() == count / 2,
+                    () -> "every record delivered: first=" + first + ", second=" + second);
+        }
+    }
+
+    private static java.util.Map<EventTransport.Subscription, Consumer<EventTransport.Envelope>> batch(
+            String firstDestination, String secondDestination, String host, java.util.Set<String> first,
+            java.util.Set<String> second, long pause) {
+        return java.util.Map.of(
+                new EventTransport.Subscription("first", firstDestination, "user", host), envelope -> {
+                    pause(pause);
+                    first.add(envelope.payload());
+                },
+                new EventTransport.Subscription("second", secondDestination, "user", host), envelope -> {
+                    pause(pause);
+                    second.add(envelope.payload());
+                });
+    }
+
+    private static void pause(long millis) {
+        try { Thread.sleep(millis); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    private static void send(EventTransport transport, String destination, String type, int id) {
+        var envelope = new EventTransport.Envelope(type, "payment", "{\"id\":" + id + "}", java.util.Map.of());
+        transport.send(destination, envelope).toCompletableFuture().join();
+    }
+
+    /** One batch subscription, as the host makes it (D-202). */
+    static AutoCloseable subscribe(EventTransport transport, EventTransport.Subscription subscription,
+            Consumer<EventTransport.Envelope> inbound) {
+        return transport.subscribe(java.util.Map.of(subscription, inbound));
     }
 
     private BrokerTestSupport() { }

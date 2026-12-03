@@ -31,6 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
 import static io.github.rey5137.topolith.events.BrokerTestSupport.await;
+import static io.github.rey5137.topolith.events.BrokerTestSupport.subscribe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -78,11 +79,11 @@ class KafkaAdapterTest {
         var first = new LinkedBlockingQueue<EventTransport.Envelope>();
         var second = new LinkedBlockingQueue<EventTransport.Envelope>();
         var third = new LinkedBlockingQueue<EventTransport.Envelope>();
-        var one = transport.subscribe(new EventTransport.Subscription("type", destination, "user", "host-one"),
+        var one = subscribe(transport, new EventTransport.Subscription("type", destination, "user", "host-one"),
                 first::add);
-        var two = transport.subscribe(new EventTransport.Subscription("type", destination, "user", "host-two"),
+        var two = subscribe(transport, new EventTransport.Subscription("type", destination, "user", "host-two"),
                 second::add);
-        var three = transport.subscribe(new EventTransport.Subscription("type", destination, "payment", "host-one"),
+        var three = subscribe(transport, new EventTransport.Subscription("type", destination, "payment", "host-one"),
                 third::add);
         try {
             var envelope = new EventTransport.Envelope("type", "payment", " {\"id\":7} ", Map.of("trace", "captured"));
@@ -96,17 +97,19 @@ class KafkaAdapterTest {
         } finally { one.close(); one.close(); two.close(); three.close(); }
     }
 
-    @Test void ac_evt_34_two_types_share_one_partition_and_group_without_losing_either_subscription()
-            throws Exception {
+    @Test void ac_evt_34_two_types_share_one_group_and_an_overlapping_batch_is_rejected() throws Exception {
         String destination = topic();
         String host = "shared-" + UUID.randomUUID();
         var first = new LinkedBlockingQueue<EventTransport.Envelope>();
         var second = new LinkedBlockingQueue<EventTransport.Envelope>();
         var subscription = new EventTransport.Subscription("first", destination, "user", host);
-        var one = transport.subscribe(subscription, first::add);
-        try (var two = transport.subscribe(new EventTransport.Subscription("second", destination, "user", host),
-                second::add)) {
-            assertThatThrownBy(() -> transport.subscribe(subscription, first::add))
+        var batch = Map.<EventTransport.Subscription, java.util.function.Consumer<EventTransport.Envelope>>of(
+                subscription, first::add,
+                new EventTransport.Subscription("second", destination, "user", host), second::add);
+        var one = transport.subscribe(batch);
+        try {
+            assertThatThrownBy(() -> subscribe(transport, new EventTransport.Subscription(
+                    "third", destination, "user", host), first::add))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("Duplicate event subscription");
             var original = new EventTransport.Envelope("first", "payment", "{}", Map.of());
             var other = new EventTransport.Envelope("second", "payment", "{}", Map.of());
@@ -116,12 +119,53 @@ class KafkaAdapterTest {
             assertThat(second.poll(20, TimeUnit.SECONDS)).isEqualTo(other);
             assertThat(admin.describeConsumerGroups(List.of(host + ".user")).all().get(10, TimeUnit.SECONDS)
                     .get(host + ".user").members()).hasSize(1);
-            one.close();
-            one.close();
-            transport.send(destination, other).toCompletableFuture().get(10, TimeUnit.SECONDS);
-            assertThat(second.poll(10, TimeUnit.SECONDS)).isEqualTo(other);
-            assertThat(first).isEmpty();
-        } finally { one.close(); }
+        } finally { one.close(); one.close(); }
+        subscribe(transport, subscription, first::add).close();
+    }
+
+    @Test void ac_evt_34_restart_with_a_backlog_of_two_types_on_one_topic_loses_none() throws Exception {
+        String destination = topic();
+        BrokerTestSupport.restartWithBacklogLosesNothing(transport, destination, destination,
+                "backlog-" + UUID.randomUUID());
+    }
+
+    @Test void ac_evt_34_closing_while_publishing_on_a_shared_topic_loses_nothing() throws Exception {
+        BrokerTestSupport.closeWhilePublishingLosesNothing(transport, topic(), "closing-" + UUID.randomUUID());
+    }
+
+    @Test void ac_evt_34_a_failed_container_start_stops_the_groups_already_started() throws Exception {
+        String destination = topic();
+        String host = "partial-" + UUID.randomUUID();
+        var failing = new DefaultKafkaConsumerFactory<String, String>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, BROKER.getBootstrapServers(),
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)) {
+            @Override public org.apache.kafka.clients.consumer.Consumer<String, String> createConsumer(
+                    String groupId, String clientIdPrefix, String clientIdSuffix, java.util.Properties properties) {
+                if (groupId.endsWith(".audit")) { throw new IllegalStateException("audit consumer refused"); }
+                return super.createConsumer(groupId, clientIdPrefix, clientIdSuffix, properties);
+            }
+        };
+        var partial = new TopolithKafkaAutoConfiguration.KafkaTransport(new KafkaTemplate<>(producers), failing);
+        var zombie = new LinkedBlockingQueue<EventTransport.Envelope>();
+        var user = new EventTransport.Subscription("first", destination, "user", host);
+        var batch = new java.util.LinkedHashMap<EventTransport.Subscription,
+                java.util.function.Consumer<EventTransport.Envelope>>();
+        batch.put(user, zombie::add);
+        batch.put(new EventTransport.Subscription("first", destination, "audit", host), zombie::add);
+        assertThatThrownBy(() -> partial.subscribe(batch)).hasMessageContaining("audit consumer refused");
+        var envelope = new EventTransport.Envelope("first", "payment", "{}", Map.of());
+        transport.send(destination, envelope).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        var received = new LinkedBlockingQueue<EventTransport.Envelope>();
+        try (var restarted = subscribe(transport, user, received::add)) {
+            assertThat(received.poll(20, TimeUnit.SECONDS)).isEqualTo(envelope);
+            assertThat(admin.describeConsumerGroups(List.of(host + ".user")).all().get(10, TimeUnit.SECONDS)
+                    .get(host + ".user").members()).hasSize(1);
+            assertThat(zombie).isEmpty();
+        }
+        subscribe(partial, user, zombie::add).close();
     }
 
     @Test void ac_evt_34_35_disjoint_subscriptions_skip_unrelated_without_acknowledging_failed_inbound()
@@ -131,7 +175,7 @@ class KafkaAdapterTest {
         var cancelled = new EventTransport.Envelope("payment.api.OrderCancelled", "payment", "{}", Map.of());
         var received = new LinkedBlockingQueue<EventTransport.Envelope>();
         var probe = new BrokerTestSupport.Probe(transport);
-        try (var audit = transport.subscribe(new EventTransport.Subscription(cancelled.eventType(), destination,
+        try (var audit = subscribe(transport, new EventTransport.Subscription(cancelled.eventType(), destination,
                 "audit", host), received::add)) {
             BrokerInboundHost.runner(probe, host, destination, "external", "internal").run(context -> {
                 assertThat(context).hasNotFailed();

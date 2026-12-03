@@ -188,26 +188,25 @@ public class TopolithStreamAutoConfiguration {
 
         @Override public boolean supportsInbound() { return true; }
 
-        @Override public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
+        /** D-202: every callback is registered before the first consumer binding starts. */
+        @Override public synchronized AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
             if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
-            var key = new GroupKey(subscription.destination(), subscription.consumerGroup());
-            var group = groups.computeIfAbsent(key, Group::new);
-            var callback = new Callback(subscription, inbound);
-            group.callbacks.compute(subscription.eventType(), (type, existing) -> {
-                if (existing != null && !existing.isClosed()) {
+            Map<GroupKey, Group> added = new LinkedHashMap<>();
+            for (var entry : subscriptions.entrySet()) {
+                var subscription = entry.getKey();
+                var key = new GroupKey(subscription.destination(), subscription.consumerGroup());
+                if (groups.containsKey(key)) {
                     throw new IllegalStateException("Duplicate event subscription: " + subscription);
                 }
-                return callback;
-            });
-            var closed = new AtomicBoolean();
-            return () -> {
-                if (closed.compareAndSet(false, true)) { unsubscribe(key, callback); }
-            };
-        }
-
-        @Override public synchronized void activateSubscriptions() {
+                var group = added.computeIfAbsent(key, Group::new);
+                if (group.callbacks.putIfAbsent(subscription.eventType(),
+                        new Callback(subscription, entry.getValue())) != null) {
+                    throw new IllegalStateException("Duplicate event subscription: " + subscription);
+                }
+            }
+            groups.putAll(added);
             try {
-                for (var group : groups.values()) {
+                for (var group : added.values()) {
                     try { group.start(); }
                     catch (UnsupportedOperationException failure) {
                         throw new ActivationFailure(group.callbacks.values().iterator().next().subscription, failure);
@@ -221,21 +220,29 @@ public class TopolithStreamAutoConfiguration {
                 }
                 throw failure;
             }
+            var closed = new AtomicBoolean();
+            return () -> {
+                if (closed.compareAndSet(false, true)) { unsubscribe(added); }
+            };
         }
 
-        private synchronized void unsubscribe(GroupKey key, Callback callback) {
-            var group = groups.get(key);
-            if (group == null) { return; }
-            callback.close();
-            if (group.callbacks.values().stream().allMatch(Callback::isClosed)) {
-                group.close();
+        /** Rejects new deliveries on every group first, then unbinds; nothing is acknowledged once closing. */
+        private synchronized void unsubscribe(Map<GroupKey, Group> handled) {
+            handled.values().forEach(Group::close);
+            RuntimeException failure = null;
+            for (var entry : handled.entrySet()) {
+                var group = entry.getValue();
+                if (groups.get(entry.getKey()) != group) { continue; }
                 try { bindings.unbindConsumers(group.binding); }
-                finally {
+                catch (RuntimeException problem) {
+                    if (failure == null) { failure = problem; } else { failure.addSuppressed(problem); }
+                } finally {
                     group.callbacks.clear();
-                    groups.remove(key);
+                    groups.remove(entry.getKey());
                     properties.getBindings().remove(group.binding);
                 }
             }
+            if (failure != null) { throw failure; }
         }
 
         private static final class Callback {
@@ -247,7 +254,6 @@ public class TopolithStreamAutoConfiguration {
                 this.subscription = subscription;
                 this.inbound = inbound;
             }
-            boolean isClosed() { return closed; }
             synchronized void close() { closed = true; notifyAll(); }
             void requireOpen() {
                 if (closed) { throw new IllegalStateException("Event subscription closed"); }

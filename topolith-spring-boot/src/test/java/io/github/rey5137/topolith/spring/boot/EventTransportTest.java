@@ -59,7 +59,7 @@ class EventTransportTest {
         var subscription = new EventTransport.Subscription(EVENT, EVENT, "listener", "host");
         assertEquals("host.listener", subscription.consumerGroup());
         List<EventTransport.Envelope> received = new ArrayList<>();
-        try (var ignored = transport.subscribe(subscription, received::add)) {
+        try (var ignored = transport.subscribe(Map.of(subscription, received::add))) {
             transport.send(EVENT, envelope).toCompletableFuture().get();
         }
         assertEquals(List.of(envelope), received);
@@ -264,9 +264,9 @@ class EventTransportTest {
         }
         @Override public String broker(String destination) { return "kafka"; }
         @Override public boolean supportsInbound() { capabilityReads++; return true; }
-        @Override public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> receiver) {
+        @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
             subscribes++;
-            inbound = receiver;
+            inbound = subscriptions.values().iterator().next();
             return () -> { inbound = null; };
         }
     }

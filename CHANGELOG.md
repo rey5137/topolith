@@ -6,9 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as 0.1.0. Mode-aware events (RFC 0004) are planned for this release and not yet listed below.
+Planned as 0.1.0.
 
 ### Added
+
+- **Mode-aware events (M11).** `@TopolithEvent` API declarations and descriptor `publishes`/`listens`, with
+  after-commit async listeners, mode-aware activation and AOT/native hints. Internal modules deliver in process;
+  external and loopback crossings use the `EventTransport` SPI, with an in-memory test transport.
+- **Event adapters.** Optional `topolith-events` integrates Spring Modulith's persistent Event Publication Registry
+  with Kafka and AMQP; `topolith-spring-cloud` supplies a Cloud Stream transport with inbound delivery.
+  Startup diagnostics TL0068–TL0080 cover declarations, listener semantics, transports and publisher handshakes.
+- **Payment-to-user sample.** Payment publishes `PaymentCharged` in its transaction; user records receipts and
+  exposes paid orders. A shared test covers monolith, loopback, Kafka hybrid and the native job.
+- **Module handshake.** `GET /<id>/.topolith/handshake` reports API version and externalized event types,
+  destinations and broker families for readiness validation.
 
 - **AOT and native builds (M10, RFC 0004).** Recorded topology with fail-fast drift detection (TL0063), generated
   listed contract sets (TL0064), native runtime hints and a refresh-off guard (TL0065). The `topolith:verify` Maven
@@ -79,6 +90,10 @@ Planned as 0.1.0. Mode-aware events (RFC 0004) are planned for this release and 
   and restart-style class loaders.
 
 ### Notes for adopters
+
+- **Breaking: module readiness endpoint.** `/<id>/.topolith/handshake` replaces `/<id>/api-version`.
+  Update readiness probes and clients of the old endpoint; the JSON response now includes `apiVersion` and events.
+  Avoid exposing `/*/.topolith/**` through edge gateways.
 
 - **Every public type is `@Incubating` until 1.0.** Public types across all published modules carry `@Incubating` and
   their shape may change before `1.0.0`.

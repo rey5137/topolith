@@ -170,13 +170,20 @@ Install the reactor modules once, then run a host directly with `spring-boot:run
 ./mvnw -pl samples/hosts/monolith spring-boot:run
 ```
 
-For the hybrid topology, start `payment-service` first (listens on port 8081), then start the hybrid host (listens on
-port 8080 and calls `payment` at `http://localhost:8081`):
+For the hybrid topology, start Kafka (requires Docker and port 9092 free), then `payment-service` on port 8081 and
+finally the hybrid host on port 8080. Payment charges cross HTTP at `http://localhost:8081`; their events return to
+user through Kafka. Run each Maven command in a separate terminal:
+
+```bash
+docker run --rm -d -p 9092:9092 apache/kafka:3.9.1
+```
 
 ```bash
 ./mvnw -pl samples/payment/payment-service spring-boot:run
 ./mvnw -pl samples/hosts/hybrid spring-boot:run
 ```
+
+Stop the Kafka container afterwards with `docker stop <container-id>` using the id printed by `docker run`.
 
 ## 6. Testing with `topolith-spring-test`
 
@@ -185,6 +192,7 @@ and stub external modules with `@TopolithMock` and `TopolithMockServer`:
 
 <!-- snippet: samples/hosts/monolith/src/test/java/io/github/rey5137/topolith/samples/hosts/monolith/MonolithMockPaymentTest.java#test-helpers-mock -->
 ```java
+@Import(StubPaymentEvents.class)
 @SpringBootTest(classes = MonolithApplication.class,
         properties = "spring.datasource.url=jdbc:h2:mem:monolith-mock;DB_CLOSE_DELAY=-1")
 @TopolithModuleMode(id = "user", mode = Mode.INTERNAL)

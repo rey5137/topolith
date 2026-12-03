@@ -8,6 +8,7 @@
 
 <!-- snippet: samples/hosts/monolith/src/test/java/io/github/rey5137/topolith/samples/hosts/monolith/MonolithMockPaymentTest.java#test-helpers-mock -->
 ```java
+@Import(StubPaymentEvents.class)
 @SpringBootTest(classes = MonolithApplication.class,
         properties = "spring.datasource.url=jdbc:h2:mem:monolith-mock;DB_CLOSE_DELAY=-1")
 @TopolithModuleMode(id = "user", mode = Mode.INTERNAL)
@@ -87,6 +88,38 @@ sequenceDiagram
   exception, so you can test the caller's exception mapping. `unavailable(method, path, downstreamModuleId)` writes the
   provider's 503. Pass the declared contract exception type.
 - The mock serves, but does not record, the readiness version check.
+
+## Mocked external publishers
+
+When an internal listener depends on a publisher mocked by `@TopolithMock`, provide a test-only stub
+`EventTransport` and import its test configuration (D-201). It advertises inbound support but never delivers;
+the mocked HTTP publisher emits no events. Normal transport validation still applies, including explicit selection
+when several transports are present. `InMemoryEventTransport` remains invalid for external crossings (TL0076).
+Use a real broker test to verify event delivery, as the hybrid sample does.
+
+<!-- snippet: samples/payment-tests/src/test/java/io/github/rey5137/topolith/samples/paymenttests/StubPaymentEvents.java#stub-payment-events -->
+```java
+@Bean
+EventTransport mockedPaymentEvents() {
+    return new EventTransport() {
+        @Override
+        public String broker(String destination) { return "stub"; }
+
+        @Override
+        public boolean supportsInbound() { return true; }
+
+        @Override
+        public CompletionStage<Void> send(String destination, Envelope envelope) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
+            return () -> { };
+        }
+    };
+}
+```
 
 ## Boundary tests
 

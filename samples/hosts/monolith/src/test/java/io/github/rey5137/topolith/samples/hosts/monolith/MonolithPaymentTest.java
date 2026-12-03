@@ -1,7 +1,16 @@
 package io.github.rey5137.topolith.samples.hosts.monolith;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.UUID;
+
+import io.github.rey5137.topolith.samples.payment.api.PaymentCharged;
+import io.github.rey5137.topolith.samples.user.PaymentReceipts;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.samples.payment.api.ChargeRequest;
@@ -18,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.ApplicationContext;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -59,4 +69,38 @@ class MonolithPaymentTest extends AbstractPaymentTest {
         assertNotSame(original, declined);
         assertEquals(original.getMessage(), declined.getMessage());
     }
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    ApplicationEventPublisher events;
+
+    @Autowired
+    PlatformTransactionManager transactions;
+
+    @Test
+    void ac_evt_17_duplicate_receipts_are_idempotent_and_later_payments_are_recorded() {
+        PaymentReceipts receipts = new PaymentReceipts(jdbc);
+        String first = UUID.randomUUID().toString();
+        String second = UUID.randomUUID().toString();
+        PaymentCharged event = new PaymentCharged(first, "duplicate", BigDecimal.TEN, null);
+        receipts.charged(event);
+        receipts.charged(event);
+        receipts.charged(new PaymentCharged(second, "later", BigDecimal.ONE, null));
+        assertEquals(2, jdbc.queryForObject(
+                "select count(*) from user_payment_receipt where payment_id in (?, ?)", Integer.class, first, second));
+    }
+
+    @Test
+    void ac_evt_17_rollback_does_not_record_a_receipt() {
+        String id = UUID.randomUUID().toString();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            events.publishEvent(new PaymentCharged(id, "rollback", BigDecimal.TEN, null));
+            status.setRollbackOnly();
+        });
+        await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertEquals(0, jdbc.queryForObject(
+                        "select count(*) from user_payment_receipt where payment_id = ?", Integer.class, id)));
+    }
+
 }

@@ -5,6 +5,8 @@ set -m
 logs=$(mktemp -d)
 pids=()
 watchdog=''
+kafka_id=''
+kafka_probe=''
 cleanup() {
   status=$?
   trap - EXIT TERM INT
@@ -19,6 +21,8 @@ cleanup() {
     [[ -z "$pid" ]] || kill -TERM -- "-$pid" 2>/dev/null || true
   done
   [[ -z "$watchdog" ]] || kill -TERM -- "-$watchdog" 2>/dev/null || true
+  [[ -z "$kafka_probe" ]] || kill -TERM -- "-$kafka_probe" 2>/dev/null || true
+  [[ -z "$kafka_id" ]] || docker stop "$kafka_id" >/dev/null 2>&1 || true
   wait 2>/dev/null || true
   rm -rf "$logs"
   exit "$status"
@@ -49,6 +53,29 @@ wait_down() {
   echo "Timed out waiting for $url to stop" >&2
   return 1
 }
+wait_kafka() {
+  local deadline=$((SECONDS + ${1:-60}))
+  while (( SECONDS < deadline )); do
+    ( docker exec "$kafka_id" /opt/kafka/bin/kafka-broker-api-versions.sh \
+        --bootstrap-server localhost:9092 ) >"$logs/kafka-ready.log" 2>&1 &
+    kafka_probe=$!
+    while kill -0 "$kafka_probe" 2>/dev/null; do
+      if (( SECONDS >= deadline )); then
+        kill -TERM -- "-$kafka_probe" 2>/dev/null || true
+        wait "$kafka_probe" 2>/dev/null || true
+        kafka_probe=''
+        echo 'Timed out waiting for Kafka' >&2
+        return 1
+      fi
+      sleep 1
+    done
+    if wait "$kafka_probe"; then kafka_probe=''; return 0; fi
+    kafka_probe=''
+    sleep 1
+  done
+  echo 'Timed out waiting for Kafka' >&2
+  return 1
+}
 stop_group() {
   kill -TERM -- "-$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
@@ -64,6 +91,8 @@ wait_up "${pids[1]}" http://localhost:8080/ "$logs/monolith.log" MonolithApplica
 stop_group "${pids[1]}"
 wait_down http://localhost:8080/
 pids[1]=''
+kafka_id=$(docker run --rm -d -p 9092:9092 apache/kafka:3.9.1)
+wait_kafka
 ( exec ./mvnw -pl samples/payment/payment-service spring-boot:run ) >"$logs/payment.log" 2>&1 &
 pids+=("$!")
 wait_up "${pids[2]}" http://localhost:8081/payment/.topolith/handshake "$logs/payment.log" PaymentServiceApplication

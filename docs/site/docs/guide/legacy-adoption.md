@@ -17,6 +17,7 @@ from day one (it only needs to publish `<id>-api`, or consumers write a client).
 <!-- snippet: samples/payment/payment-service/src/main/java/io/github/rey5137/topolith/samples/payment/service/PaymentServiceApplication.java#payment-service-main -->
 ```java
 /** Standalone payment service: only payment defaults to internal. */
+@EnableAsync(proxyTargetClass = true)
 @SpringBootApplication
 public class PaymentServiceApplication {
     public static void main(String[] args) {

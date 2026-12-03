@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.samples.hosts.monolith;
 
+import io.github.rey5137.topolith.samples.paymenttests.StubPaymentEvents;
+
 import java.math.BigDecimal;
 
 import io.github.rey5137.topolith.core.Mode;
@@ -12,10 +14,12 @@ import io.github.rey5137.topolith.spring.test.TopolithModuleMode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 // snippet:start test-helpers-mock
+@Import(StubPaymentEvents.class)
 @SpringBootTest(classes = MonolithApplication.class,
         properties = "spring.datasource.url=jdbc:h2:mem:monolith-mock;DB_CLOSE_DELAY=-1")
 @TopolithModuleMode(id = "user", mode = Mode.INTERNAL)

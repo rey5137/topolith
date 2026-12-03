@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * (R-EXT-10); the listener of {@code topolith-spring-test} restarts that sequence for each test method.
  */
 // snippet:start monolith-loopback-retry-test
+@org.springframework.context.annotation.Import(SampleEventTransport.class)
 @SpringBootTest(classes = MonolithApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.datasource.url=jdbc:h2:mem:monolith-retry;DB_CLOSE_DELAY=-1",

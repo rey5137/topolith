@@ -114,3 +114,21 @@ keeps running.
 The exposed module handshake, `GET /<id>/.topolith/handshake`, reports `apiVersion` and externalized events
 with the broker family per destination. It discloses event types, destinations and broker families; edge gateways
 should not route `/*/.topolith/**`. An events-only listener also checks its publisher through `remote.*`.
+
+## Events
+
+| Code | Meaning | Severity | Fix |
+|---|---|---|---|
+| `TL0068` | Misplaced `@TopolithEvent` (D-175) | failure | Declare the event in its publisher API. |
+| `TL0069` | Listener on an undeclared module's event (D-175) | failure | Declare the publisher dependency. |
+| `TL0070` | Published event value does not round-trip as JSON; raised in a Spring TestContext (D-175, D-183, D-189) | failure | Use JSON values that round-trip unchanged. |
+| `TL0071` | Cross-module listener lacks after-commit async (D-176) | failure | Use an after-commit async listener. |
+| `TL0072` | Crossing event lacks transport (D-120, D-182) | failure | Configure an event transport. |
+| `TL0073` | Several transports without explicit selection (D-178) | failure | Select topolith.events.transport explicitly. |
+| `TL0074` | Externalizing host lacks a persistent registry (D-179) | failure | Configure a persistent JDBC registry. |
+| `TL0075` | Host externalization configuration replaces Topolith's (D-179) | failure | Compose Topolith’s externalization configuration. |
+| `TL0076` | Invalid in-memory transport use (D-182) | failure | Use in-memory only in tests without external crossings. |
+| `TL0077` | Subscribed event has no inbound (D-182) | failure | Choose an inbound-capable transport. |
+| `TL0078` | The publisher's host does not externalize a listened event, or uses another broker per destination or destination (D-181, D-200) | warning | Align publisher destination and broker with the listener. |
+| `TL0079` | Event subscription needs a nonblank spring.application.name (D-193) | failure | Set spring.application.name. |
+| `TL0080` | Event transport cannot prepare its outbound destination (D-199) | failure | Check broker connectivity and destination configuration. |

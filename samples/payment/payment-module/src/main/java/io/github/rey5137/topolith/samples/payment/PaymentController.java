@@ -12,6 +12,9 @@ import io.github.rey5137.topolith.samples.payment.api.PaymentApi;
 import io.github.rey5137.topolith.samples.payment.api.PaymentDeclinedException;
 import io.github.rey5137.topolith.samples.payment.api.PaymentNotFoundException;
 import io.github.rey5137.topolith.samples.payment.api.Tenants;
+import io.github.rey5137.topolith.samples.payment.api.PaymentCharged;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -29,13 +32,17 @@ public class PaymentController implements PaymentApi {
     private final JdbcTemplate jdbc;
     private final PaymentProperties properties;
 
-    public PaymentController(JdbcTemplate jdbc, PaymentProperties properties) {
+    private final ApplicationEventPublisher events;
+
+    public PaymentController(JdbcTemplate jdbc, PaymentProperties properties, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.properties = properties;
+        this.events = events;
     }
 
     // snippet:start payment-charge
     @Override
+    @Transactional
     public ChargeResult charge(ChargeRequest request) {
         BigDecimal amount = request.amount();
         if (amount == null || amount.signum() <= 0) {
@@ -47,6 +54,7 @@ public class PaymentController implements PaymentApi {
         String id = UUID.randomUUID().toString();
         jdbc.update("insert into payment_charge (id, reference, amount, status, tags) values (?, ?, ?, ?, ?)",
                 id, request.reference(), amount, "CHARGED", String.join(TAG_SEPARATOR, request.tags()));
+        events.publishEvent(new PaymentCharged(id, request.reference(), amount, Tenants.current()));
         return new ChargeResult(id, request.reference(), amount, "CHARGED", request.tags());
     }
     // snippet:end payment-charge

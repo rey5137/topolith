@@ -7,18 +7,31 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 
+import io.github.rey5137.topolith.samples.paymenttests.StubPaymentEvents;
+import io.github.rey5137.topolith.spring.boot.EventTransport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(classes = GatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = GatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "topolith.events.transport=mockedPaymentEvents")
+@Import(StubPaymentEvents.class)
 class GatewaySampleTest {
     @Autowired
     ServletWebServerApplicationContext context;
+
+    @Test
+    void d201_http_only_context_selects_stub_transport() {
+        var transport = context.getBean("mockedPaymentEvents", EventTransport.class);
+        assertEquals("stub", transport.broker("payment"));
+        assertEquals("mockedPaymentEvents", context.getEnvironment().getProperty("topolith.events.transport"));
+        assertTrue(context.isActive());
+    }
 
     @Test
     void ac_aud_25_both_gateways_pass_tokens_and_publish_their_table() throws Exception {

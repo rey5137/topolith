@@ -33,16 +33,18 @@ public class UserController implements UserApi {
         String id = UUID.randomUUID().toString();
         jdbc.update("insert into user_order (id, payment_id, reference, amount) values (?, ?, ?, ?)",
                 id, charge.id(), request.reference(), amount);
-        return new OrderView(id, charge.id(), request.reference(), amount);
+        return new OrderView(id, charge.id(), request.reference(), amount, false);
     }
 // snippet:end user-place-order
 
     @Override
     public OrderView findOrder(String id) {
         List<OrderView> found = jdbc.query(
-                "select id, payment_id, reference, amount from user_order where id = ?",
+                "select o.id, o.payment_id, o.reference, o.amount, r.payment_id is not null as paid "
+                        + "from user_order o left join user_payment_receipt r on r.payment_id = o.payment_id "
+                        + "where o.id = ?",
                 (row, number) -> new OrderView(row.getString("id"), row.getString("payment_id"),
-                        row.getString("reference"), row.getBigDecimal("amount")), id);
+                        row.getString("reference"), row.getBigDecimal("amount"), row.getBoolean("paid")), id);
         if (found.isEmpty()) {
             throw new UserOrderNotFoundException("order '" + id + "' not found");
         }

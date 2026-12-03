@@ -1,6 +1,9 @@
 package io.github.rey5137.topolith.samples.paymenttests;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+
+import static org.awaitility.Awaitility.await;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -175,6 +178,22 @@ public abstract class AbstractPaymentTest {
         ChargeResult found = paymentApi.find(charged.id());
         assertEquals(List.of("first", "second"), found.tags());
         assertThrows(UnsupportedOperationException.class, () -> found.tags().add("x"));
+    }
+
+    @Test
+    void ac_evt_17_payment_event_marks_user_order_paid() {
+        Assumptions.assumeTrue("internal".equalsIgnoreCase(environment.getProperty("topolith.modules.user.mode")),
+                "user is not internal in this topology");
+        Map<String, Object> request = Map.of("reference", "event-" + UUID.randomUUID(), "amount", 25.00);
+        ResponseEntity<Map> placed = rest.postForEntity("/user/orders", request, Map.class);
+        assertEquals(HttpStatus.OK, placed.getStatusCode());
+        String id = placed.getBody().get("id").toString();
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            ResponseEntity<Map> found = rest.getForEntity("/user/orders/" + id, Map.class);
+            assertEquals(HttpStatus.OK, found.getStatusCode());
+            assertEquals(true, found.getBody().get("paid"));
+            assertEquals(placed.getBody().get("paymentId"), found.getBody().get("paymentId"));
+        });
     }
 
     @Test

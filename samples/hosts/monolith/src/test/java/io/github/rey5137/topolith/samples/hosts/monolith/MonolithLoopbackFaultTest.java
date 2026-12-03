@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A seeded loopback fault sequence restarts per test method, so two methods sharing this context fail alike. */
+@org.springframework.context.annotation.Import(SampleEventTransport.class)
 @SpringBootTest(classes = MonolithApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.datasource.url=jdbc:h2:mem:monolith-fault;DB_CLOSE_DELAY=-1",

@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * type, call after call, and never opens the circuit.
  */
 // snippet:start monolith-breaker-payment-test
+@org.springframework.context.annotation.Import(SampleEventTransport.class)
 @SpringBootTest(classes = MonolithApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.datasource.url=jdbc:h2:mem:monolith-breaker;DB_CLOSE_DELAY=-1",

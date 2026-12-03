@@ -124,8 +124,8 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-13 (M4.4): A release dry run produces signed artifacts with the specified coordinates and license.
 - AC-BUILD-14 (M4.4): The release workflow targets Maven Central and includes the `0.1.0` changelog.
 - AC-BUILD-15 (M4.4): Public types carry `@Incubating` before 1.0 (the Maven plugin's `VerifyMojo` included, M10 gate).
-- AC-BUILD-25 (M10.6): The `0.1.0` changelog describes native and AOT support without tagging or publishing the release
-  (D-133, D-184).
+- AC-BUILD-25 (M10.6): The `0.1.0` changelog describes native and AOT support; D-209 tags and publishes it
+  (D-184, D-209).
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).

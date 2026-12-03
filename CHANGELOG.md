@@ -18,7 +18,9 @@ Planned as 0.1.0.
 - **Interoperating event adapters.** The native AMQP and Cloud Stream RabbitMQ adapters declare the same durable fanout
   exchange and the same `<destination>.<group>` queue; the native and Cloud Stream Kafka adapters share topic, codec and
   consumer group (D-205). A native `subscribe` that cannot declare its exchange or queue fails with TL0077. An exchange
-  that an earlier Cloud Stream run declared as a topic exchange must be deleted.
+  that an earlier Cloud Stream run declared as a topic exchange must be deleted. Topolith verifies each Cloud Stream
+  binding after binding: a failed or mis-declared listener binding fails startup with TL0077 and a rejected publisher
+  binding with TL0080; a publisher whose broker is unreachable starts and its sends fail until it is back (D-206).
 - **Event adapters.** Optional `topolith-events` integrates Spring Modulith's persistent Event Publication Registry
   with Kafka and AMQP; `topolith-spring-cloud` supplies a Cloud Stream transport with inbound delivery.
   Startup diagnostics TL0068–TL0080 cover declarations, listener semantics, transports and publisher handshakes.

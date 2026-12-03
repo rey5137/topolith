@@ -14,7 +14,7 @@ import io.github.rey5137.topolith.spring.boot.CloudStreamHost;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
 import io.github.rey5137.topolith.spring.boot.EventTransport.Envelope;
 import io.github.rey5137.topolith.spring.boot.EventTransport.Subscription;
-import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle.ActivationFailure;
+import io.github.rey5137.topolith.spring.cloud.fixture.payment.api.OrderConfirmed;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -42,7 +42,6 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 import static io.github.rey5137.topolith.spring.boot.CloudStreamHost.TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** D-200, D-205: the native adapters and the Cloud Stream adapters deliver to each other on both broker families. */
 @Testcontainers
@@ -212,16 +211,40 @@ class CloudStreamCrossAdapterTest {
         }));
     }
 
-    /** Cloud Stream retries a failed binding in the background unless {@code binding-retry-interval} is 0. */
-    @Test void ac_evt_39_kafka_cloud_stream_listener_broker_failure_is_an_activation_failure() throws Exception {
+    /**
+     * D-206: Cloud Stream would retry the failed binding in the background (default {@code binding-retry-interval});
+     * Topolith fails the listener host instead, within the binder's own provisioning timeouts.
+     */
+    @Test void ac_evt_39_kafka_cloud_stream_listener_broker_failure_fails_startup_with_tl0077() throws Exception {
         String topic = "orders-" + UUID.randomUUID();
-        runStream(CloudStreamHost.kafkaRunner("none", "none",
-                "spring.cloud.stream.kafka.binder.brokers=127.0.0.1:1", "spring.cloud.stream.binding-retry-interval=0",
+        long started = System.nanoTime();
+        CloudStreamHost.kafkaRunner("external", "internal", unreachableKafka(topic)).run(context ->
+                assertThat(context).hasFailed().getFailure().hasStackTraceContaining("TL0077")
+                        .hasStackTraceContaining("destination=" + topic)
+                        .hasStackTraceContaining("cannot bind the event consumer"));
+        assertThat(System.nanoTime() - started).isLessThan(TimeUnit.SECONDS.toNanos(KAFKA_BOUND_SECONDS));
+    }
+
+    /** D-206: an unreachable broker is no startup failure for a publisher; its sends fail and are resubmitted. */
+    @Test void ac_evt_39_kafka_cloud_stream_publisher_starts_without_broker_and_its_sends_fail() throws Exception {
+        String topic = "orders-" + UUID.randomUUID();
+        long started = System.nanoTime();
+        CloudStreamHost.kafkaRunner("internal", "none", unreachableKafka(topic)).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(EventTransport.class).send(topic, envelope("down")).toCompletableFuture())
+                    .failsWithin(Duration.ofSeconds(KAFKA_BOUND_SECONDS));
+        });
+        assertThat(System.nanoTime() - started).isLessThan(TimeUnit.SECONDS.toNanos(KAFKA_BOUND_SECONDS));
+    }
+
+    private static final long KAFKA_BOUND_SECONDS = 60;
+
+    private static String[] unreachableKafka(String topic) {
+        return new String[] {"spring.cloud.stream.kafka.binder.brokers=127.0.0.1:1",
                 "spring.cloud.stream.kafka.binder.configuration.default.api.timeout.ms=2000",
-                "spring.cloud.stream.kafka.binder.configuration.request.timeout.ms=2000"), transport ->
-                assertThatThrownBy(() -> transport.subscribe(Map.of(subscription(topic), envelope -> { })))
-                        .isInstanceOf(ActivationFailure.class).hasMessageContaining("destination=" + topic)
-                        .hasMessageContaining("group=" + HOST + ".user").hasMessageContaining("cannot bind"));
+                "spring.cloud.stream.kafka.binder.configuration.request.timeout.ms=2000",
+                "topolith.events.destinations." + TYPE + "=" + topic,
+                "topolith.events.destinations." + OrderConfirmed.class.getName() + "=" + topic};
     }
 
     // ---- hosts ----

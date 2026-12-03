@@ -161,6 +161,60 @@ class StreamBinderPolicyTest {
                 .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("no verified");
     }
 
+    /** D-206: only a broker that cannot be reached at all lets a publisher start; a rejecting broker fails it. */
+    @Test void ac_evt_39_publisher_tolerates_only_an_unreachable_broker() {
+        assertThat(StreamBinderPolicy.unreachable(new org.springframework.amqp.AmqpConnectException(
+                new java.net.ConnectException("Connection refused")))).isTrue();
+        assertThat(StreamBinderPolicy.unreachable(new org.springframework.amqp.AmqpIOException(
+                new java.net.UnknownHostException("broker")))).isTrue();
+        assertThat(StreamBinderPolicy.unreachable(new IllegalStateException(new TimeoutException()))).isTrue();
+        assertThat(StreamBinderPolicy.unreachable(new org.springframework.amqp.AmqpIOException(
+                new java.io.IOException("channel error; PRECONDITION_FAILED")))).isFalse();
+        assertThat(StreamBinderPolicy.unreachable(new org.springframework.amqp.AmqpAuthenticationException(
+                new IllegalStateException("ACCESS_REFUSED")))).isFalse();
+        assertThat(StreamBinderPolicy.unreachable(new UnsupportedOperationException("no endpoint"))).isFalse();
+    }
+
+    @Test void ac_evt_39_failed_producer_binding_defers_only_an_unreachable_kafka_broker() throws Exception {
+        var unreachable = late("org.apache.kafka.common.errors.TimeoutException: Timed out waiting for a node");
+        assertThatThrownBy(() -> StreamBinderPolicy.verifyProducer(unreachable, false))
+                .isInstanceOf(StreamBinderPolicy.Unreachable.class).hasMessageContaining("Timed out");
+        assertThatThrownBy(() -> StreamBinderPolicy.verifyProducer(late(null), false))
+                .isInstanceOf(StreamBinderPolicy.Unreachable.class);
+        assertThatThrownBy(() -> StreamBinderPolicy.verifyProducer(unreachable, true))
+                .isNotInstanceOf(StreamBinderPolicy.Unreachable.class).isInstanceOf(IllegalStateException.class);
+        var refused = late("org.apache.kafka.common.errors.TopicAuthorizationException: Not authorized");
+        assertThatThrownBy(() -> StreamBinderPolicy.verifyProducer(refused, false))
+                .isNotInstanceOf(StreamBinderPolicy.Unreachable.class)
+                .hasMessageContaining("would only retry it in the background");
+        StreamBinderPolicy.verifyProducer(mock(org.springframework.cloud.stream.binder.Binding.class), false);
+    }
+
+    /** D-206 (Q2): binder internals the RabbitMQ check cannot read fail closed rather than skip the check. */
+    @Test void ac_evt_39_rabbit_binding_check_fails_closed_on_unknown_binder_internals() {
+        assertThatThrownBy(() -> RabbitBindingCheck.consumer(new Object(), "orders", "host.user"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("destination=orders, group=host.user").hasMessageContaining("connection factory");
+        assertThatThrownBy(() -> RabbitBindingCheck.producer(null, "orders"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("destination=orders").hasMessageContaining("RabbitTemplate");
+    }
+
+    /** D-206: the native image can read the RabbitMQ binder's connection factory the binding check uses. */
+    @Test void ac_evt_39_rabbit_binding_check_getter_is_hinted() {
+        var hints = new RuntimeHints();
+        new StreamRuntimeHints().registerHints(hints, getClass().getClassLoader());
+        assertThat(org.springframework.aot.hint.predicate.RuntimeHintsPredicates.reflection()
+                .onType(org.springframework.cloud.stream.binder.rabbit.RabbitMessageChannelBinder.class)
+                .withMemberCategory(org.springframework.aot.hint.MemberCategory.INVOKE_PUBLIC_METHODS)).accepts(hints);
+    }
+
+    private static BindingService.LateBinding<?> late(String error) throws Exception {
+        var constructor = BindingService.LateBinding.class.getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        return (BindingService.LateBinding<?>) constructor.newInstance("out", error, null, false, null);
+    }
+
     @Test void ac_evt_28_optional_runtime_hints_do_not_require_either_binder() throws Exception {
         var hints = new RuntimeHints();
         try (var loader = new FilteredClassLoader("org.springframework.cloud.stream.binder.kafka",

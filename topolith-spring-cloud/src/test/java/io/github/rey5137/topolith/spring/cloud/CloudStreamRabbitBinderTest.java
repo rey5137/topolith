@@ -18,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.ExchangeBuilder;
 import org.springframework.amqp.core.Queue;
@@ -216,6 +218,111 @@ class CloudStreamRabbitBinderTest {
             await(() -> admin.getQueueInfo(queue).getMessageCount() == 1);
             assertThat(admin.getQueueInfo(queue + ".dlq")).isNull();
         });
+    }
+
+    /** D-206: the binder only logs the 406 its declaration gets; Topolith fails the listener host. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void ac_evt_39_rabbit_listener_against_topic_exchange_fails_startup_with_tl0077(boolean autoStartup)
+            throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        admin.declareExchange(ExchangeBuilder.topicExchange(destination).durable(true).build());
+        CloudStreamHost.rabbitRunner("external", "internal", properties(destination))
+                .withPropertyValues("spring.cloud.stream.default.consumer.auto-startup=" + autoStartup)
+                .run(context -> assertThat(context).hasFailed().getFailure().hasStackTraceContaining("TL0077")
+                        .hasStackTraceContaining("destination=" + destination)
+                        .hasStackTraceContaining("group=host.user")
+                        .hasStackTraceContaining("PRECONDITION_FAILED"));
+    }
+
+    @Test void ac_evt_39_rabbit_listener_without_broker_fails_startup_with_tl0077() throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        try (var port = new BrokerPort(BROKER.getHost(), BROKER.getAmqpPort())) {
+            CloudStreamHost.rabbitRunner("external", "internal", properties(destination))
+                    .withPropertyValues(local(port)).run(context ->
+                            assertThat(context).hasFailed().getFailure().hasStackTraceContaining("TL0077")
+                                    .hasStackTraceContaining("destination=" + destination)
+                                    .hasStackTraceContaining("Connection refused"));
+        }
+    }
+
+    /** D-206: the binder only logs the 406 its declaration gets; Topolith fails the publisher host. */
+    @Test void ac_evt_39_rabbit_publisher_against_topic_exchange_fails_startup_with_tl0080() throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        admin.declareExchange(ExchangeBuilder.topicExchange(destination).durable(true).build());
+        CloudStreamHost.rabbitRunner("internal", "none", properties(destination)).run(context ->
+                assertThat(context).hasFailed().getFailure().hasStackTraceContaining("TL0080")
+                        .hasStackTraceContaining("destination=" + destination)
+                        .hasStackTraceContaining("PRECONDITION_FAILED"));
+    }
+
+    @Test void ac_evt_39_rabbit_publisher_with_refused_credentials_fails_startup_with_tl0080() throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        CloudStreamHost.rabbitRunner("internal", "none", properties(destination))
+                .withPropertyValues("spring.rabbitmq.password=wrong").run(context ->
+                        assertThat(context).hasFailed().getFailure().hasStackTraceContaining("TL0080")
+                                .hasStackTraceContaining("destination=" + destination)
+                                .hasStackTraceContaining("ACCESS_REFUSED"));
+    }
+
+    /** D-206: an unreachable broker is no startup failure for a publisher; publications wait for resubmission. */
+    @Test void ac_evt_39_rabbit_publisher_starts_without_broker_and_resubmits_once_it_is_reachable()
+            throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        try (var port = new BrokerPort(BROKER.getHost(), BROKER.getAmqpPort())) {
+            CloudStreamHost.rabbitRunner("internal", "none", properties(destination))
+                    .withPropertyValues(local(port)).run(context -> {
+                        assertThat(context).hasNotFailed();
+                        var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+                        var repository = context.getBean(EventPublicationRepository.class);
+                        transaction.executeWithoutResult(status -> context.publishEvent(new OrderPlaced("down")));
+                        await(() -> !repository.findFailedPublications(
+                                EventPublicationRepository.FailedCriteria.ALL).isEmpty());
+                        assertThat(repository.findIncompletePublications()).hasSize(1);
+                        port.open();
+                        context.getBean(IncompleteEventPublications.class).resubmitIncompletePublications(
+                                ignored -> true);
+                        await(() -> repository.findIncompletePublications().isEmpty());
+                        // The exchange declared once the broker was reachable is the durable fanout (D-200).
+                        template.execute(channel -> channel.exchangeDeclare(destination, "fanout", true));
+                        var observer = admin.declareQueue().getName();
+                        admin.declareBinding(new org.springframework.amqp.core.Binding(observer,
+                                org.springframework.amqp.core.Binding.DestinationType.QUEUE, destination, "", null));
+                        transaction.executeWithoutResult(status -> context.publishEvent(new OrderPlaced("up")));
+                        var delivered = template.receive(observer, 10_000);
+                        assertThat(delivered).isNotNull();
+                        assertThat(new String(delivered.getBody(), StandardCharsets.UTF_8))
+                                .isEqualTo("{\"id\":\"up\"}");
+                    });
+        }
+    }
+
+    /** D-206: the exchange check an unreachable broker deferred fails the send instead of confirming a drop. */
+    @Test void ac_evt_39_rabbit_publisher_deferred_exchange_check_fails_sends_against_topic_exchange()
+            throws Exception {
+        String destination = "orders-" + UUID.randomUUID();
+        admin.declareExchange(ExchangeBuilder.topicExchange(destination).durable(true).build());
+        try (var port = new BrokerPort(BROKER.getHost(), BROKER.getAmqpPort())) {
+            CloudStreamHost.rabbitRunner("internal", "none", properties(destination))
+                    .withPropertyValues(local(port)).run(context -> {
+                        assertThat(context).hasNotFailed();
+                        port.open();
+                        var transport = context.getBean(EventTransport.class);
+                        for (var attempt : List.of("first", "second")) {
+                            assertThat(transport.send(destination, new EventTransport.Envelope(TYPE, "payment",
+                                    "{\"id\":\"" + attempt + "\"}", Map.of())).toCompletableFuture())
+                                    .failsWithin(Duration.ofSeconds(30)).withThrowableThat()
+                                    .withStackTraceContaining("TL0080")
+                                    .withStackTraceContaining("destination=" + destination)
+                                    .withStackTraceContaining("PRECONDITION_FAILED");
+                        }
+                    });
+        }
+    }
+
+    private static String[] local(BrokerPort port) {
+        return new String[] {"spring.rabbitmq.host=127.0.0.1", "spring.rabbitmq.port=" + port.port,
+                "spring.rabbitmq.connection-timeout=2s"};
     }
 
     private int unacknowledged(String queue) {

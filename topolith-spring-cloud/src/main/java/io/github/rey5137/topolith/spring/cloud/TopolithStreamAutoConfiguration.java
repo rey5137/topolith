@@ -29,6 +29,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.cloud.function.context.FunctionRegistration;
 import org.springframework.cloud.function.context.FunctionRegistry;
+import org.springframework.cloud.stream.binder.Binding;
 import org.springframework.cloud.stream.binding.BindingService;
 import org.springframework.cloud.stream.config.BindingServiceProperties;
 import org.springframework.cloud.stream.function.StreamBridge;
@@ -61,6 +62,9 @@ public class TopolithStreamAutoConfiguration {
         private final StreamErrorPolicy errorPolicy;
         private final Map<GroupKey, Group> groups = new ConcurrentHashMap<>();
         private final Map<String, String> outputs = new ConcurrentHashMap<>();
+        private final Map<String, Binding<?>> producers = new ConcurrentHashMap<>();
+        /** Rabbit destinations whose exchange check an unreachable broker deferred to the next send (D-206). */
+        private final java.util.Set<String> unverified = ConcurrentHashMap.newKeySet();
         private final AtomicBoolean destroyed = new AtomicBoolean();
         private final Duration sendTimeout;
         private final ConfigurableListableBeanFactory beans;
@@ -95,7 +99,10 @@ public class TopolithStreamAutoConfiguration {
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             try {
                 if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
-                prepareOutput(destination, envelope.publisherModule());
+                try { bindOutput(destination); }
+                catch (RuntimeException failure) {
+                    throw outputFailure(destination, envelope.publisherModule(), failure);
+                }
                 var binding = outputs.get(destination);
                 var message = MessageBuilder.withPayload(envelope.payload())
                         .copyHeaders(EnvelopeHeaders.encode(envelope)).build();
@@ -110,43 +117,95 @@ public class TopolithStreamAutoConfiguration {
 
         @Override public void prepareOutput(String destination, String publisher) {
             try { prepareOutputs(java.util.List.of(destination)); }
-            catch (RuntimeException failure) {
-                var original = properties.getBindings().get(destination);
-                var binder = original == null || original.getBinder() == null
-                        ? properties.getDefaultBinder() : original.getBinder();
-                throw new TopolithException(new Diagnostic(TopolithCode.TL0080,
-                        "Event transport cannot prepare its outbound destination: publisher=" + publisher
-                                + ", destination=" + destination + ", binder=" + binder + ": " + failure.getMessage(),
-                        "Select the Kafka, RabbitMQ or test binder; for RabbitMQ set "
-                                + "spring.rabbitmq.publisher-confirm-type=correlated; check broker connectivity."));
+            catch (RuntimeException failure) { throw outputFailure(destination, publisher, failure); }
+        }
+
+        private TopolithException outputFailure(String destination, String publisher, RuntimeException failure) {
+            var original = properties.getBindings().get(destination);
+            var binder = original == null || original.getBinder() == null
+                    ? properties.getDefaultBinder() : original.getBinder();
+            return new TopolithException(new Diagnostic(TopolithCode.TL0080,
+                    "Event transport cannot prepare its outbound destination: publisher=" + publisher
+                            + ", destination=" + destination + ", binder=" + binder + ": " + brokerCause(failure),
+                    "Select the Kafka, RabbitMQ or test binder; for RabbitMQ set "
+                            + "spring.rabbitmq.publisher-confirm-type=correlated; check broker connectivity, "
+                            + "credentials and that the destination's exchange is a durable fanout."));
+        }
+
+        /**
+         * D-206: a broker that cannot be reached is not a startup failure for a publisher. Its publications stay
+         * incomplete and are resubmitted; the first send binds or verifies the destination again.
+         */
+        @Override public synchronized void prepareOutputs(java.util.Collection<String> destinations) {
+            if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
+            for (var destination : destinations) {
+                try { bindOutput(destination); }
+                catch (RuntimeException failure) {
+                    if (!StreamBinderPolicy.unreachable(failure)) {
+                        throw failure;
+                    }
+                    LOG.warn("Event transport cannot reach the broker for destination {}; sends fail and their "
+                            + "publications are resubmitted until it can: {}", destination, brokerCause(failure));
+                }
             }
         }
 
-        @Override public synchronized void prepareOutputs(java.util.Collection<String> destinations) {
+        /** Binds the destination once; a Rabbit exchange check deferred by an unreachable broker runs before a send. */
+        private synchronized void bindOutput(String destination) {
             if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
-            try {
-                for (var destination : destinations) {
-                    if (outputs.containsKey(destination)) { continue; }
-                    var binding = outputBinding(destination);
-                    if (beans.containsBean(binding)) { throw new IllegalStateException("Reserved bean: " + binding); }
-                    var configuration = properties.getBindingProperties(binding);
-                    configuration.setDestination(destination);
-                    var original = properties.getBindings().get(destination);
-                    if (original != null) { configuration.setBinder(original.getBinder()); }
-                    outputs.put(destination, binding);
-                    // Only these bindings use synchronous broker acceptance and bounded native timeouts.
-                    properties.getProducerProperties(binding).setErrorChannelEnabled(false);
-                    properties.getProducerProperties(binding).setUseNativeEncoding(false);
-                    var rabbit = StreamBinderPolicy.producer(bindings, binding, sendTimeout);
-                    var channel = (DirectChannel) beans.initializeBean(new DirectChannel(), binding);
-                    beans.registerSingleton(binding, channel);
-                    var output = bindings.bindProducer(channel, binding);
-                    if (rabbit) { StreamBinderPolicy.customizeBinding(output, destination, sendTimeout); }
+            if (outputs.containsKey(destination)) {
+                if (unverified.contains(destination)) {
+                    StreamBinderPolicy.verifyRabbitProducer(producers.get(destination), destination);
+                    unverified.remove(destination);
                 }
+                return;
+            }
+            var binding = outputBinding(destination);
+            if (beans.containsBean(binding)) { throw new IllegalStateException("Reserved bean: " + binding); }
+            Binding<?> output;
+            boolean rabbit;
+            try {
+                var configuration = properties.getBindingProperties(binding);
+                configuration.setDestination(destination);
+                var original = properties.getBindings().get(destination);
+                if (original != null) { configuration.setBinder(original.getBinder()); }
+                outputs.put(destination, binding);
+                // Only these bindings use synchronous broker acceptance and bounded native timeouts.
+                properties.getProducerProperties(binding).setErrorChannelEnabled(false);
+                properties.getProducerProperties(binding).setUseNativeEncoding(false);
+                rabbit = StreamBinderPolicy.producer(bindings, binding, sendTimeout);
+                var channel = (DirectChannel) beans.initializeBean(new DirectChannel(), binding);
+                beans.registerSingleton(binding, channel);
+                output = bindings.bindProducer(channel, binding);
+                if (output != null) { producers.put(destination, output); }
+                StreamBinderPolicy.verifyProducer(output, rabbit);
+                if (rabbit) { StreamBinderPolicy.customizeBinding(output, destination, sendTimeout); }
+            } catch (StreamBinderPolicy.Unreachable deferred) {
+                throw deferred; // Cloud Stream keeps retrying this binding in the background; keep it.
             } catch (RuntimeException failure) {
-                try { clearBindings(); }
+                try { discardOutput(destination); }
                 catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
+            }
+            if (rabbit) {
+                unverified.add(destination);
+                StreamBinderPolicy.verifyRabbitProducer(output, destination);
+                unverified.remove(destination);
+            }
+        }
+
+        /** Removes one destination's output, so a failure leaves the other bindings and the listeners running. */
+        private void discardOutput(String destination) {
+            var binding = outputs.remove(destination);
+            unverified.remove(destination);
+            producers.remove(destination);
+            if (binding == null) { return; }
+            try { bindings.unbindProducers(null, binding); }
+            finally {
+                properties.getBindings().remove(binding);
+                if (beans.containsSingleton(binding)) {
+                    ((DefaultSingletonBeanRegistry) beans).destroySingleton(binding);
+                }
             }
         }
 
@@ -182,6 +241,8 @@ public class TopolithStreamAutoConfiguration {
             } finally {
                 groups.clear();
                 outputs.clear();
+                producers.clear();
+                unverified.clear();
             }
             if (failure != null) { throw failure; }
         }
@@ -322,8 +383,12 @@ public class TopolithStreamAutoConfiguration {
                 Consumer<Message<?>> function = functions.lookup(Consumer.class, name);
                 var channel = new DirectChannel();
                 channel.subscribe(function::accept);
-                bindings.bindConsumer(channel, binding);
+                var bound = bindings.bindConsumer(channel, binding);
                 started = true;
+                // StreamBinderPolicy.consumer answers true only for the Rabbit binder.
+                StreamBinderPolicy.verifyConsumer(bindings, binding, bound,
+                        properties.getConsumerProperties(binding).isAutoStartup(), retryMalformedMessages,
+                        key.destination(), key.consumerGroup());
             }
 
             void accept(Message<String> message) {

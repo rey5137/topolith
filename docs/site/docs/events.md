@@ -77,11 +77,14 @@ The Kafka and AMQP adapters interoperate with Cloud Stream's Kafka and RabbitMQ 
 host may run either during a rolling switch. On RabbitMQ every destination is a durable fanout exchange and a
 subscription is the durable queue `<destination>.<application>.<module>`, which both adapters declare identically.
 Kafka uses the topic and the consumer group `<application>.<module>` in both. An exchange of another type under a
-destination's name fails the native adapter's startup with TL0077 and a broker 406. Cloud Stream's RabbitMQ binder only
-logs such a failure, so check the broker's logs. An exchange that an earlier Cloud Stream run declared as a topic
-exchange (the binder default) must be deleted before the host starts. Cloud Stream retries a binding that fails at
-startup in the background every 30 seconds; set `spring.cloud.stream.binding-retry-interval=0` to fail startup instead
-(Kafka reports TL0077).
+destination's name fails the native adapter's startup with TL0077 and a broker 406. With Cloud Stream, Topolith checks
+each binding after the binder creates it, rather than relying on the binder's logs or its background retry (D-206): a
+listener whose binding fails, or whose exchange or queue is not what Topolith declares, fails startup with TL0077, and
+a publisher whose broker rejects its exchange or credentials fails with TL0080. An exchange that an earlier Cloud
+Stream run declared as a topic exchange (the binder default) must be deleted before the host starts. A publisher whose
+broker is unreachable at startup logs a warning and starts: its sends fail and the publications are resubmitted once
+the broker is back, and on RabbitMQ the exchange check runs before the first send that reaches the broker. A listener
+binding with `auto-startup=false` skips only the "is it running" check.
 
 When several transports exist, explicitly select one with `topolith.events.transport`. A host-defined Modulith
 `EventExternalizationConfiguration` must compose Topolith's configuration through

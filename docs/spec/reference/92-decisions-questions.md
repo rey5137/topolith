@@ -218,6 +218,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-206 | **After Cloud Stream binds Topolith's bindings, Topolith verifies them: a listener fails startup with TL0077 and a publisher with TL0080, except that a publisher whose broker is unreachable starts and its sends fail; see below** | R-EVT-06, AC-EVT-39, D-198, D-199, D-203, D-205, INV-4 | owner, 2026-12-03 |
 | D-207 | **`org.springframework.amqp..` is also allowed in the Cloud Stream module, only for D-206's Rabbit binder check, which loads only with the Rabbit binder; see below** | AC-BUILD-27, D-206, INV-7 | owner, 2026-12-03 |
 | D-208 | **The contract-type rule (D-56) also checks every non-static field of each type a descriptor `publishes`** | R-ARCH-02, AC-ARCH-38, Q-35, D-188 | owner, 2026-12-03 |
+| D-209 | **Tag and publish 0.1.0 (M0–M11 plus D-208) to Maven Central.** Ends D-133's hold | All planned milestones are verified; no open question remains | Owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 

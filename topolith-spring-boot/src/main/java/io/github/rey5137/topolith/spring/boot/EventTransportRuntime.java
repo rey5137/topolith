@@ -63,7 +63,8 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
         List<Diagnostic> problems = new ArrayList<>();
         List<EventTransport.Subscription> requested = new ArrayList<>();
         String application = environment.getProperty("spring.application.name", "");
-        for (var crossing : events.crossings()) {
+        var crossings = events.crossings();
+        for (var crossing : crossings) {
             if (transport == null) {
                 problems.add(problem(TopolithCode.TL0072, crossing, "transport is missing"));
             }
@@ -80,12 +81,12 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
                         crossing.listener(), application));
             }
         }
-        if (transport instanceof TestEventTransport test && !test.inTestContext() && events.crossings().isEmpty()) {
+        if (transport instanceof TestEventTransport test && !test.inTestContext() && crossings.isEmpty()) {
             problems.add(new Diagnostic(TopolithCode.TL0076, "The in-memory event transport is outside a test.",
                     "Use a production EventTransport or a Spring test context."));
         }
         if (transport != null && !requested.isEmpty() && !transport.supportsInbound()) {
-            for (var crossing : events.crossings()) {
+            for (var crossing : crossings) {
                 if (events.topology().internal().contains(crossing.listener())) {
                     problems.add(problem(TopolithCode.TL0077, crossing, "selected transport has no inbound"));
                 }
@@ -137,13 +138,13 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
 
     @Override public boolean enabled() {
         return beans.getBeanNamesForType(EventTransport.class, false, false).length > 0
-                && events.publishers().entrySet().stream()
-                        .anyMatch(entry -> events.topology().internal().contains(entry.getValue()));
+                && events.publishers().values().stream().anyMatch(events.topology().internal()::contains);
     }
 
     @Override public java.util.Set<String> listeningModules() {
+        var publishers = publishingModules();
         return events.listens().entrySet().stream().filter(entry -> entry.getValue().stream()
-                        .anyMatch(type -> publishingModules().contains(events.publishers().get(type))))
+                        .anyMatch(type -> publishers.contains(events.publishers().get(type))))
                 .map(java.util.Map.Entry::getKey)
                 .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
     }

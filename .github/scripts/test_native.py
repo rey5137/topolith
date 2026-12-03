@@ -67,12 +67,11 @@ class NativeTest(unittest.TestCase):
             self.assertIn(term, roadmap, term)
         self.assertIn('native.md', (ROOT / 'docs/site/mkdocs.yml').read_text())
 
-    def test_ac_build_25_unreleased_changelog_covers_m10_without_a_release_tag(self):
+    def test_ac_build_25_the_0_1_0_changelog_section_covers_m10(self):
         changelog = (ROOT / 'CHANGELOG.md').read_text()
-        self.assertNotIn('## [0.1.0]', changelog)
-        unreleased = changelog.split('## [Unreleased]', 1)[1].split('\n## [', 1)[0]
-        for term in ('Planned as 0.1.0', 'AOT and native builds', 'topolith:verify', 'TL0063', 'TL0066'):
-            self.assertIn(term, unreleased)
+        release = changelog.split('## [0.1.0]', 1)[1].split('\n## [', 1)[0]
+        for term in ('AOT and native builds', 'topolith:verify', 'TL0063', 'TL0066'):
+            self.assertIn(term, release)
 
 
 if __name__ == '__main__':

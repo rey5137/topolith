@@ -211,6 +211,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-199 | **Outbound preparation failure is TL0080; see below** | R-EVT-04..05, INV-10 | owner, 2026-12-02 |
 | D-200 | **One handshake per exposed module; broker per destination; see below** | R-VAL-04, R-EVT-04, INV-2, INV-4, INV-7 | M11.6, 2026-12-03; owner |
 | D-201 | **Mock external publishers use a test stub transport; see below** | R-EVT-04, R-EVT-06 | owner, 2026-12-03 |
+| D-202 | **The transport SPI subscribes every subscription in one batch call; see below** | R-EVT-04, R-EVT-06, INV-4 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1460,3 +1461,23 @@ The stub advertises inbound support, returns a no-op subscription handle, never 
 and reports a neutral `stub` broker id. The mocked publisher emits no events, just as its HTTP calls are stubbed.
 This does not permit `InMemoryEventTransport` for external crossings: TL0076 and transport validation stay unchanged.
 Real external-publisher delivery is exercised by the Kafka hybrid sample; mock contexts test HTTP behavior only.
+
+### D-202 — Batch subscribe (M11 gate)
+
+`EventTransport.subscribe(Map<Subscription, Consumer<Envelope>>)` replaces the per-subscription call. The host calls
+it once at lifecycle start, only with at least one subscription, passing an unmodifiable map in crossing order. The
+transport starts delivery only inside the call, so a shared destination or consumer group never runs before every
+callback is registered. The one returned handle is idempotent, is closed on stop, and stops all consumption before
+it releases the callbacks. A record of a type with no callback on a shared destination is still acknowledged and
+skipped (D-196); a record arriving once closing has begun is never acknowledged, and the host's callbacks throw
+after stop. A plain `UnsupportedOperationException` from the call reports TL0077 for each subscription; the internal
+`ActivationFailure` still attributes TL0077 to one subscription. The Kafka, AMQP and Cloud Stream adapters reject a
+second batch overlapping a group that is still open, and a failed start stops and releases what the batch started.
+The internal `EventSubscriptionLifecycle.activateSubscriptions` barrier is removed; `prepareOutputs` stays.
+
+Rationale: per-subscription calls let the native adapters start a shared container on the first type and acknowledge
+the waiting backlog of the others, and close types one at a time while the container kept consuming (INV-4). Custom
+transports, and adapter modules that must not depend on `spring.boot.internal`, can now be correct with shared
+destinations and consumer groups, with no call-order contract. The SPI is still `@Incubating`.
+Alternatives: a javadoc-only ordering rule (unimplementable for custom transports, which never learn when
+subscribing ends); a `default void start()` hook (needs a matching stop rule and is easy to misimplement).

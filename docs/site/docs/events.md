@@ -60,6 +60,10 @@ The externalizing payment-service uses Spring Modulith's JDBC Event Publication 
 persistent datasource in a deployment that must recover outstanding publications after a process restart.
 An externalizing host without a persistent registry fails with TL0074. Configure async execution in that host.
 
+A custom `EventTransport` receives every inbound subscription of the host in one `subscribe` call at startup. It
+must start consuming only inside that call and return one handle whose close stops consuming before it releases the
+callbacks. Then several event types can share one destination or consumer group without losing a waiting backlog.
+
 When several transports exist, explicitly select one with `topolith.events.transport`. A host-defined Modulith
 `EventExternalizationConfiguration` must compose Topolith's configuration through
 `TopolithEventExternalization.compose(hostConfiguration)`; replacing it fails with TL0075.

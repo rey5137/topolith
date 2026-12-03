@@ -264,8 +264,10 @@ class ExposureTest {
                     return destination.equals("orders") ? "kafka" : "amqp";
                 }
                 @Override public boolean supportsInbound() { return true; }
-                @Override public AutoCloseable subscribe(Subscription subscription,
-                        java.util.function.Consumer<Envelope> handler) { return () -> { }; }
+                @Override public AutoCloseable subscribe(
+                        java.util.Map<Subscription, java.util.function.Consumer<Envelope>> subscriptions) {
+                    return () -> { };
+                }
                 @Override public java.util.concurrent.CompletionStage<Void> send(String destination, Envelope value) {
                     return java.util.concurrent.CompletableFuture.completedFuture(null);
                 }

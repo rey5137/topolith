@@ -107,7 +107,7 @@ class KafkaTransportTest {
         var attempts = new AtomicInteger();
         var allow = new AtomicBoolean();
         var subscription = new EventTransport.Subscription(ENVELOPE.eventType(), "orders", "user", "host");
-        var handle = transport.subscribe(subscription,
+        var handle = BrokerTestSupport.subscribe(transport, subscription,
                 envelope -> {
                     assertThat(envelope).isEqualTo(ENVELOPE);
                     attempts.incrementAndGet();

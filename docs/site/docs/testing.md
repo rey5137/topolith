@@ -114,7 +114,7 @@ EventTransport mockedPaymentEvents() {
         }
 
         @Override
-        public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
+        public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
             return () -> { };
         }
     };

@@ -70,37 +70,55 @@ public class TopolithAmqpAutoConfiguration {
         @Override public String broker(String destination) { return "amqp"; }
         @Override public boolean supportsInbound() { return true; }
 
-        @Override public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
-            var exchange = new FanoutExchange(subscription.destination());
-            var queue = new Queue(subscription.consumerGroup(), true);
-            admin.declareExchange(exchange);
-            admin.declareQueue(queue);
-            admin.declareBinding(BindingBuilder.bind(queue).to(exchange));
-            String name = queue.getName();
-            Group group = groups.computeIfAbsent(name, ignored -> new Group(name));
-            if (group.callbacks.putIfAbsent(subscription.eventType(), inbound) != null) {
-                throw new IllegalStateException("Duplicate AMQP subscription for " + subscription);
-            }
-            try { group.container.start(); }
-            catch (RuntimeException failure) {
-                group.callbacks.remove(subscription.eventType());
-                if (group.callbacks.isEmpty()) {
-                    groups.remove(name);
-                    group.container.stop();
+        /** D-202: declares every queue and registers every callback before the first container starts. */
+        @Override public synchronized AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
+            var handle = new Handle();
+            for (var entry : subscriptions.entrySet()) {
+                var subscription = entry.getKey();
+                String name = subscription.consumerGroup();
+                if (groups.containsKey(name)) {
+                    throw new IllegalStateException("Duplicate AMQP subscription for " + subscription);
                 }
+                Group group = handle.groups.computeIfAbsent(name, ignored -> new Group(name, handle));
+                if (group.callbacks.putIfAbsent(subscription.eventType(), entry.getValue()) != null) {
+                    throw new IllegalStateException("Duplicate AMQP subscription for " + subscription);
+                }
+            }
+            groups.putAll(handle.groups);
+            try {
+                for (var subscription : subscriptions.keySet()) {
+                    var exchange = new FanoutExchange(subscription.destination());
+                    var queue = new Queue(subscription.consumerGroup(), true);
+                    admin.declareExchange(exchange);
+                    admin.declareQueue(queue);
+                    admin.declareBinding(BindingBuilder.bind(queue).to(exchange));
+                }
+                handle.groups.values().forEach(group -> group.container.start());
+            } catch (RuntimeException failure) {
+                try { handle.close(); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
-            var closed = new AtomicBoolean();
-            return () -> {
-                if (closed.compareAndSet(false, true)) { unsubscribe(name, group, subscription.eventType()); }
-            };
+            return handle;
         }
 
-        private synchronized void unsubscribe(String name, Group group, String type) {
-            group.callbacks.remove(type);
-            if (group.callbacks.isEmpty()) {
-                groups.remove(name, group);
-                group.container.stop();
+        private final class Handle implements AutoCloseable {
+            final Map<String, Group> groups = new LinkedHashMap<>();
+            final AtomicBoolean closing = new AtomicBoolean();
+
+            /** Stops every container before releasing callbacks; a message seen while closing is requeued. */
+            @Override public void close() {
+                if (!closing.compareAndSet(false, true)) { return; }
+                RuntimeException failure = null;
+                for (var group : groups.values()) {
+                    try { group.container.stop(); }
+                    catch (RuntimeException problem) {
+                        if (failure == null) { failure = problem; } else { failure.addSuppressed(problem); }
+                    }
+                }
+                synchronized (AmqpTransport.this) { AmqpTransport.this.groups.values().removeAll(groups.values()); }
+                groups.values().forEach(group -> group.callbacks.clear());
+                if (failure != null) { throw failure; }
             }
         }
 
@@ -108,7 +126,7 @@ public class TopolithAmqpAutoConfiguration {
             private final Map<String, Consumer<Envelope>> callbacks = new java.util.concurrent.ConcurrentHashMap<>();
             private final SimpleMessageListenerContainer container;
 
-            Group(String queue) {
+            Group(String queue, Handle handle) {
                 container = new SimpleMessageListenerContainer(template.getConnectionFactory());
                 container.setQueueNames(queue);
                 container.setAcknowledgeMode(AcknowledgeMode.AUTO);
@@ -117,6 +135,7 @@ public class TopolithAmqpAutoConfiguration {
                     throw new ImmediateRequeueAmqpException("Inbound transaction failed", failure);
                 });
                 container.setMessageListener((org.springframework.amqp.core.MessageListener) message -> {
+                    if (handle.closing.get()) { throw new IllegalStateException("Event subscriptions are closed"); }
                     Map<String, String> headers = new LinkedHashMap<>();
                     message.getMessageProperties().getHeaders()
                             .forEach((key, value) -> headers.put(key, value.toString()));

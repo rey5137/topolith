@@ -30,7 +30,8 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
     private final EventTopology events;
     private EventTransport transport;
     private List<EventTransport.Subscription> subscriptions = List.of();
-    private final List<AutoCloseable> handles = new ArrayList<>();
+    private AutoCloseable handle;
+    private java.util.concurrent.atomic.AtomicBoolean accepting = new java.util.concurrent.atomic.AtomicBoolean();
     private ApplicationContext context;
     private boolean running;
 
@@ -134,28 +135,29 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
             var inbound = new EventInbound(this, context, beans.getBean(JsonMapper.class),
                     beans.getBeanProvider(ContextPropagation.class).getIfAvailable(),
                     beans.getBean(PlatformTransactionManager.class));
+            // D-202: one batch call, so a shared destination starts only once every callback is registered.
+            var open = new java.util.concurrent.atomic.AtomicBoolean(true);
+            accepting = open;
+            Map<EventTransport.Subscription, java.util.function.Consumer<EventTransport.Envelope>> callbacks =
+                    new java.util.LinkedHashMap<>();
+            for (var subscription : subscriptions) {
+                callbacks.put(subscription, envelope -> {
+                    if (!open.get()) { throw new IllegalStateException("Event subscriptions are closed"); }
+                    inbound.accept(subscription, envelope);
+                });
+            }
             try {
-                for (var subscription : subscriptions) {
-                    try {
-                        handles.add(java.util.Objects.requireNonNull(transport.subscribe(subscription,
-                                envelope -> inbound.accept(subscription, envelope)), "subscription handle"));
-                    } catch (UnsupportedOperationException failure) {
-                        throw new TopolithException(List.of(problem(TopolithCode.TL0077,
-                                new EventTopology.Crossing(subscription.eventType(),
-                                        events.publishers().get(subscription.eventType()),
-                                        subscription.listeningModule()),
-                                "selected transport rejected inbound")));
-                    }
-                }
-                if (transport instanceof EventSubscriptionLifecycle lifecycle) {
-                    try { lifecycle.activateSubscriptions(); }
-                    catch (EventSubscriptionLifecycle.ActivationFailure failure) {
-                        var subscription = failure.subscription();
-                        throw new TopolithException(List.of(problem(TopolithCode.TL0077,
-                                new EventTopology.Crossing(subscription.eventType(),
-                                        events.publishers().get(subscription.eventType()),
-                                        subscription.listeningModule()), failure.getMessage())));
-                    }
+                try {
+                    handle = java.util.Objects.requireNonNull(
+                            transport.subscribe(java.util.Collections.unmodifiableMap(callbacks)),
+                            "subscription handle");
+                } catch (EventSubscriptionLifecycle.ActivationFailure failure) {
+                    throw new TopolithException(List.of(problem(TopolithCode.TL0077,
+                            crossing(failure.subscription()), failure.getMessage())));
+                } catch (UnsupportedOperationException failure) {
+                    throw new TopolithException(subscriptions.stream().map(subscription -> problem(
+                            TopolithCode.TL0077, crossing(subscription), "selected transport rejected inbound"))
+                            .toList());
                 }
             } catch (RuntimeException | Error failure) {
                 try { stop(); } catch (RuntimeException close) { failure.addSuppressed(close); }
@@ -167,19 +169,20 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
 
     @Override
     public void stop() {
-        RuntimeException failure = null;
-        for (var handle : List.copyOf(handles)) {
-            try { handle.close(); }
-            catch (Exception exception) {
-                if (failure == null) {
-                    failure = new IllegalStateException("Cannot close event subscription", exception);
-                }
-                else { failure.addSuppressed(exception); }
-            }
-        }
-        handles.clear();
+        accepting.set(false);
+        var closing = handle;
+        handle = null;
         running = false;
-        if (failure != null) { throw failure; }
+        if (closing == null) { return; }
+        try { closing.close(); }
+        catch (Exception exception) {
+            throw new IllegalStateException("Cannot close event subscriptions", exception);
+        }
+    }
+
+    private EventTopology.Crossing crossing(EventTransport.Subscription subscription) {
+        return new EventTopology.Crossing(subscription.eventType(), events.publishers().get(subscription.eventType()),
+                subscription.listeningModule());
     }
 
     String handshake(String module, String version) {

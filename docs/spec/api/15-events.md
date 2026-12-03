@@ -143,8 +143,13 @@ mean the same transport. Cloud Stream resolves the destination's binder; a host 
 D-190 fixes the SPI: `send(destination, Envelope)` returns `CompletionStage<Void>` after broker acceptance, in
 bounded time. It runs outside a transaction after commit, concurrently and on resubmission; throws or failed stages
 leave the publication failed. `supportsInbound()` is read once at startup without contacting the broker.
-`subscribe(Subscription, Consumer<Envelope>)` starts during `SmartLifecycle.start`, after all singletons and before
-the web server; its idempotent close handle stops delivery and is closed on shutdown. Consumer threads call the
+`subscribe(Map<Subscription, Consumer<Envelope>>)` receives every subscription of the host in one call (D-202), once
+during `SmartLifecycle.start`, after all singletons and before the web server, and only when there is at least one
+subscription. The map is unmodifiable and iterates in crossing order. The transport starts delivery only inside the
+call, once every callback is registered. Its one idempotent close handle is closed on shutdown and stops all
+consumption before releasing the callbacks; a record arriving once closing has begun is never acknowledged, and a
+callback reached after the host stops throws. A transport that cannot consume throws
+`UnsupportedOperationException`. Consumer threads call the
 callback; return means the REQUIRES_NEW inbound transaction committed, throws require redelivery without ack.
 The immutable `Envelope` fields are `eventType`, `publisherModule`, JSON-string `payload` and D-90 string `headers`;
 `Subscription` fields are `eventType`, `destination`, `listeningModule` and `application`, with consumer group
@@ -282,7 +287,8 @@ providing at-least-once delivery. A subscribed event without an inbound fails st
 publisher, listener and missing inbound (D-180, D-182).
 The subscription set and deserialization lookup come only from resolved internal/loopback modules' `listens`.
 TL0077 is validated with TL0072/TL0073/TL0076 before subscribing, using `supportsInbound()`; an unsupported
-`subscribe` also raises TL0077. With subscriptions, blank `spring.application.name` fails with TL0079 naming the
+`subscribe` also raises TL0077, once for each subscription of the host (D-202). With subscriptions, blank
+`spring.application.name` fails with TL0079 naming the
 listening module and property; without subscriptions no name is required (D-190, D-193).
 
 Kafka and AMQP inbound are tested with Testcontainers; Cloud Stream uses its test binder and real Kafka and RabbitMQ
@@ -300,7 +306,10 @@ externalized-event and transport report and the listener-side warning are specif
   Covered by `AmqpAdapterTest.ac_evt_34_*` and `KafkaTransportTest.ac_evt_34_35_*`. `KafkaAdapterTest.ac_evt_34_*`
   supplies broker integration coverage, including two event types sharing one single-partition topic and group;
   the AMQP checks cover both shared exchanges and separate exchanges feeding one module queue. Both broker tests
-  also cover modules with disjoint subscriptions sharing a destination, skipping unrelated event types.
+  also cover modules with disjoint subscriptions sharing a destination, skipping unrelated event types. With two
+  types on one group (D-202), a backlog of both waiting across a restart is delivered, closing while both are
+  published loses no record, a second batch overlapping an open group is rejected, and a failed start releases the
+  groups it registered; the Kafka test also shows a failed container start stops the container already started.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
   retry belongs to the registry and does not rerun a successful listener merely because another failed.
@@ -313,9 +322,10 @@ externalized-event and transport report and the listener-side warning are specif
   acknowledgment after commit, including redelivery after a failed inbound transaction. Closing a subscription
   cancels retries promptly and fails racing deliveries without acknowledgment. Missing required envelope metadata
   fails delivery; only a present, valid unsubscribed type is skipped. Generated inbound and outbound bindings
-  honor the destination's configured binder. A closed type may re-subscribe while another type keeps the shared
-  binding open; deliveries racing the old callback's closure still fail. TL0077 names the failed activation's
-  destination and consumer group (D-198).
+  honor the destination's configured binder. Closing the batch handle rejects on every shared binding before
+  unbinding it; deliveries racing the closure fail, and the same group may then subscribe again. A second batch
+  overlapping an open group is rejected, and a failed binding unbinds every group of its batch. TL0077 names the
+  failed activation's destination and consumer group (D-198, D-202).
   Covered by `CloudStreamAdapterTest.ac_evt_36_*` with the test binder and persistent JDBC registry,
   `CloudStreamLifecycleTest.ac_evt_36_*`, `StreamBinderPolicyTest.ac_evt_36_*`,
   `StreamErrorPolicyTest.ac_evt_36_*`, `EventDeliveryTest.ac_evt_36_*` and

@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.samples.paymenttests;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -27,7 +28,7 @@ public class StubPaymentEvents {
             }
 
             @Override
-            public AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
+            public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
                 return () -> { };
             }
         };

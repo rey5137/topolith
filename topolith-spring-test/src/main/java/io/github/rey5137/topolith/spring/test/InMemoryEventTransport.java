@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -88,11 +89,12 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     }
 
     @Override
-    public synchronized AutoCloseable subscribe(Subscription subscription, Consumer<Envelope> inbound) {
+    public synchronized AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
         checkOpen();
-        var registration = new Registration(subscription, inbound);
-        registrations.add(registration);
-        return registration;
+        var added = subscriptions.entrySet().stream()
+                .map(entry -> new Registration(entry.getKey(), entry.getValue())).toList();
+        registrations.addAll(added);
+        return () -> added.forEach(Registration::close);
     }
 
     /** Retains accepted publications until {@link #release(boolean, int)}. */
@@ -223,8 +225,10 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
         }
 
         void deliver(Pending item) {
-            if (active && subscription.destination().equals(item.destination())
+            if (subscription.destination().equals(item.destination())
                     && subscription.eventType().equals(item.envelope().eventType())) {
+                // D-202: a closed subscription rejects, so the item stays failed instead of being dropped.
+                if (!active) { throw new IllegalStateException("Event subscription is closed"); }
                 inbound.accept(roundTrip(item.envelope()));
             }
         }

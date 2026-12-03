@@ -268,13 +268,16 @@ class CloudStreamAdapterTest {
             var one = new EventTransport.Subscription(TYPE, "shared", "user", "host");
             var two = new EventTransport.Subscription("payment.api.Other", "shared", "user", "host");
             var three = new EventTransport.Subscription(TYPE, "shared", "payment", "host");
-            var a = transport.subscribe(one, first::add);
-            var b = transport.subscribe(two, second::add);
-            var c = transport.subscribe(three, other::add);
-            ((EventSubscriptionLifecycle) transport).activateSubscriptions();
+            var batch = new java.util.LinkedHashMap<EventTransport.Subscription,
+                    java.util.function.Consumer<EventTransport.Envelope>>();
+            batch.put(one, first::add);
+            batch.put(two, second::add);
+            batch.put(three, other::add);
+            var all = transport.subscribe(batch);
             try {
                 assertThat(context.getBean(BindingService.class).getConsumerBindingNames()).hasSize(2);
-                assertThatThrownBy(() -> transport.subscribe(one, first::add))
+                assertThatThrownBy(() -> transport.subscribe(Map.of(new EventTransport.Subscription(
+                        "payment.api.Third", "shared", "user", "host"), first::add)))
                         .isInstanceOf(IllegalStateException.class).hasMessageContaining("Duplicate event subscription");
                 var input = context.getBean(InputDestination.class);
                 input.send(message(TYPE, "one"), "shared");
@@ -294,12 +297,7 @@ class CloudStreamAdapterTest {
                 assertThat(first).hasSize(2);
                 assertThat(first.get(1)).isEqualTo(first.getFirst());
                 assertThat(other).hasSize(2);
-                a.close();
-                a.close();
-                input.send(message(two.eventType(), "again"), "shared");
-                assertThat(second).hasSize(2);
-                assertThat(context.getBean(BindingService.class).getConsumerBindingNames()).hasSize(2);
-            } finally { a.close(); b.close(); c.close(); }
+            } finally { all.close(); all.close(); }
             assertThat(context.getBean(BindingService.class).getConsumerBindingNames()).isEmpty();
             assertThat(context.getBean(BindingServiceProperties.class).getBindings()).isEmpty();
         });
@@ -363,15 +361,20 @@ class CloudStreamAdapterTest {
             var transport = new TopolithStreamAutoConfiguration.StreamTransport(context.getBean(StreamBridge.class),
                     bindings, properties, functions);
             var subscription = new EventTransport.Subscription(TYPE, "orders", "user", "host");
-            when(bindings.bindConsumer(any(), any())).thenThrow(new IllegalStateException("binding rejected"));
+            var batch = new java.util.LinkedHashMap<EventTransport.Subscription,
+                    java.util.function.Consumer<EventTransport.Envelope>>();
+            batch.put(subscription, ignored -> { });
+            batch.put(new EventTransport.Subscription(TYPE, "orders", "payment", "host"), ignored -> { });
+            doReturn(java.util.List.of()).doThrow(new IllegalStateException("binding rejected"))
+                    .when(bindings).bindConsumer(any(), any());
             try {
-                transport.subscribe(subscription, ignored -> { });
-                assertThatThrownBy(transport::activateSubscriptions)
+                assertThatThrownBy(() -> transport.subscribe(batch))
                         .isInstanceOf(IllegalStateException.class).hasMessage("binding rejected");
+                verify(bindings, times(2)).bindConsumer(any(), any());
+                verify(bindings, times(2)).unbindConsumers(any());
                 assertThat(properties.getBindings()).isEmpty();
                 doReturn(java.util.List.of()).when(bindings).bindConsumer(any(), any());
-                var handle = transport.subscribe(subscription, ignored -> { });
-                transport.activateSubscriptions();
+                var handle = transport.subscribe(Map.of(subscription, ignored -> { }));
                 assertThat(properties.getBindings()).hasSize(1);
                 handle.close();
                 handle.close();
@@ -387,9 +390,8 @@ class CloudStreamAdapterTest {
             var properties = new BindingServiceProperties();
             var transport = new TopolithStreamAutoConfiguration.StreamTransport(context.getBean(StreamBridge.class),
                     bindings, properties, context.getBean(FunctionRegistry.class));
-            transport.subscribe(new EventTransport.Subscription(TYPE, "orders", "user", "host"), ignored -> { });
-            transport.subscribe(new EventTransport.Subscription(TYPE, "orders", "payment", "host"), ignored -> { });
-            transport.activateSubscriptions();
+            transport.subscribe(Map.of(new EventTransport.Subscription(TYPE, "orders", "user", "host"), ignored -> { },
+                    new EventTransport.Subscription(TYPE, "orders", "payment", "host"), ignored -> { }));
             doThrow(new IllegalStateException("unbind rejected"), new IllegalStateException("unbind rejected"))
                     .when(bindings).unbindConsumers(any());
             try {
@@ -418,14 +420,13 @@ class CloudStreamAdapterTest {
                 return java.util.List.of();
             });
             try {
-                transport.subscribe(new EventTransport.Subscription(TYPE, "shared", "user", "host"),
+                var batch = new java.util.LinkedHashMap<EventTransport.Subscription,
+                        java.util.function.Consumer<EventTransport.Envelope>>();
+                batch.put(new EventTransport.Subscription(TYPE, "shared", "user", "host"),
                         event -> received.add(event.payload()));
-                transport.subscribe(new EventTransport.Subscription("payment.api.Other", "shared", "user", "host"),
+                batch.put(new EventTransport.Subscription("payment.api.Other", "shared", "user", "host"),
                         event -> received.add(event.payload()));
-                verify(bindings, times(0)).bindConsumer(any(), any());
-                assertThat(received).isEmpty();
-                transport.activateSubscriptions();
-                transport.activateSubscriptions();
+                transport.subscribe(batch);
                 assertThat(received).containsExactly("{\"id\":\"a\"}", "{\"id\":\"b\"}");
                 verify(bindings, times(1)).bindConsumer(any(), any());
             } finally { transport.destroy(); }

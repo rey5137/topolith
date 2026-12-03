@@ -51,15 +51,45 @@ class InMemoryEventTransportTest {
         return new Subscription(Created.class.getName(), Created.class.getName(), module, "test");
     }
 
+    private static AutoCloseable subscribe(InMemoryEventTransport transport, Subscription subscription,
+            java.util.function.Consumer<Envelope> inbound) {
+        return transport.subscribe(Map.of(subscription, inbound));
+    }
+
+    @Test
+    void ac_evt_22_one_batch_registers_every_subscription_and_a_closed_one_keeps_its_delivery_failed()
+            throws Exception {
+        try (var transport = transport()) {
+            var first = new ArrayList<Envelope>();
+            var second = new ArrayList<Envelope>();
+            var handle = new java.util.concurrent.atomic.AtomicReference<AutoCloseable>();
+            var batch = new java.util.LinkedHashMap<Subscription, java.util.function.Consumer<Envelope>>();
+            batch.put(subscription("first"), event -> {
+                first.add(event);
+                try { handle.get().close(); } catch (Exception failure) { throw new IllegalStateException(failure); }
+            });
+            batch.put(subscription("second"), second::add);
+            handle.set(transport.subscribe(batch));
+            transport.send(Created.class.getName(), envelope("stopping"));
+            var failure = assertThrows(IllegalStateException.class, () -> transport.awaitIdle(Duration.ofSeconds(5)));
+            assertEquals("Event subscription is closed", failure.getMessage());
+            assertEquals(List.of(envelope("stopping")), first);
+            assertTrue(second.isEmpty());
+            transport.release(false, 1);
+            assertThrows(IllegalStateException.class, () -> transport.awaitIdle(Duration.ofSeconds(5)));
+            assertTrue(second.isEmpty(), "a closed subscription never consumes its retained delivery");
+        }
+    }
+
     @Test
     void ac_evt_22_json_copies_support_duplicate_requests_reordering_and_separate_consumer_groups() throws Exception {
         try (var transport = transport()) {
             var first = new ArrayList<Envelope>();
             var second = new ArrayList<Envelope>();
             var removed = new ArrayList<Envelope>();
-            transport.subscribe(subscription("first"), first::add);
-            transport.subscribe(subscription("second"), second::add);
-            var handle = transport.subscribe(subscription("removed"), removed::add);
+            subscribe(transport, subscription("first"), first::add);
+            subscribe(transport, subscription("second"), second::add);
+            var handle = subscribe(transport, subscription("removed"), removed::add);
             handle.close();
             handle.close();
             transport.hold();
@@ -90,7 +120,7 @@ class InMemoryEventTransportTest {
         try (var transport = transport()) {
             var fail = new AtomicBoolean(true);
             var received = new ArrayList<Envelope>();
-            transport.subscribe(subscription("listener"), event -> {
+            subscribe(transport, subscription("listener"), event -> {
                 if (fail.getAndSet(false)) { throw new IllegalStateException("retry"); }
                 received.add(event);
             });
@@ -112,11 +142,11 @@ class InMemoryEventTransportTest {
             var fail = new AtomicBoolean(true);
             var attempts = new ArrayList<Envelope>();
             var healthy = new ArrayList<Envelope>();
-            transport.subscribe(subscription("failing"), event -> {
+            subscribe(transport, subscription("failing"), event -> {
                 attempts.add(event);
                 if (fail.getAndSet(false)) { throw new IllegalStateException("retry"); }
             });
-            transport.subscribe(subscription("healthy"), healthy::add);
+            subscribe(transport, subscription("healthy"), healthy::add);
             transport.send(Created.class.getName(), envelope("first"));
             assertThrows(IllegalStateException.class, () -> transport.awaitIdle(Duration.ofSeconds(5)));
             transport.send(Created.class.getName(), envelope("second"));
@@ -137,11 +167,11 @@ class InMemoryEventTransportTest {
             var fail = new AtomicBoolean(true);
             var retried = new ArrayList<Envelope>();
             var received = new ArrayList<Envelope>();
-            transport.subscribe(subscription("failing"), event -> {
+            subscribe(transport, subscription("failing"), event -> {
                 if (fail.get()) { throw new IllegalStateException("retry"); }
                 retried.add(event);
             });
-            transport.subscribe(subscription("healthy"), received::add);
+            subscribe(transport, subscription("healthy"), received::add);
             transport.hold();
             transport.send(Created.class.getName(), envelope("retry"));
             transport.release(false, copies);
@@ -177,7 +207,7 @@ class InMemoryEventTransportTest {
         try (var transport = transport()) {
             var received = new ArrayList<Envelope>();
             String publisherThread = Thread.currentThread().getName();
-            transport.subscribe(subscription("listener"), event -> {
+            subscribe(transport, subscription("listener"), event -> {
                 assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
                 assertNotEquals(publisherThread, Thread.currentThread().getName());
                 received.add(event);
@@ -204,8 +234,9 @@ class InMemoryEventTransportTest {
         try (var selected = transport(); var unselected = transport()) {
             var delivered = new ArrayList<Envelope>();
             var unwanted = new ArrayList<Envelope>();
-            selected.subscribe(new Subscription(Created.class.getName(), "custom", "listener", "test"), delivered::add);
-            unselected.subscribe(subscription("listener"), unwanted::add);
+            subscribe(selected, new Subscription(Created.class.getName(), "custom", "listener", "test"),
+                    delivered::add);
+            subscribe(unselected, subscription("listener"), unwanted::add);
             var event = new OutboundEvent(selected, "custom", envelope("selected"));
             new TransactionTemplate(new Manager()).executeWithoutResult(status -> {
                 selected.onApplicationEvent(event);
@@ -223,7 +254,7 @@ class InMemoryEventTransportTest {
         var transport = transport();
         var started = new CountDownLatch(1);
         var unblock = new CountDownLatch(1);
-        transport.subscribe(subscription("listener"), event -> {
+        subscribe(transport, subscription("listener"), event -> {
             started.countDown();
             try { assertTrue(unblock.await(5, TimeUnit.SECONDS)); }
             catch (InterruptedException failure) { Thread.currentThread().interrupt(); }
@@ -238,6 +269,6 @@ class InMemoryEventTransportTest {
             transport.close();
         }
         assertThrows(IllegalStateException.class, () -> transport.send(Created.class.getName(), envelope("closed")));
-        assertThrows(IllegalStateException.class, () -> transport.subscribe(subscription("closed"), event -> { }));
+        assertThrows(IllegalStateException.class, () -> subscribe(transport, subscription("closed"), event -> { }));
     }
 }

@@ -24,7 +24,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 import static io.github.rey5137.topolith.events.BrokerTestSupport.await;
+import static io.github.rey5137.topolith.events.BrokerTestSupport.subscribe;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers
 @Timeout(120)
@@ -53,11 +55,11 @@ class AmqpAdapterTest {
         var first = new LinkedBlockingQueue<EventTransport.Envelope>();
         var second = new LinkedBlockingQueue<EventTransport.Envelope>();
         var third = new LinkedBlockingQueue<EventTransport.Envelope>();
-        var one = transport.subscribe(new EventTransport.Subscription("type", destination, "user", "host-one"),
+        var one = subscribe(transport, new EventTransport.Subscription("type", destination, "user", "host-one"),
                 first::add);
-        var two = transport.subscribe(new EventTransport.Subscription("type", destination, "user", "host-two"),
+        var two = subscribe(transport, new EventTransport.Subscription("type", destination, "user", "host-two"),
                 second::add);
-        var three = transport.subscribe(new EventTransport.Subscription("type", destination, "payment", "host-one"),
+        var three = subscribe(transport, new EventTransport.Subscription("type", destination, "payment", "host-one"),
                 third::add);
         try {
             var envelope = new EventTransport.Envelope("type", "payment", " {\"id\":7} ", Map.of("trace", "captured"));
@@ -79,7 +81,7 @@ class AmqpAdapterTest {
         var cancelled = new EventTransport.Envelope("payment.api.OrderCancelled", "payment", "{}", Map.of());
         var received = new LinkedBlockingQueue<EventTransport.Envelope>();
         var probe = new BrokerTestSupport.Probe(transport);
-        try (var audit = transport.subscribe(new EventTransport.Subscription(cancelled.eventType(), destination,
+        try (var audit = subscribe(transport, new EventTransport.Subscription(cancelled.eventType(), destination,
                 "audit", host), received::add)) {
             BrokerInboundHost.runner(probe, host, destination, "external", "internal").run(context -> {
                 assertThat(context).hasNotFailed();
@@ -144,11 +146,12 @@ class AmqpAdapterTest {
         String secondDestination = sharedExchange ? firstDestination : "orders-" + UUID.randomUUID();
         var first = new LinkedBlockingQueue<EventTransport.Envelope>();
         var second = new LinkedBlockingQueue<EventTransport.Envelope>();
-        try (var one = transport.subscribe(new EventTransport.Subscription("first", firstDestination, "user", host),
-                    first::add);
-                var two = transport.subscribe(new EventTransport.Subscription(
-                        "second", secondDestination, "user", host),
-                    second::add)) {
+        try (var both = transport.subscribe(Map.of(
+                new EventTransport.Subscription("first", firstDestination, "user", host), first::add,
+                new EventTransport.Subscription("second", secondDestination, "user", host), second::add))) {
+            assertThatThrownBy(() -> subscribe(transport, new EventTransport.Subscription(
+                    "third", firstDestination, "user", host), first::add))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("Duplicate AMQP subscription");
             var original = new EventTransport.Envelope("first", "payment", "{}", Map.of());
             var other = new EventTransport.Envelope("second", "payment", "{}", Map.of());
             transport.send(firstDestination, original).toCompletableFuture().get(10, TimeUnit.SECONDS);
@@ -156,6 +159,37 @@ class AmqpAdapterTest {
             assertThat(first.poll(10, TimeUnit.SECONDS)).isEqualTo(original);
             assertThat(second.poll(10, TimeUnit.SECONDS)).isEqualTo(other);
             assertThat(new RabbitAdmin(connection).getQueueProperties(host + ".user")).isNotNull();
+        }
+    }
+
+    @Test void ac_evt_34_restart_with_a_waiting_backlog_on_a_shared_queue_loses_none() throws Exception {
+        BrokerTestSupport.restartWithBacklogLosesNothing(transport, "orders-" + UUID.randomUUID(),
+                "orders-" + UUID.randomUUID(), "backlog-" + UUID.randomUUID());
+    }
+
+    @Test void ac_evt_34_closing_while_publishing_on_a_shared_queue_loses_nothing() throws Exception {
+        BrokerTestSupport.closeWhilePublishingLosesNothing(transport, "orders-" + UUID.randomUUID(),
+                "closing-" + UUID.randomUUID());
+    }
+
+    @Test void ac_evt_34_a_failed_declaration_starts_nothing_and_releases_the_groups() throws Exception {
+        String host = "partial-" + UUID.randomUUID();
+        String destination = "orders-" + UUID.randomUUID();
+        String conflicting = "orders-" + UUID.randomUUID();
+        new RabbitAdmin(connection).declareExchange(new org.springframework.amqp.core.TopicExchange(conflicting));
+        var user = new EventTransport.Subscription("first", destination, "user", host);
+        var batch = new java.util.LinkedHashMap<EventTransport.Subscription,
+                java.util.function.Consumer<EventTransport.Envelope>>();
+        var received = new LinkedBlockingQueue<EventTransport.Envelope>();
+        batch.put(user, received::add);
+        batch.put(new EventTransport.Subscription("second", conflicting, "audit", host), received::add);
+        assertThatThrownBy(() -> transport.subscribe(batch)).isInstanceOf(RuntimeException.class);
+        var admin = new RabbitAdmin(connection);
+        assertThat(admin.getQueueInfo(host + ".user").getConsumerCount()).isZero();
+        try (var restarted = subscribe(transport, user, received::add)) {
+            var envelope = new EventTransport.Envelope("first", "payment", "{}", Map.of());
+            transport.send(destination, envelope).toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertThat(received.poll(10, TimeUnit.SECONDS)).isEqualTo(envelope);
         }
     }
 

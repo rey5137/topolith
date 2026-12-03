@@ -101,7 +101,8 @@ its `verify` goal defaults to Maven's `verify` phase. In that configured project
 ./mvnw -B -ntp compile topolith:verify
 ```
 
-A mismatch fails with `TL0066` and names the descriptor field to rebuild. This matters for hand-written descriptors
+A mismatch fails with `TL0066` and names the descriptor field to rebuild. A `publishes` entry that is not a record or
+final class fails with `TL0068`. This matters for hand-written descriptors
 as well as generated ones. There is no Gradle verify goal yet.
 
 ## Native exceptions

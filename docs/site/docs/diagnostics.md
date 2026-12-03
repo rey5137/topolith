@@ -119,7 +119,7 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 
 | Code | Meaning | Severity | Fix |
 |---|---|---|---|
-| `TL0068` | Misplaced `@TopolithEvent` (D-175) | failure | Declare the event in its publisher API. |
+| `TL0068` | Misplaced or non-final `@TopolithEvent` (D-175, D-204) | failure | Declare a record or final class in its publisher API. |
 | `TL0069` | Listener on an undeclared module's event (D-175) | failure | Declare the publisher dependency. |
 | `TL0070` | Published event value does not round-trip as JSON; raised in a Spring TestContext (D-175, D-183, D-189) | failure | Use JSON values that round-trip unchanged. |
 | `TL0071` | Cross-module listener lacks after-commit async (D-176) | failure | Use an after-commit async listener. |

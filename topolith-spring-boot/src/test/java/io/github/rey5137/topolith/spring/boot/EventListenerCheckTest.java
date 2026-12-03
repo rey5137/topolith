@@ -13,10 +13,12 @@ import io.github.rey5137.topolith.spring.boot.eventfixture.host.EventHost;
 import io.github.rey5137.topolith.spring.boot.eventfixture.listener.ListenerConfiguration;
 import io.github.rey5137.topolith.spring.boot.eventfixture.listener.ListenerConfiguration.Collector;
 import io.github.rey5137.topolith.spring.boot.eventfixture.publisher.api.Created;
+import io.github.rey5137.topolith.spring.boot.eventfixture.publisher.api.Shapes;
 import io.github.rey5137.topolith.spring.boot.eventfixture.publisher.PublisherConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -31,9 +33,14 @@ class EventListenerCheckTest {
 
     private void run(String publisher, String listener, String shape, Consumer<AssertableApplicationContext> test)
             throws Exception {
+        run(publisher, listener, shape, Created.class.getName(), test);
+    }
+
+    private void run(String publisher, String listener, String shape, String published,
+            Consumer<AssertableApplicationContext> test) throws Exception {
         var publication = ModuleDescriptor.builder("publisher")
                 .packageName(PublisherConfiguration.class.getPackageName())
-                .apiPackages(List.of(Created.class.getPackageName())).publishes(Set.of(Created.class.getName()))
+                .apiPackages(List.of(Created.class.getPackageName())).publishes(Set.of(published))
                 .apiVersion("1.0.0").build();
         if (publisher.equals("none")) {
             Path file = root.resolve("META-INF/topolith/apis/publisher.properties");
@@ -102,6 +109,34 @@ class EventListenerCheckTest {
             assertNull(context.getStartupFailure());
             assertDoesNotThrow(() -> context.publishEvent(new Created("order")));
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Contract,an interface", "Marker,an annotation", "Kind,an enum", "Base,an abstract class",
+            "Open,a non-final class", "Inner,an inner class"})
+    void ac_evt_03_hand_written_descriptor_listing_a_disallowed_kind_fails_with_tl0068(String type, String reason)
+            throws Exception {
+        String name = Shapes.class.getName() + "$" + type;
+        run("internal", "internal", "plain", name, context -> {
+            var failure = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+            assertEquals(List.of("TL0068"), failure.diagnostics().stream().map(d -> d.code().name()).toList());
+            assertTrue(failure.getMessage().contains(name), failure.getMessage());
+            assertTrue(failure.getMessage().contains("module 'publisher'"), failure.getMessage());
+            assertTrue(failure.getMessage().contains("is " + reason), failure.getMessage());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Valid", "Closed"})
+    void ac_evt_03_hand_written_descriptor_listing_a_record_or_final_class_starts(String type) throws Exception {
+        run("internal", "internal", "plain", Shapes.class.getName() + "$" + type,
+                context -> assertNull(context.getStartupFailure()));
+    }
+
+    @Test
+    void ac_evt_03_none_publisher_listing_a_disallowed_kind_is_not_loaded() throws Exception {
+        run("none", "internal", "plain", Shapes.class.getName() + "$Contract",
+                context -> assertNull(context.getStartupFailure()));
     }
 
     private void write(ModuleDescriptor module) throws Exception {

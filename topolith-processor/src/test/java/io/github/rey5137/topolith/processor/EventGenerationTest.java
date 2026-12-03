@@ -9,6 +9,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -113,7 +114,7 @@ class EventGenerationTest {
         sources.put("example/orders/api/GetterOnly.java", """
                 package example.orders.api;
                 @io.github.rey5137.topolith.annotation.TopolithEvent
-                public class GetterOnly { public String getName() { return "value"; } }
+                public final class GetterOnly { public String getName() { return "value"; } }
                 """);
         var result = Javac.compile(work.resolve("getter-only"), sources, List.of(Javac.core()), Javac.VERSION);
         assertTrue(result.success(), result.errors());
@@ -249,6 +250,44 @@ class EventGenerationTest {
         assertTrue(result.errors().contains("example.orders.api.child.Wrong"));
         assertTrue(result.errors().contains("orders"));
         assertTrue(result.errors().contains("api packages"));
+    }
+
+    private static final String MARK = "@io.github.rey5137.topolith.annotation.TopolithEvent ";
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "interface Wrong { }|Wrong|an interface",
+            "@interface Wrong { }|Wrong|an annotation",
+            "enum Wrong { ONE }|Wrong|an enum",
+            "abstract class Wrong { }|Wrong|an abstract class",
+            "class Wrong { }|Wrong|a non-final class",
+            "sealed interface Wrong permits Wrong.Sub { record Sub() implements Wrong { } }|Wrong|an interface",
+            "class Outer { class Wrong { } }|Outer$Wrong|a non-final class",
+            "class Outer { final class Wrong { } }|Outer$Wrong|an inner class",
+            "class Outer { record Wrong(String name) { } }|Outer$Wrong|",
+            "class Outer { static final class Wrong { } }|Outer$Wrong|",
+            "record Wrong(String name) { }|Wrong|",
+            "final class Wrong { }|Wrong|"})
+    void ac_evt_03_marker_on_a_disallowed_kind_names_type_module_and_reason(String declaration, String name,
+            String reason) throws Exception {
+        // the marker goes on the type named Wrong, wherever it is declared
+        String source = declaration.replaceFirst("((?:sealed |abstract |final |static )*(?:class|interface|@interface"
+                + "|enum|record) Wrong)", MARK + "$1");
+        var sources = new LinkedHashMap<>(api());
+        sources.put("example/orders/api/" + name.split("\\$")[0] + ".java",
+                "package example.orders.api;\npublic " + source);
+        var result = Javac.compile(work.resolve("kind"), sources, List.of(Javac.core()), Javac.VERSION);
+        String type = "example.orders.api." + name;
+        if (reason == null) {
+            assertTrue(result.success(), result.errors());
+            assertTrue(result.api("orders").publishes().contains(type), result.api("orders").publishes().toString());
+            return;
+        }
+        assertFalse(result.success());
+        assertTrue(result.errors().contains("TL0068"), result.errors());
+        assertTrue(result.errors().contains(type), result.errors());
+        assertTrue(result.errors().contains("module 'orders'"), result.errors());
+        assertTrue(result.errors().contains("is " + reason), result.errors());
     }
 
     @Test

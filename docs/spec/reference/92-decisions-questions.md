@@ -213,6 +213,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-201 | **Mock external publishers use a test stub transport; see below** | R-EVT-04, R-EVT-06 | owner, 2026-12-03 |
 | D-202 | **The transport SPI subscribes every subscription in one batch call; see below** | R-EVT-04, R-EVT-06, INV-4 | owner, 2026-12-03 |
 | D-203 | **Every host with a selected transport needs durable delivery, checked in topolith-spring-boot; see below** | R-EVT-05, R-EVT-06, INV-4, INV-10 | owner, 2026-12-03 |
+| D-204 | **`@TopolithEvent` marks only a record or a final, concrete top-level or static nested class; anything else fails with TL0068, at compile time, in `topolith:verify` and at startup; see below** | R-EVT-01, R-EVT-03, INV-4, INV-6, INV-10 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1528,3 +1529,36 @@ transport on `topolith-spring-boot`, dropped every event silently, and a listene
 R-EVT-06's at-least-once delivery relies on (INV-4).
 Alternatives: a TL0074 check per adapter (reproduces the gap for every custom and future adapter); documenting
 at-most-once delivery for listener-only hosts (rejected by owner).
+
+### D-204 — Event type kinds (M11 gate)
+
+Events are routed by exact class: the publication capture and the delivery policy look a published value up by
+`getClass().getName()` in `publishes`, and the inbound deserializes to the listed class. A subtype of a marked
+interface or class therefore never matched: with an external publisher the event was never sent, and with a loopback
+publisher the in-process copy was not suppressed, so the transport was bypassed and placement parity broke
+(INV-4, INV-6).
+
+`@TopolithEvent` may mark only a **record** or a **final, concrete (non-abstract) top-level or static nested class**.
+An interface, annotation, enum, abstract class, non-final class or inner (non-static) class fails with TL0068. TL0068
+is unreleased, so widening it from "misplaced" is allowed under INV-10 (as D-200 and D-203 did). It is checked:
+
+- **At compile time** by the processor, for each marked type in an api package or compiled in the module: the message
+  names the type, the module and the reason. The api-package check stays and is reported independently.
+- **In `topolith:verify`**, over each compiled marked type and each `publishes` entry of a hand-written descriptor
+  that resolves to a class file: the same TL0068, so adopters with hand-written descriptors fail at build, not at
+  startup. It reads class-file flags only (a build-time probe, with no runtime hint).
+- **At startup**, in `EventListenerCheck`, over every `publishes` entry of an activated (not `none`, INV-2) module or
+  API descriptor, however it reached the runtime: processor-generated, hand-written, older, or baked by AOT. A class
+  that does not resolve keeps its current diagnostic.
+
+**Enums are rejected.** (1) An enum constant with a body is an anonymous subclass whose `getClass()` is `Foo$1`, so
+the exact-class lookup misses it: the very loss this decision closes. (2) An enum carries no payload, so it round-trips
+(TL0070) and deserializes inbound only as a bare name, and no event needs one. (3) Accepting only enums without
+constant bodies is a rule the processor, `topolith:verify` and the startup check could not state as simply as "record
+or final class".
+
+Rationale: a descriptor lists concrete classes, and a runtime that can only match them exactly must refuse the kinds
+that have subtypes.
+Alternatives: a runtime hierarchy lookup (complicates inbound deserialization and the descriptor's `listens`, which
+would have to name abstract types); allowing non-final classes with an exact-class contract (silent loss for
+subclasses).

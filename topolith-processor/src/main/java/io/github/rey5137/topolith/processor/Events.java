@@ -17,6 +17,8 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
@@ -56,8 +58,14 @@ final class Events {
         for (TypeElement type : new HashSet<>(types)) {
             if (!marked(type)) { continue; }
             String pkg = env.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+            String kind = api.contains(pkg) || compiled.contains(type) ? disallowedKind(type) : null;
+            if (kind != null) {
+                problems.add(new Diagnostic(TopolithCode.TL0068, "Event '" + binary(type) + "' in module '" + id
+                        + "' is " + kind + ".", "Mark only a record or a final, concrete top-level or static nested"
+                        + " class with @TopolithEvent: events are routed by exact class (D-204)."));
+            }
             if (api.contains(pkg)) {
-                publishes.add(binary(type));
+                if (kind == null) { publishes.add(binary(type)); }
             } else if (compiled.contains(type)) {
                 problems.add(new Diagnostic(TopolithCode.TL0068, "Event '" + binary(type) + "' in module '" + id
                         + "' is outside its api packages " + api + ".", "Move @TopolithEvent to an api package."));
@@ -97,6 +105,21 @@ final class Events {
             types.add(type);
             collect(type, types);
         }
+    }
+
+    /** Why a marked type cannot carry the marker (D-204), or null for a record or a final, concrete class. */
+    private static String disallowedKind(TypeElement type) {
+        boolean inner = type.getNestingKind() == NestingKind.MEMBER && !type.getModifiers().contains(Modifier.STATIC);
+        return switch (type.getKind()) {
+            case RECORD -> inner ? "an inner class" : null;
+            case CLASS -> type.getModifiers().contains(Modifier.ABSTRACT) ? "an abstract class"
+                    : !type.getModifiers().contains(Modifier.FINAL) ? "a non-final class"
+                    : inner ? "an inner class" : null;
+            case INTERFACE -> "an interface";
+            case ANNOTATION_TYPE -> "an annotation";
+            case ENUM -> "an enum";
+            default -> "not a record or a final class";
+        };
     }
 
     private boolean marked(TypeElement type) {

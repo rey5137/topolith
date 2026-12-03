@@ -53,7 +53,9 @@ covers event hints. The optional adapters retain INV-2's no-activation behavior 
 The `topolith-maven-plugin` module's `topolith:verify` goal checks a hand-written descriptor's `package`, `provides`,
 `requires`, `audiences` and `publishes` against the module's compiled classes. Each mismatch fails the build with
 TL0066 identifying the mismatched field; a generated descriptor passes trivially. This lifts D-19 (D-173); a Gradle
-equivalent is deferred. The `publishes` check arrives with event declarations in M11.2.
+equivalent is deferred. The `publishes` check arrives with event declarations in M11.2. It also fails with TL0068
+when a `publishes` entry or compiled marked type is an interface, annotation, enum, abstract, non-final or inner
+class (D-204).
 
 - AC-BUILD-03 (M0.3): A deliberately bad fixture proves a non-JDK core dependency fails the ArchUnit layering rule.
 - AC-BUILD-04 (M0.3): A deliberately bad fixture proves Spring outside `topolith-spring-*` or `topolith-events` fails
@@ -71,7 +73,8 @@ equivalent is deferred. The `publishes` check arrives with event declarations in
 - AC-BUILD-22 (M10.5): Each mismatched descriptor field fails `topolith:verify` with TL0066 identifying the field.
 - AC-BUILD-23 (M11.2): `topolith:verify` also checks `publishes` against compiled classes, failing with TL0066 on a
   mismatch and accepting a matching declaration. Covered by `DescriptorVerificationTest.ac_build_23_*`, including
-  a separately compiled API artifact and a repeated verify invocation.
+  a separately compiled API artifact and a repeated verify invocation. A disallowed event kind fails with TL0068
+  (D-204), covered by `DescriptorVerificationTest.ac_evt_03_*`.
 - AC-BUILD-27 (M11.4): Layering permits the guarded Modulith, Kafka and AMQP adapters in optional `topolith-events`;
   fixtures putting these dependencies in non-optional modules or Spring outside the allowed integration modules
   fail ArchUnit checks. Without Modulith or a broker's classes, its adapter does not activate.

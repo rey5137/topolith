@@ -4,6 +4,10 @@ Declare cross-module events in the publisher's API with `@TopolithEvent`. Module
 `listens`, and startup validates listener dependencies, placement and transport selection. Cross-module listeners
 must run asynchronously after commit (`@Async` with `@TransactionalEventListener`, or `@ApplicationModuleListener`).
 
+`@TopolithEvent` marks only a record or a final, concrete top-level or static nested class, because events are routed
+by exact class. An interface, enum, abstract, non-final or inner class fails with `TL0068`, at compile time, in
+`topolith:verify` and at startup.
+
 ## Sample: payment to user
 
 Payment publishes `PaymentCharged` inside the successful charge transaction. User records the payment id in its own

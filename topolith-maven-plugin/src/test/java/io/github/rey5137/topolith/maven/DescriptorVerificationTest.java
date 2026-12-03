@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -533,4 +534,34 @@ class DescriptorVerificationTest {
         mismatch(check, "publishes", "example.api.Events$Created");
     }
 
+    @Test
+    void ac_evt_03_publishes_entry_with_a_disallowed_kind_fails_with_tl0068() throws Exception {
+        Path output = compile("event-kinds", Map.of("example/api/Kinds.java", """
+                package example.api;
+                public class Kinds {
+                    public interface Contract { }
+                    public @interface Marker { }
+                    public enum Kind { ONE }
+                    public abstract static class Base { }
+                    public static class Open { }
+                    public final class Inner { }
+                    @io.github.rey5137.topolith.annotation.TopolithEvent public record Valid(String name) { }
+                    public static final class Closed { }
+                }
+                """, "example/user/Module.java", "package example.user; public class Module {}"), false);
+        Map<String, String> reasons = Map.of("Contract", "an interface", "Marker", "an annotation", "Kind", "an enum",
+                "Base", "an abstract class", "Open", "a non-final class", "Inner", "an inner class");
+        for (var reason : reasons.entrySet()) {
+            String name = "example.api.Kinds$" + reason.getKey();
+            descriptor(output, module().apiPackages(Set.of("example.api"))
+                    .publishes(Set.of("example.api.Kinds$Valid", name)).build());
+            var failure = assertThrows(MojoFailureException.class, mojo(output)::execute);
+            assertTrue(failure.getMessage().contains("TL0068: Event '" + name + "' in module 'user' is "
+                    + reason.getValue() + "."), failure.getMessage());
+        }
+        descriptor(output, module().apiPackages(Set.of("example.api"))
+                .publishes(Set.of("example.api.Kinds$Valid", "example.api.Kinds$Closed")).build());
+        var closed = assertThrows(MojoFailureException.class, mojo(output)::execute);
+        assertFalse(closed.getMessage().contains("TL0068"), closed.getMessage());
+    }
 }

@@ -118,6 +118,17 @@ public final class VerifyMojo extends AbstractMojo {
             mismatch(module, "requires", "missing module " + missing, problems);
         }
         Set<String> publishes = index.publishes(root, module.apiPackages());
+        Set<String> published = new TreeSet<>(publishes);
+        published.addAll(module.publishes());
+        for (String name : published) {
+            var node = index.get(name.replace('.', '/'));
+            String kind = node == null ? null : BytecodeIndex.disallowedKind(node);
+            if (kind != null) {
+                problems.add(new Diagnostic(TopolithCode.TL0068, "Event '" + name + "' in module '" + module.id()
+                        + "' is " + kind + ".", "Mark only a record or a final, concrete top-level or static nested"
+                        + " class with @TopolithEvent: events are routed by exact class (D-204).").toString());
+            }
+        }
         if (!publishes.equals(module.publishes())) {
             mismatch(module, "publishes", "compiled=" + publishes + ", descriptor=" + module.publishes(), problems);
         }

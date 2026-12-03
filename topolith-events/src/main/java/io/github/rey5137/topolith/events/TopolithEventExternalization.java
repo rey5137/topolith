@@ -32,14 +32,13 @@ public final class TopolithEventExternalization {
 
     private record Composed(TopolithEventExternalization owner, EventExternalizationConfiguration host)
             implements EventExternalizationConfiguration {
-        private boolean envelope(Object event) { return event instanceof Envelope; }
         @Override public boolean supports(Object event) {
             if (event instanceof Envelope value) {
                 return owner.source.publishes(value.publisherModule(), value.eventType());
             }
             return host.supports(event);
         }
-        @Override public Object map(Object event) { return envelope(event) ? event : host.map(event); }
+        @Override public Object map(Object event) { return event instanceof Envelope ? event : host.map(event); }
         @Override public RoutingTarget determineTarget(Object event) {
             return event instanceof Envelope value
                     ? RoutingTarget.forTarget(owner.source.destination(value.eventType())).withoutKey()

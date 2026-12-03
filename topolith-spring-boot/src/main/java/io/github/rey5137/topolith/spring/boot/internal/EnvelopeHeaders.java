@@ -21,7 +21,8 @@ public final class EnvelopeHeaders {
         Map<String, String> result = new LinkedHashMap<>();
         result.put(TYPE, envelope.eventType());
         result.put(PUBLISHER, envelope.publisherModule());
-        envelope.headers().forEach((key, value) -> result.put(CONTEXT + Base64.getUrlEncoder().withoutPadding()
+        var encoder = Base64.getUrlEncoder().withoutPadding();
+        envelope.headers().forEach((key, value) -> result.put(CONTEXT + encoder
                 .encodeToString(key.getBytes(StandardCharsets.UTF_8)), value));
         return result;
     }

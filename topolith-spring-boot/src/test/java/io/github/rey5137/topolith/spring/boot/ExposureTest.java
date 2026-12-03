@@ -245,7 +245,8 @@ class ExposureTest {
         java.nio.file.Files.writeString(root.resolve("META-INF/topolith/modules/account.properties"),
                 "\npublishes=" + first + "," + second + "\n", java.nio.file.StandardOpenOption.APPEND);
         java.nio.file.Files.writeString(root.resolve("META-INF/topolith/apis/account.properties"),
-                "\npublishes=" + AccountContract.class.getName() + "\n", java.nio.file.StandardOpenOption.APPEND);
+                "\npublishes=" + io.github.rey5137.topolith.spring.boot.errorfixture.account.api.AccountFrozen.class
+                        .getName() + "\n", java.nio.file.StandardOpenOption.APPEND);
         serve(null, List.of(HandshakeTransport.class), context -> {
             var report = ModuleHandshake.read(get(context, "/account/.topolith/handshake").body(), "account");
             assertTrue(report.transport());

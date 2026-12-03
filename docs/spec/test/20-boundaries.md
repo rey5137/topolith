@@ -19,10 +19,14 @@ INV-4, INV-5, P-4 and D-4; owner resolution and the API shape are D-56.
 ### R-ARCH-02 — Contract types
 
 Contract signatures cannot expose `Page`, `Stream`, entities, `InputStream` or lazy proxies (the exact name-based list
-is D-56). The descriptor's API packages identify the contract types to check. Implements INV-5 and INV-6.
+is D-56). The descriptor's API packages identify the contract types to check. The same rule checks every non-static
+field (record components, inherited fields included) of each event type a module or API descriptor `publishes`
+(D-208). Implements INV-5 and INV-6.
 
 - AC-ARCH-05 (M3.1): A fixture for each prohibited contract type fails the architecture check.
 - AC-ARCH-06 (M3.1): A contract using value types passes the contract-type check.
+- AC-ARCH-38 (D-208): A published event type with a prohibited type in a component, a type argument or an inherited
+  field fails the contract-type check; a value event, and a record no descriptor publishes, pass.
 
 ### R-ARCH-03 — Frozen baseline
 

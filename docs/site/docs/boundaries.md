@@ -33,7 +33,7 @@ flowchart TD
 - `requires` has no cycle (`optional` edges never count);
 - module code depends on Topolith only through its annotation and contract packages, so business code cannot branch on
   the topology;
-- contract signatures use no `Page`, `Stream`, `InputStream`, entity, Hibernate proxy or persistent collection.
+- contract signatures, and the fields of every event type a descriptor publishes, use no `Page`, `Stream`, `InputStream`, entity, Hibernate proxy or persistent collection.
 
 Call `TopolithArchitecture.verify()` from a test in the module. It also fails when it finds no module descriptor.
 

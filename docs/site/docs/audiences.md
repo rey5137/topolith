@@ -60,7 +60,7 @@ topolith:
 ```
 
 A gateway host adds `topolith-spring-cloud-gateway`, `spring-cloud-starter-gateway-server-webmvc` and
-`spring-boot-starter-restclient`, using the [platform BOM](guide/configuration.md). This is a servlet gateway;
+`spring-boot-starter-restclient`, using the [platform BOM](guide/getting-started.md#1-import-the-platform-bom). This is a servlet gateway;
 reactive hosts cannot enable it (TL0028), nor list an audience that an internal or loopback module declares. A missing dependency fails with TL0056. No configuration for another
 kind of gateway is generated.
 

@@ -43,7 +43,7 @@ including when their locations differ from the build environment.
 In a native image, each Topolith-managed module Flyway lists its migration resources through Spring's resource
 resolver, since Flyway's classpath scanner cannot enumerate native `resource:` URLs. JVM runners keep Flyway's
 default scanner. A host Flyway's custom resource provider stays on the host; module runners use their own fixed
-locations and provider, following D-32's settings allow-list.
+locations and provider, following the module settings allow-list.
 The runtime TL0020 Liquibase ownership check also uses Spring's accessor in a native image, so `includeAll`
 enumerates the same resources as the module's SpringLiquibase runner. Module migration inventory already uses
 Spring's resolver, both during AOT registration and in runtime validation and changelog selection.
@@ -124,7 +124,7 @@ and runtime proxy policy are unchanged.
 
 `ByValue` uses the declared interfaces at AOT runtime for an interface-returning factory without an existing Spring
 proxy. A plain JVM may use a class proxy from the concrete factory result; callers use the contract interface and
-get the same contract behavior (D-187, INV-6). Final handler providers still fail with `TL0029`; make them non-final.
+get the same contract behavior (the parity rule: a contract behaves the same in every mode). Final handler providers still fail with `TL0029`; make them non-final.
 Rebuild after changing declared types or proxy chains. A `none` module contributes no contract proxy or hint.
 A misconfiguration such as an external module with `expose`, or a loopback module with `expose=false`, is reported
 as `TL0063` by an AOT or native host and as `TL0003` by a JVM host.

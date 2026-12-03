@@ -67,6 +67,7 @@ nav:
       - Testing: testing.md
       - AOT and native builds: native.md
       - Samples: samples.md
+      - Troubleshooting: guide/troubleshooting.md
   - Reference:
       - Configuration: guide/configuration.md
       - Diagnostic codes: diagnostics.md

@@ -1,13 +1,42 @@
 # Getting Started
 
 Topolith lets a Spring Boot business module run in-process (`internal`), remote (`external`) or not at all (`none`),
-chosen per host in configuration, without changing the module's code.
+chosen per host in configuration, without changing the module's code. Version 0.1.0 is on Maven Central under the group
+`io.github.rey5137`.
+
+## Prerequisites
+
+- Java 21 and Spring Boot 4 (the BOM manages the Boot and Spring Cloud versions Topolith is built against).
+- Maven 3.9 or later. Maven is the tested build; there is no Gradle guide or Gradle-tested setup yet.
+- Docker, only for the Kafka-backed hybrid example in [Running Monolith vs Hybrid](#5-running-monolith-vs-hybrid).
+
+## Terms used on this page
+
+| Term | Meaning |
+|---|---|
+| Module | A business package tagged with `@TopolithModule`, split into an `<id>-api` contract JAR and an `<id>-module` implementation JAR. |
+| Host | A Spring Boot application that depends on `topolith-spring-boot` and states a mode for every module on its classpath. |
+| `*-service` | A host that runs one module (for example `payment-service`) so that other hosts can call it. |
+| Contract | The `*-api` interface (with `@HttpExchange` methods) that callers use, in-process or over HTTP. |
+| Descriptor | The `META-INF/topolith/**` properties files the annotation processor writes at compile time. |
+| `internal` | The module runs in this JVM. |
+| `external` | The module runs elsewhere; calls go over HTTP to `remote.url` or `remote.service-id`. |
+| `loopback` | The module runs in this JVM, but calls go through its own HTTP routes, to test parity or serve a gateway. |
+| `none` | The module contributes nothing to this host, even when its JAR is on the classpath. |
+
+See [Modes](../modes.md) and [How it fits together](../architecture.md) for the full definitions.
 
 ## 1. Import the Platform BOM
 
-An adopter project sets `<topolith.version>` to the Topolith release (for example, `0.1.0`) and imports `topolith-bom`
-in `<dependencyManagement>`. The BOM manages Topolith modules together with their baseline Spring Boot and Spring Cloud
+An adopter project sets `<topolith.version>` to the Topolith release and imports `topolith-bom` in
+`<dependencyManagement>`. The BOM manages Topolith modules together with their baseline Spring Boot and Spring Cloud
 versions:
+
+```text
+<properties>
+    <topolith.version>0.1.0</topolith.version>
+</properties>
+```
 
 <!-- snippet: samples/hosts/pom.xml#bom-import -->
 ```xml
@@ -23,6 +52,56 @@ versions:
     </dependencies>
 </dependencyManagement>
 ```
+
+### Dependencies by role
+
+With the BOM imported, Topolith dependencies need no `<version>`:
+
+| Artifact in your build | Add |
+|---|---|
+| Host (`<id>-service` or composed host) | `io.github.rey5137:topolith-spring-boot`, plus the `<id>-api` and `<id>-module` JARs it runs. A host that sets any module `external` also needs `org.springframework.boot:spring-boot-starter-restclient`. |
+| `<id>-api` | `io.github.rey5137:topolith-core` (`provided`; it carries `@TopolithModule`), `org.springframework:spring-web` (for `@HttpExchange`) and the processor in `annotationProcessorPaths` (step 3). |
+| `<id>-module` | The `<id>-api` JAR, `topolith-core` (`provided`), the Spring starters the module itself uses, and the processor in `annotationProcessorPaths` (step 3). |
+| Tests | `io.github.rey5137:topolith-spring-test` in `test` scope (step 6). |
+
+```text
+<dependency>
+    <groupId>io.github.rey5137</groupId>
+    <artifactId>topolith-spring-boot</artifactId>
+</dependency>
+<dependency><!-- only when a module is external -->
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-restclient</artifactId>
+</dependency>
+```
+
+Other artifacts are optional: `topolith-spring-cloud` (service-id discovery, live refresh, retry and circuit breaker),
+`topolith-events` (cross-module events), `topolith-spring-cloud-gateway` ([gateway audiences](../audiences.md)) and
+`topolith-maven-plugin` (the `verify` goal). See [API stability](../stability.md#published-artifacts).
+
+## Minimal start
+
+To see Topolith in an existing Spring Boot application with no remote calls:
+
+1. Import the BOM and add `topolith-spring-boot` to the application.
+2. Put `@TopolithModule(id = "orders")` on a `package-info.java` in the package you want as a module, and add the
+   processor to the compiler plugin (step 3 shows the block).
+3. State the mode in `application.yml`:
+
+    ```text
+    topolith:
+      modules:
+        orders:
+          mode: internal
+    ```
+
+4. Start the application. A valid topology starts as usual and adds nothing to the console. An invalid one stops with a
+   `TLnnnn` code and a fix-it message (for example `TL0001` if the `mode` line is missing; see
+   [Troubleshooting](troubleshooting.md)). With Spring Boot Actuator added and the `topolith` endpoint exposed, `GET /actuator/topolith`
+   reports the topology.
+
+Splitting the module into `-api` and `-module` JARs is what lets other hosts run it as `external`; steps 2 to 4 show
+that layout.
 
 ## 2. Declare a Module (`*-api` and `*-module`)
 
@@ -76,9 +155,13 @@ import io.github.rey5137.topolith.annotation.TopolithModule;
 ## 3. Configure the Annotation Processor
 
 Configure `topolith-processor` and `topolith-core` (at `${topolith.version}`) on `maven-compiler-plugin`'s
-`<annotationProcessorPaths>` in both `<id>-api` and `<id>-module`, passing `-Atopolith.apiVersion=${project.version}` so
-the processor writes `META-INF/topolith/apis/<id>.properties` and `META-INF/topolith/modules/<id>.properties` at compile
-time:
+`<annotationProcessorPaths>`. Use the same block in both `<id>-api` (which gets
+`META-INF/topolith/apis/<id>.properties`) and `<id>-module` (which gets `META-INF/topolith/modules/<id>.properties`);
+the example shows the `payment-module` copy. A host needs no processor.
+
+`-Atopolith.apiVersion` is the version recorded in the descriptors as `api-version`. Hosts compare it with the remote
+provider's at readiness (`TL0023`, a warning, on a major mismatch), so pass the artifact's own version. If the option is
+missing or blank, compilation fails with `TL0013` (see [diagnostic codes](../diagnostics.md)).
 
 <!-- snippet: samples/payment/payment-module/pom.xml#processor-config -->
 ```xml
@@ -162,13 +245,33 @@ topolith:
 
 ## 5. Running Monolith vs Hybrid
 
-Install the reactor modules once, then run a host directly with `spring-boot:run`. For the monolith host (runs on port
-8080 with both modules in-process):
+To try Topolith without wiring your own project first, run the repository's samples.
+
+The samples need a checkout, because the sample modules are not published; the earlier
+steps are what you do in your own project.
+
+```bash
+git clone https://github.com/rey5137/topolith
+cd topolith
+```
+
+The commands below are repo-only (`./mvnw -pl samples/...` runs from the clone). Install the reactor modules once, then
+run the monolith host (port 8080, both modules in-process):
 
 ```bash
 ./mvnw -q install -DskipTests
 ./mvnw -pl samples/hosts/monolith spring-boot:run
 ```
+
+In another terminal, place an order:
+
+```console
+$ curl -s -H 'Content-Type: application/json' \
+    -d '{"reference":"order-42","amount":25.00}' localhost:8080/user/orders
+{"id":"7e828dbf-4aed-432e-a634-1a06da23b2c8","paymentId":"7a62e59f-0b06-4827-853f-4d249f4f9699","reference":"order-42","amount":25.00}
+```
+
+The ids differ on every run.
 
 For the hybrid topology, start Kafka (requires Docker and port 9092 free), then `payment-service` on port 8081 and
 finally the hybrid host on port 8080. Payment charges cross HTTP at `http://localhost:8081`; their events return to
@@ -183,7 +286,8 @@ docker run --rm -d -p 9092:9092 apache/kafka:3.9.1
 ./mvnw -pl samples/hosts/hybrid spring-boot:run
 ```
 
-Stop the Kafka container afterwards with `docker stop <container-id>` using the id printed by `docker run`.
+The same `curl` returns the same response apart from the ids: only the topology changed. Stop the Kafka container
+afterwards with `docker stop <container-id>` using the id printed by `docker run`.
 
 ## 6. Testing with `topolith-spring-test`
 

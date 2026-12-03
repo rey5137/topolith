@@ -1,5 +1,7 @@
 # Testing
 
+Read this when you write tests for a host or module that must pass in more than one topology.
+
 `topolith-spring-test` (test scope) supplies helpers for choosing modes per test and for stubbing external modules.
 
 ## Choosing a mode per test
@@ -93,10 +95,10 @@ sequenceDiagram
 
 When an internal listener depends on a publisher mocked by `@TopolithMock`, or a module's events are otherwise not
 under test, declare `StubEventTransport` from `topolith-spring-test` as a bean and import its test configuration
-(D-201). It records each send and subscription (`sent()`, `subscriptions()`), advertises inbound support but never
+It records each send and subscription (`sent()`, `subscriptions()`), advertises inbound support but never
 delivers; the mocked HTTP publisher emits no events. Having nothing to redeliver, it needs no persistent registry
-for TL0074 (D-203). Normal transport validation still applies, including explicit selection when several transports
-are present. `InMemoryEventTransport` remains invalid for external crossings (TL0076); use it, or a real broker test
+for `TL0074`. Normal transport validation still applies, including explicit selection when several transports
+are present. `InMemoryEventTransport` remains invalid for external crossings (`TL0076`); use it, or a real broker test
 as the hybrid sample does, to verify event delivery.
 
 <!-- snippet: samples/payment-tests/src/test/java/io/github/rey5137/topolith/samples/paymenttests/StubPaymentEvents.java#stub-payment-events -->

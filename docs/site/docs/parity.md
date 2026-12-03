@@ -8,7 +8,7 @@ in-process is a bug even when every internal-mode test passes.
 | Concern | Rule | How it is enforced |
 |---|---|---|
 | Transactions | A contract call is never part of the caller's transaction. An internal call suspends the caller's transaction (`NOT_SUPPORTED`); the callee's own `@Transactional` decides whether to start one. | A boundary proxy. The counter `topolith.contract.calls.in.transaction` (tags `module`, `contract`) counts calls made inside an active transaction. |
-| Contract types | No `Page`, `Stream`, entities, `InputStream` or lazy proxies in a contract signature. | ArchUnit rule from the module's API packages (see [Boundaries](boundaries.md)). |
+| Contract types | No `Page`, `Stream`, entities, `InputStream` or lazy proxies in a contract signature or a published event's fields. | ArchUnit rule from the module's API packages (see [Boundaries](boundaries.md)). |
 | Errors | Declared exceptions keep their type across HTTP; transport failures become `ModuleUnavailableException`. | The provider's problem resolver and the caller's client advice (see [External mode](external-mode.md)). |
 | Timeouts | Every external client has connect and read timeouts. | Defaults of 2s and 5s. |
 

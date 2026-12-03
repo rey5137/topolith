@@ -217,6 +217,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-205 | **AMQP adapters share one durable fanout exchange and one `<destination>.<group>` queue; see below** | R-EVT-06, AC-EVT-34, AC-EVT-39, D-200 | owner, 2026-12-03 |
 | D-206 | **After Cloud Stream binds Topolith's bindings, Topolith verifies them: a listener fails startup with TL0077 and a publisher with TL0080, except that a publisher whose broker is unreachable starts and its sends fail; see below** | R-EVT-06, AC-EVT-39, D-198, D-199, D-203, D-205, INV-4 | owner, 2026-12-03 |
 | D-207 | **`org.springframework.amqp..` is also allowed in the Cloud Stream module, only for D-206's Rabbit binder check, which loads only with the Rabbit binder; see below** | AC-BUILD-27, D-206, INV-7 | owner, 2026-12-03 |
+| D-208 | **The contract-type rule (D-56) also checks every non-static field of each type a descriptor `publishes`** | R-ARCH-02, AC-ARCH-38, Q-35, D-188 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1171,7 +1172,7 @@ contexts opt in through `byValue()` (D-119). An internal publisher with no mappe
 
 Rationale: a type check without a value cannot prove a round trip, and the processor cannot see Jackson config.
 One shared mapper makes a passing check mean external delivery keeps the same value. Known gap: only events some
-test publishes are checked, as for contracts. Q-35 leaves the component-type restrictions open.
+test publishes are checked, as for contracts. D-208 applies the D-56 list to event components.
 
 AOT event metadata is retained in the canonical descriptor content in `RecordedDescriptors` (D-186, D-188);
 hint generation selects event types using the recorded module modes. No additional host setting is baked in.
@@ -1313,7 +1314,7 @@ Source: M11.4 carried Kafka retry requirement, 2026-12-02.
 | Q-32 | Answered (D-125) | Should Topolith register routes for a contract listed in a module declaration's `provides` (a `@Bean`-provided contract), from its `@HttpExchange`, through Spring's mapping rules and registry-based handler ownership, rather than fail with TL0044 when the module is loopback or exposed (D-110)? |
 | Q-33 | Answered (D-126) | An inferred contract implemented only by a non-handler `@Service` in an exposed or loopback module has no route, and nothing fails at startup; the caller sees D-117's `status 404` at call time. Should startup check that every provided contract method has a module route? |
 | Q-34 | Answered (D-138..D-146, RFC 0003) | How should a module serve gateway-facing routes for several gateways? Sketch: an audience (`@Audience("mobile")` on a module's controller class or package) whose routes a host maps only when it lists the audience (`topolith.audiences.<name>.path`) and the module runs in that process; unknown, unserved or overlapping audiences and paths fail startup; audience routes ignore `Topolith-*` headers and never return a Topolith problem. An `AudienceGuard` in a gateway module validates requests (method, path, headers, principal; no body) and decorates responses (headers always; a JSON body rewrite only when declared with media types and a size limit), run as a Spring Cloud Gateway Server MVC filter or a servlet filter wherever the gateway module is internal; reactive gateways host no Topolith module (TL0028). An audience artifact carries `AudienceAdvice` (envelope, error shape, mapping of `ModuleUnavailableException` and undeclared exceptions) applied at the source in every host serving the audience. Open: names, forced module id in the path, per-host module subsets, OpenAPI groups, gateway route generation, gateway-to-service trust (JWT pass-through preferred). Naming follows D-127 |
-| Q-35 | Open | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |
+| Q-35 | Answered (D-208) | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |
 
 ### D-197 — Supported Modulith line (M11.5)
 
@@ -1679,3 +1680,18 @@ Rationale: the broker check must use the binder's own connection factory (D-206)
 Alternatives: reflection on the binder's connection factory (brittle, no type safety); moving the check into
 `topolith-events` (it would need Cloud Stream types, which `events` must not import).
 Source: M11 gate, 2026-12-03; owner. AC-BUILD-27, D-206, INV-7.
+
+### D-208 — Contract-type rule for published events (Q-35)
+
+`TopolithArchitecture.Rule.CONTRACT_TYPES` also checks each event type a module or API descriptor lists in
+`publishes`: the type itself and every non-static field, record components and inherited fields included, with each
+type argument, against D-56's list (entities, `Slice`/`Page`, `BaseStream`, `InputStream`, Hibernate proxies and
+collections, `java.lang.reflect.Proxy`). The rule key stays `topolith: contract types` (D-64), so an existing frozen
+baseline records the new violations only on an explicit re-freeze. Events are found from descriptors, never by
+scanning for `@TopolithEvent`.
+
+Rationale: such a field cannot survive external delivery (INV-6), and D-188's by-value check catches it only for an
+event a test publishes. Checking fields, not getters, matches what records and final classes (D-204) carry.
+Alternatives: a seventh rule (changes `rules()` and the freeze store layout); getter-based checking (misses
+Jackson field access).
+Source: owner, 2026-12-03. R-ARCH-02, AC-ARCH-38, Q-35, D-188, D-204.

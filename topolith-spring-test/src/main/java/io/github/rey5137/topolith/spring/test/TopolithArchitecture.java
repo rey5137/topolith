@@ -4,6 +4,7 @@ import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaType;
@@ -85,7 +86,7 @@ public final class TopolithArchitecture {
         DESCRIPTOR_CONSISTENCY("topolith: descriptor consistency"),
         /** Module code uses only the Topolith annotation and contract packages (AC-ARCH-19). */
         TOPOLITH_DEPENDENCY("topolith: Topolith dependency"),
-        /** Contract methods expose only value types (AC-ARCH-05). */
+        /** Contract methods and published event components expose only value types (AC-ARCH-05, D-208). */
         CONTRACT_TYPES("topolith: contract types");
 
         private final String description;
@@ -366,9 +367,20 @@ public final class TopolithArchitecture {
                 .addAll(module.provides()));
         apis.forEach(api -> provides.computeIfAbsent(api.id(), id -> new TreeSet<>())
                 .addAll(api.provides()));
-        return new ArchCondition<>("expose only value types in contracts") {
+        Map<String, String> events = new TreeMap<>();
+        ownership.modules().forEach(module -> module.publishes().forEach(name -> events.putIfAbsent(name, module.id())));
+        apis.forEach(api -> api.publishes().forEach(name -> events.putIfAbsent(name, api.id())));
+        return new ArchCondition<>("expose only value types in contracts and events") {
             @Override
-            public void check(JavaClass type, ConditionEvents events) {
+            public void check(JavaClass type, ConditionEvents violations) {
+                String publisher = events.get(type.getName());
+                if (publisher != null) {
+                    checkEvent(publisher, type, violations);
+                }
+                checkContract(type, violations);
+            }
+
+            private void checkContract(JavaClass type, ConditionEvents events) {
                 String module = ownership.isApi(type.getPackageName()) ? ownership.owner(type.getPackageName()) : null;
                 if (module == null || !isContract(type, provides.getOrDefault(module, Set.of()))) {
                     return;
@@ -386,6 +398,20 @@ public final class TopolithArchitecture {
                         "super-interface", parent, events));
             }
         };
+    }
+
+    private static void checkEvent(String module, JavaClass type, ConditionEvents events) {
+        String subject = "event " + type.getName();
+        String reason = prohibited(type);
+        if (reason != null) {
+            events.add(SimpleConditionEvent.violated(type, subject + " of module '" + module + "' is " + reason
+                    + " '" + type.getName() + "'"));
+        }
+        for (JavaField field : type.getAllFields()) {
+            if (!field.getModifiers().contains(JavaModifier.STATIC) && !field.getOwner().isEquivalentTo(Object.class)) {
+                checkType(module, subject, "component '" + field.getName() + "'", field.getType(), events);
+            }
+        }
     }
 
     private static boolean isContract(JavaClass type, Set<String> provides) {

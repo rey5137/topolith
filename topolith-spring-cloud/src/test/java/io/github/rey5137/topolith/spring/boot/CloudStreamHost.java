@@ -167,7 +167,14 @@ public final class CloudStreamHost {
     public static ApplicationContextRunner runner(String publisherMode, String listenerMode, String... properties)
             throws ClassNotFoundException {
         return runner(TestChannelBinderConfiguration.applicationContextRunner(Host.class),
-                publisherMode, listenerMode, Set.of(TYPE), properties);
+                publisherMode, listenerMode, Set.of(TYPE), true, properties);
+    }
+
+    /** The Cloud Stream host with a persistent registry but without topolith-events' Modulith adapter (D-203). */
+    public static ApplicationContextRunner withoutEventsAdapter(String publisherMode, String listenerMode)
+            throws ClassNotFoundException {
+        return runner(TestChannelBinderConfiguration.applicationContextRunner(Host.class),
+                publisherMode, listenerMode, Set.of(TYPE), false);
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -192,11 +199,12 @@ public final class CloudStreamHost {
                         .withConfiguration(AutoConfigurations.of(
                                 org.springframework.cloud.stream.config.BindingServiceConfiguration.class)),
                 publisherMode, listenerMode, Set.of(TYPE, OrderConfirmed.class.getName()),
-                properties).withPropertyValues("spring.cloud.stream.default-binder=kafka");
+                true, properties).withPropertyValues("spring.cloud.stream.default-binder=kafka");
     }
 
     private static ApplicationContextRunner runner(ApplicationContextRunner runner, String publisherMode,
-            String listenerMode, Set<String> types, String... properties) throws ClassNotFoundException {
+            String listenerMode, Set<String> types, boolean adapter, String... properties)
+            throws ClassNotFoundException {
         var payment = ModuleDescriptor.builder("payment")
                 .packageName("io.github.rey5137.topolith.spring.cloud.fixture.payment")
                 .apiPackages(List.of(OrderPlaced.class.getPackageName())).apiVersion("1.0.0")
@@ -212,10 +220,12 @@ public final class CloudStreamHost {
                 .withUserConfiguration(PropagationFixture.class)
                 .withConfiguration(AutoConfigurations.of(ContextFunctionCatalogAutoConfiguration.class,
                         CloudEventsFunctionExtensionConfiguration.class, FunctionConfiguration.class,
-                        TopolithStreamAutoConfiguration.class, TopolithModulithAutoConfiguration.class,
-                        org.springframework.modulith.events.config.EventExternalizationAutoConfiguration.class,
+                        TopolithStreamAutoConfiguration.class,
                         Class.forName("org.springframework.modulith.events.jdbc."
                                 + "JdbcEventPublicationAutoConfiguration")))
+                .withConfiguration(adapter ? AutoConfigurations.of(TopolithModulithAutoConfiguration.class,
+                        org.springframework.modulith.events.config.EventExternalizationAutoConfiguration.class)
+                        : AutoConfigurations.of())
                 .withPropertyValues("spring.application.name=host",
                         "spring.cloud.stream.default.consumer.back-off-initial-interval=1",
                         "spring.cloud.stream.default.consumer.back-off-max-interval=1")

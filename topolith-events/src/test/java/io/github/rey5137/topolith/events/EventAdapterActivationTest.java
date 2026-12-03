@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EventAdapterActivationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withConfiguration(
             AutoConfigurations.of(TopolithModulithAutoConfiguration.class, TopolithKafkaAutoConfiguration.class,
-                    TopolithAmqpAutoConfiguration.class, TopolithEventRegistryAutoConfiguration.class));
+                    TopolithAmqpAutoConfiguration.class));
 
     @Test void ac_build_27_adapters_activate_with_their_libraries() {
         runner.run(context -> assertThat(context).hasNotFailed()
@@ -112,8 +112,7 @@ class EventAdapterActivationTest {
 
     private ApplicationContextRunner withoutModulith(String mode) {
         return EventRegistryHost.publisher(mode).withConfiguration(AutoConfigurations.of(
-                TopolithEventRegistryAutoConfiguration.class, TopolithKafkaAutoConfiguration.class,
-                TopolithModulithAutoConfiguration.class))
+                TopolithKafkaAutoConfiguration.class, TopolithModulithAutoConfiguration.class))
                 .withClassLoader(new FilteredClassLoader("org.springframework.modulith"));
     }
 }

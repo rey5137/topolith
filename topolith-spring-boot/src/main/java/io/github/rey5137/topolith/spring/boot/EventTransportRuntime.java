@@ -10,6 +10,7 @@ import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability;
 import io.github.rey5137.topolith.spring.boot.internal.TestEventTransport;
 import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -25,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 final class EventTransportRuntime implements SmartInitializingSingleton, SmartLifecycle, ApplicationContextAware,
         io.github.rey5137.topolith.spring.boot.internal.EventExternalizationSource {
     static final String TRANSPORT = "topolith.events.transport";
+    private static final String MODULITH_REGISTRY = "org.springframework.modulith.events.core.EventPublicationRegistry";
     private final ConfigurableListableBeanFactory beans;
     private final Environment environment;
     private final EventTopology events;
@@ -34,6 +36,7 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
     private java.util.concurrent.atomic.AtomicBoolean accepting = new java.util.concurrent.atomic.AtomicBoolean();
     private ApplicationContext context;
     private boolean running;
+    private volatile boolean resolved;
 
     EventTransportRuntime(ConfigurableListableBeanFactory beans, Environment environment, Topology topology) {
         this(beans, environment, EventTopology.discover(beans, topology));
@@ -88,9 +91,42 @@ final class EventTransportRuntime implements SmartInitializingSingleton, SmartLi
                 }
             }
         }
+        if (transport != null) { problems.addAll(durability(requested)); }
         if (!problems.isEmpty()) { throw new TopolithException(problems); }
         subscriptions = List.copyOf(requested);
+        resolved = true;
     }
+
+    /** D-203: checked here, not per adapter, so custom and future transports cannot drop events silently. */
+    private List<Diagnostic> durability(List<EventTransport.Subscription> requested) {
+        List<EventDeliveryDurability> durable = new ArrayList<>();
+        if (transport instanceof EventDeliveryDurability own) { durable.add(own); }
+        beans.getBeanProvider(EventDeliveryDurability.class).stream()
+                .filter(candidate -> !(candidate instanceof EventTransport)).forEach(durable::add);
+        String missing = org.springframework.util.ClassUtils.isPresent(MODULITH_REGISTRY, beans.getBeanClassLoader())
+                ? "" : "; Spring Modulith is missing";
+        String hint = "Add topolith-events and Spring Modulith with a persistent EventPublicationRepository "
+                + "(for example spring-modulith-starter-jdbc).";
+        List<Diagnostic> problems = new ArrayList<>();
+        if (!publishingModules().isEmpty() && durable.stream().noneMatch(EventDeliveryDurability::durableOutbound)) {
+            problems.add(new Diagnostic(TopolithCode.TL0074, "Internal publishers " + publishingModules()
+                    + "; known listeners " + listeningModules() + " require a registry-backed event externalizer"
+                    + " over a persistent Event Publication Registry" + missing + ".", hint));
+        }
+        if (!requested.isEmpty() && durable.stream().noneMatch(EventDeliveryDurability::durableInbound)) {
+            for (var subscription : requested) {
+                var crossing = crossing(subscription);
+                problems.add(new Diagnostic(TopolithCode.TL0074, "Event '" + crossing.eventType()
+                        + "' from publisher '" + crossing.publisher() + "' to listener '" + crossing.listener()
+                        + "': inbound delivery requires a persistent Event Publication Registry" + missing + ".",
+                        hint));
+            }
+        }
+        return problems;
+    }
+
+    /** False until the transport is selected and validated; an externalized event before then would be lost. */
+    boolean resolved() { return resolved; }
 
     @Override public EventTransport transport() { return transport; }
 

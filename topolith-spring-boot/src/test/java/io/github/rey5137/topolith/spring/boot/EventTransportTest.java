@@ -254,7 +254,9 @@ class EventTransportTest {
         @Override protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) { }
     }
 
-    static class RecordingTransport implements EventTransport {
+    /** Durable through the seam, so tests about selection and inbound are not about TL0074 (D-203). */
+    static class RecordingTransport implements EventTransport,
+            io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability {
         int capabilityReads;
         int subscribes;
         Consumer<Envelope> inbound;
@@ -269,5 +271,115 @@ class EventTransportTest {
             inbound = subscriptions.values().iterator().next();
             return () -> { inbound = null; };
         }
+        @Override public boolean durableOutbound() { return true; }
+        @Override public boolean durableInbound() { return true; }
+    }
+
+    /** A custom transport on topolith-spring-boot alone: nothing makes its delivery durable (D-203). */
+    static class CustomTransport implements EventTransport {
+        int subscribes;
+        @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
+            return CompletableFuture.completedFuture(null);
+        }
+        @Override public String broker(String destination) { return "custom"; }
+        @Override public boolean supportsInbound() { return true; }
+        @Override public AutoCloseable subscribe(Map<Subscription, Consumer<Envelope>> subscriptions) {
+            subscribes++;
+            return () -> { };
+        }
+    }
+
+    record Durability(boolean durableOutbound, boolean durableInbound)
+            implements io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability { }
+
+    @ParameterizedTest
+    @CsvSource({"internal,external", "internal,none", "internal,internal"})
+    void ac_evt_26_custom_transport_with_an_internal_publisher_raises_tl0074(String publisher, String listener) {
+        var transport = new CustomTransport();
+        runner(publisher, listener).withBean(EventTransport.class, () -> transport).run(context -> {
+            var failure = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+            assertTrue(failure.getMessage().contains("TL0074: Internal publishers [publisher]; known listeners"),
+                    failure::getMessage);
+            assertTrue(failure.getMessage().contains("registry-backed event externalizer over a persistent "
+                    + "Event Publication Registry; Spring Modulith is missing."), failure::getMessage);
+            assertEquals(0, transport.subscribes);
+        });
+    }
+
+    @Test
+    void ac_evt_26_custom_transport_on_a_listener_only_host_raises_tl0074_for_each_subscription() {
+        var transport = new CustomTransport();
+        runner("external", "internal").withBean(EventTransport.class, () -> transport).run(context -> {
+            var failure = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+            assertTrue(failure.getMessage().contains("TL0074: Event '" + EVENT + "' from publisher 'publisher' to "
+                    + "listener 'listener': inbound delivery requires a persistent Event Publication Registry; "
+                    + "Spring Modulith is missing."), failure::getMessage);
+            assertFalse(failure.getMessage().contains("Internal publishers"), failure::getMessage);
+            assertEquals(0, transport.subscribes);
+        });
+    }
+
+    @Test
+    void ac_evt_26_the_durability_seam_satisfies_each_direction_only() {
+        var transport = new CustomTransport();
+        runner("internal", "loopback").withBean(EventTransport.class, () -> transport)
+                .withBean(Durability.class, () -> new Durability(true, true))
+                .run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertEquals(1, transport.subscribes);
+                });
+        runner("internal", "none").withBean(EventTransport.class, CustomTransport::new)
+                .withBean(Durability.class, () -> new Durability(false, true)).run(context -> assertTrue(
+                        context.getStartupFailure().getMessage().contains("TL0074: Internal publishers")));
+        runner("external", "internal").withBean(EventTransport.class, CustomTransport::new)
+                .withBean(Durability.class, () -> new Durability(true, false)).run(context -> assertTrue(
+                        context.getStartupFailure().getMessage().contains("inbound delivery requires")));
+        // An unselected durable test transport does not vouch for the selected one.
+        runner("external", "internal").withPropertyValues(EventTransportRuntime.TRANSPORT + "=custom")
+                .withBean("custom", EventTransport.class, CustomTransport::new)
+                .withBean("recording", EventTransport.class, RecordingTransport::new).run(context -> assertTrue(
+                        context.getStartupFailure().getMessage().contains("inbound delivery requires")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"none,none", "none,internal", "none,external", "external,none"})
+    void ac_evt_30_none_modules_need_no_durability(String publisher, String listener) {
+        var transport = new CustomTransport();
+        runner(publisher, listener).withBean(EventTransport.class, () -> transport).run(context -> {
+            assertNull(context.getStartupFailure());
+            assertEquals(0, transport.subscribes);
+        });
+    }
+
+    record Early(String id) { }
+
+    private static ApplicationContextRunner early() {
+        var events = new EventTopology(events("internal", "none").topology(),
+                Map.of(Early.class.getName(), "publisher"), Map.of());
+        return new ApplicationContextRunner().withInitializer(context -> {
+            var generic = (GenericApplicationContext) context;
+            generic.registerBean("topolithEventTransportRuntime", EventTransportRuntime.class,
+                    () -> new EventTransportRuntime(context.getBeanFactory(), context.getEnvironment(), events));
+            generic.registerBean(EventPublicationCapture.class,
+                    () -> new EventPublicationCapture(context.getBeanFactory(), context));
+            generic.registerBean("early", Early.class, () -> {
+                var value = new Early("x");
+                context.publishEvent(value);
+                return value;
+            });
+        });
+    }
+
+    @Test
+    void ac_evt_24_an_event_published_before_the_transport_is_resolved_fails_instead_of_being_dropped() {
+        early().withBean(EventTransport.class, RecordingTransport::new).run(context -> {
+            var failure = context.getStartupFailure();
+            assertNotNull(failure);
+            var cause = assertInstanceOf(IllegalStateException.class,
+                    org.springframework.core.NestedExceptionUtils.getMostSpecificCause(failure));
+            assertEquals("Event '" + Early.class.getName() + "' from internal module 'publisher' was published "
+                    + "before the event transport was resolved; publish it after startup.", cause.getMessage());
+        });
+        early().run(context -> assertNull(context.getStartupFailure()));
     }
 }

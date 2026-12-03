@@ -50,7 +50,7 @@ class ModuleHandshakeTest {
     private static final String SECOND = FIRST + "Again";
     private static final AtomicReference<String> AUTH = new AtomicReference<>();
 
-    private static class Transport implements EventTransport {
+    private static class Transport implements DurableEventTransport {
         @Override public String broker(String destination) { return destination.equals(SECOND) ? "amqp" : "kafka"; }
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             return CompletableFuture.completedFuture(null);

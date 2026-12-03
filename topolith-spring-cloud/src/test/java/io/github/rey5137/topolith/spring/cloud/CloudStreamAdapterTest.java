@@ -303,6 +303,17 @@ class CloudStreamAdapterTest {
         });
     }
 
+    /** D-203: the Cloud Stream transport is selected, but nothing externalizes or records events durably. */
+    @Test void ac_evt_26_cloud_stream_without_topolith_events_raises_tl0074() throws Exception {
+        CloudStreamHost.withoutEventsAdapter("internal", "none").run(context -> assertThat(context.getStartupFailure())
+                .hasStackTraceContaining("TL0074: Internal publishers [payment]")
+                .hasStackTraceContaining("registry-backed event externalizer over a persistent Event Publication"));
+        CloudStreamHost.withoutEventsAdapter("external", "internal").run(context -> assertThat(
+                context.getStartupFailure()).hasStackTraceContaining("TL0074: Event '" + TYPE
+                        + "' from publisher 'payment' to listener 'user': inbound delivery requires a persistent"));
+        CloudStreamHost.runner("external", "internal").run(context -> assertThat(context).hasNotFailed());
+    }
+
     @Test void ac_evt_31_stream_absence_does_not_load_adapter() {
         new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(TopolithStreamAutoConfiguration.class))
                 .withClassLoader(new FilteredClassLoader(StreamBridge.class)).run(context -> {

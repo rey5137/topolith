@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
+import io.github.rey5137.topolith.spring.boot.internal.EventDeliveryDurability;
 import io.github.rey5137.topolith.spring.boot.internal.OutboundEvent;
 import io.github.rey5137.topolith.spring.boot.internal.TestEventTransport;
 import org.springframework.beans.factory.BeanFactory;
@@ -51,6 +52,7 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     private ConfigurableListableBeanFactory beans;
     private boolean held;
     private boolean closed;
+    private volatile Boolean deferred;
 
     public InMemoryEventTransport(JsonMapper mapper) { this.mapper = java.util.Objects.requireNonNull(mapper); }
 
@@ -66,13 +68,22 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     @Override
     public void onApplicationEvent(ApplicationEvent event) {
         if (!(event instanceof OutboundEvent outbound) || outbound.getSource() != this) { return; }
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) { return; }
+        if (!TransactionSynchronizationManager.isSynchronizationActive() || deferred()) { return; }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() {
                 schedule(() -> send(outbound.destination(), outbound.getPayload())
                         .toCompletableFuture().join());
             }
         });
+    }
+
+    /** D-203: a registry-backed externalizer already sends through this transport, so the direct path stays off. */
+    private boolean deferred() {
+        if (deferred == null) {
+            deferred = beans != null && beans.getBeanProvider(EventDeliveryDurability.class).stream()
+                    .anyMatch(durability -> !(durability instanceof EventTransport) && durability.durableOutbound());
+        }
+        return deferred;
     }
 
     @Override

@@ -85,7 +85,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0071 | Cross-module listener lacks after-commit async (D-176) | failure | M11.2 (AC-EVT-08) |
 | TL0072 | Crossing event lacks transport (D-120, D-182) | failure | M11.3 (AC-EVT-20) |
 | TL0073 | Several transports without explicit selection (D-178) | failure | M11.3 (AC-EVT-19) |
-| TL0074 | Externalizing host lacks a persistent registry (D-179) | failure | M11.4 (AC-EVT-26) |
+| TL0074 | Host with a selected transport lacks durable delivery: an internal publisher without a registry-backed externalizer, or a subscription without a persistent registry (D-179, D-203) | failure | M11.4 (AC-EVT-26) |
 | TL0075 | Host externalization configuration replaces Topolith's (D-179) | failure | M11.4 (AC-EVT-27) |
 | TL0076 | Invalid in-memory transport use (D-182) | failure | M11.3 (AC-EVT-21) |
 | TL0077 | Subscribed event has no inbound (D-182) | failure | M11.3 (AC-EVT-33) |

@@ -259,7 +259,7 @@ class ExposureTest {
     static class HandshakeTransport {
         @org.springframework.context.annotation.Bean
         EventTransport handshakeTransport() {
-            return new EventTransport() {
+            return new DurableEventTransport() {
                 @Override public String broker(String destination) {
                     return destination.equals("orders") ? "kafka" : "amqp";
                 }

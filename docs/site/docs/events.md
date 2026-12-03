@@ -58,7 +58,12 @@ Add `topolith-events` with Spring Kafka or Spring AMQP and the corresponding Spr
 The externalizing payment-service uses Spring Modulith's JDBC Event Publication Registry
 (`spring-modulith-starter-jdbc`), with schema initialization enabled. Its sample datasource is H2 in memory; use a
 persistent datasource in a deployment that must recover outstanding publications after a process restart.
-An externalizing host without a persistent registry fails with TL0074. Configure async execution in that host.
+Every host with a selected transport needs durable delivery, whatever the transport, including Cloud Stream and a
+custom `EventTransport` (D-203). A host with an internal publisher needs `topolith-events` and a persistent registry,
+so a failed send is resubmitted. A host with a subscription, including a listener-only host such as user-service,
+needs the persistent registry too: the inbound republication is recorded, so a failed after-commit listener runs
+again after the broker has acknowledged the message. Otherwise startup fails with TL0074. Configure async execution
+in that host.
 
 A custom `EventTransport` receives every inbound subscription of the host in one `subscribe` call at startup. It
 must start consuming only inside that call and return one handle whose close stops consuming before it releases the

@@ -28,7 +28,6 @@ class EventModuleBuildTest {
     @Test void ac_build_27_all_adapter_configurations_are_discoverable() {
         assertThat(ImportCandidates.load(AutoConfiguration.class, getClass().getClassLoader()).getCandidates())
                 .contains(TopolithModulithAutoConfiguration.class.getName(),
-                        TopolithEventRegistryAutoConfiguration.class.getName(),
                         TopolithKafkaAutoConfiguration.class.getName(), TopolithAmqpAutoConfiguration.class.getName());
     }
 

@@ -216,6 +216,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-204 | **`@TopolithEvent` marks only a record or a final, concrete top-level or static nested class; anything else fails with TL0068, at compile time, in `topolith:verify` and at startup; see below** | R-EVT-01, R-EVT-03, INV-4, INV-6, INV-10 | owner, 2026-12-03 |
 | D-205 | **AMQP adapters share one durable fanout exchange and one `<destination>.<group>` queue; see below** | R-EVT-06, AC-EVT-34, AC-EVT-39, D-200 | owner, 2026-12-03 |
 | D-206 | **After Cloud Stream binds Topolith's bindings, Topolith verifies them: a listener fails startup with TL0077 and a publisher with TL0080, except that a publisher whose broker is unreachable starts and its sends fail; see below** | R-EVT-06, AC-EVT-39, D-198, D-199, D-203, D-205, INV-4 | owner, 2026-12-03 |
+| D-207 | **`org.springframework.amqp..` is also allowed in the Cloud Stream module, only for D-206's Rabbit binder check, which loads only with the Rabbit binder; see below** | AC-BUILD-27, D-206, INV-7 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1664,3 +1665,17 @@ Alternatives: documenting the limit (silent loss stays); forcing `binding-retry-
 setting and still misses the RabbitMQ provisioner's logged declarations); failing a publisher on an unreachable
 broker (couples publisher availability to the broker, unlike the native adapters).
 Source: M11 gate, 2026-12-03; owner. AC-EVT-39.
+
+### D-207 — spring-amqp in the Cloud Stream module's Rabbit binder check (M11 gate)
+
+D-206's `RabbitBindingCheck` uses spring-amqp's `RabbitTemplate` and `ConnectionFactory`, which AC-BUILD-27's layering
+rule (`org.springframework.amqp..` only in `topolith-events`) rejected. The rule now also allows
+`io.github.rey5137.topolith.spring.cloud..`, for that check only. `topolith-spring-cloud` declares spring-rabbit
+`optional`, and `StreamBinderPolicy` reaches `RabbitBindingCheck` only once the Cloud Stream Rabbit binder is
+selected, which brings spring-rabbit, so the module has no hard spring-amqp dependency. Core, boot, test and every
+other package still fail the rule.
+
+Rationale: the broker check must use the binder's own connection factory (D-206), which is spring-amqp's type.
+Alternatives: reflection on the binder's connection factory (brittle, no type safety); moving the check into
+`topolith-events` (it would need Cloud Stream types, which `events` must not import).
+Source: M11 gate, 2026-12-03; owner. AC-BUILD-27, D-206, INV-7.

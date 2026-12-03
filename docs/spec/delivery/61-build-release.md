@@ -77,7 +77,8 @@ class (D-204).
   (D-204), covered by `DescriptorVerificationTest.ac_evt_03_*`.
 - AC-BUILD-27 (M11.4): Layering permits the guarded Modulith, Kafka and AMQP adapters in optional `topolith-events`;
   fixtures putting these dependencies in non-optional modules or Spring outside the allowed integration modules
-  fail ArchUnit checks. Without Modulith or a broker's classes, its adapter does not activate.
+  fail ArchUnit checks. The Cloud Stream module may also use spring-amqp, only for its Rabbit binder check (D-207).
+  Without Modulith or a broker's classes, its adapter does not activate.
   Covered by `LayeringTest.ac_build_27_*`, `LayeringTest.ac_build_04_*`,
   `EventAdapterActivationTest.ac_build_27_*` and `EventModuleBuildTest.ac_build_27_*`.
 - AC-BUILD-28 (M11.5): The Cloud Stream adapter lives in optional `topolith-spring-cloud` and activates only with

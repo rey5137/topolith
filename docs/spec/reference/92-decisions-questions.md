@@ -214,6 +214,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-202 | **The transport SPI subscribes every subscription in one batch call; see below** | R-EVT-04, R-EVT-06, INV-4 | owner, 2026-12-03 |
 | D-203 | **Every host with a selected transport needs durable delivery, checked in topolith-spring-boot; see below** | R-EVT-05, R-EVT-06, INV-4, INV-10 | owner, 2026-12-03 |
 | D-204 | **`@TopolithEvent` marks only a record or a final, concrete top-level or static nested class; anything else fails with TL0068, at compile time, in `topolith:verify` and at startup; see below** | R-EVT-01, R-EVT-03, INV-4, INV-6, INV-10 | owner, 2026-12-03 |
+| D-205 | **AMQP adapters share one durable fanout exchange and one `<destination>.<group>` queue; see below** | R-EVT-06, AC-EVT-34, AC-EVT-39, D-200 | owner, 2026-12-03 |
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 
@@ -1267,7 +1268,7 @@ The composed host-event listener remains active even when Topolith has no active
 The persistent-registry requirement also fails with TL0074 when Modulith itself is absent.
 
 Kafka shares one container per destination and consumer group, dispatching records by `topolith-event-type`.
-AMQP shares one queue listener per host and module across exchange bindings and event types. Closing one
+AMQP shares one queue listener per destination, host and module across event types (D-205). Closing one
 subscription leaves the other event types active; closing the last subscription stops the container.
 On a shared destination, an event type absent from a module's subscriptions is acknowledged and skipped with a
 debug log, without invoking inbound. A failing subscribed event retains the broker's redelivery behavior.
@@ -1440,7 +1441,8 @@ or `in-memory`. Equal tokens mean the same transport, regardless of bean name or
 return constants; Cloud Stream resolves the binder for that destination (Kafka, RabbitMQ or test binder).
 One host may mix brokers across destinations because Cloud Stream selects a binder per destination. This
 owner-approved refinement replaces the initially proposed host-wide `broker()` and transport-level broker member.
-D-198's shared envelope codec preserves interoperability between adapters of the same broker family.
+D-198's shared envelope codec and D-205's shared exchange and queue names give interoperability between the native and
+Cloud Stream adapters of the same broker family; AC-EVT-39 tests both directions on Kafka and RabbitMQ.
 
 A listener's host reads each external module whose contracts or listened events it uses. Events-only modules get a
 client from `remote.*`, with R-EXT-03 timeouts and authentication hooks. Failed, non-2xx, unreadable, oversized,
@@ -1450,8 +1452,8 @@ context's lifetime when transport is null, type is missing, the entry's broker d
 D-118's asynchronous checks and close guard cover TL0078 too. A `none` module adds no route, event or listener check.
 
 One request provides one failure path and an extensible document without a JSON dependency or reflection hints.
-Destination mismatch causes silent loss; broker family determines delivery, while bean names are local and adapters
-interoperate. The handshake discloses event types, destinations and broker families; edge gateways should not route
+Destination mismatch causes silent loss; broker family determines delivery, while bean names are local and the
+adapters of one family interoperate (D-205). The handshake discloses event types, destinations and broker families; edge gateways should not route
 `/*/.topolith/**`. Amends D-22, D-24, D-181 and D-190. Widening TL0015 and TL0078 is safe under INV-10 because these
 changes are unreleased.
 
@@ -1562,3 +1564,45 @@ that have subtypes.
 Alternatives: a runtime hierarchy lookup (complicates inbound deserialization and the descriptor's `listens`, which
 would have to name abstract types); allowing non-final classes with an exact-class contract (silent loss for
 subclasses).
+
+### D-205 — Interoperating AMQP adapters (M11 gate)
+
+D-200 said the adapters of one broker family interoperate, but only the envelope codec was shared. The native AMQP
+adapter declared `FanoutExchange(destination)` while Cloud Stream's RabbitMQ binder declared its default topic exchange
+under the same name, and the two named their queues differently. Whichever declared second got a broker 406
+(PRECONDITION_FAILED); Cloud Stream's binder logs a failed declaration instead of raising it. Now:
+
+- **Exchange.** Every destination is a durable, non-auto-delete **fanout** exchange. Topolith sets `exchangeType=fanout`,
+  `exchangeDurable=true` and `exchangeAutoDelete=false` on every Cloud Stream RabbitMQ binding it creates, producer and
+  consumer (`StreamBinderPolicy`); the routing key is ignored.
+- **Queue.** The native adapter declares the durable queue `<destination>.<group>`, with group
+  `application + "." + listeningModule`: Cloud Stream's name (`prefix=""`, `queueNameGroupOnly=false`), the same
+  arguments (none), bound to the destination's exchange. It runs one container per queue and dispatches by
+  `topolith-event-type`; a type absent from a shared destination's subscriptions is acknowledged and skipped (D-196).
+  Replicas running different adapters, as in a rolling switch between native and Cloud Stream, therefore share one queue:
+  no duplicate delivery and no orphaned queue.
+- **Failures.** A declaration failure (exchange, queue or binding: a 406, a refused connection, authentication) in the
+  native adapter's `subscribe` raises `EventSubscriptionLifecycle.ActivationFailure`, which the host reports as TL0077
+  naming destination, consumer group and the broker's cause; a native send's exchange declaration failure names the
+  destination. In Cloud Stream, any non-duplicate `RuntimeException` from a consumer binding in `subscribe` is wrapped the
+  same way, so an adopter sees one code whichever adapter is selected. The wrap is reached only when the binder raises:
+  Cloud Stream reschedules a failed binding in the background (`spring.cloud.stream.binding-retry-interval`, default
+  30 seconds) and the RabbitMQ binder logs a failed exchange or queue declaration, so by default neither surfaces from
+  `subscribe`. Duplicate-subscription `IllegalStateException`s stay raw.
+- **Kafka** needed no change: both adapters use the topic as the destination, the UTF-8 JSON payload with no key,
+  `topolith-*` header bytes (including `topolith-context-<base64url key>`) and the consumer group id
+  `application.listeningModule`; the tests show a native and a Cloud Stream listener of one subscription join one group.
+- **Migration (unreleased).** An exchange declared as a topic exchange by an earlier Cloud Stream run (the binder
+  default) conflicts with the fanout declaration: delete it (or use another destination) before starting the host.
+  Native hosts always declared fanout. Native queues were named `<group>` before; queues left under that name receive
+  nothing and can be deleted.
+- **Limit.** A Cloud Stream binder other than RabbitMQ, Kafka or the test binder stays unsupported (D-198). A consumer
+  group must not span adapters of different broker families.
+
+Rationale: a mixed fleet and a rolling adapter switch need equal exchange and queue declarations; fanout is the native
+adapter's existing semantic, and a per-destination queue is what Cloud Stream can express without restructuring its
+inbound.
+Alternatives: one queue per host and module with Cloud Stream `queueNameGroupOnly=true` (needs a Cloud Stream inbound
+restructure, since the destination's binding and callbacks are per destination); documenting that a group must not span
+adapters (a rolling switch would duplicate or lose events).
+Source: M11 gate, 2026-12-03; owner. AC-EVT-34, AC-EVT-39, AC-VAL-16.

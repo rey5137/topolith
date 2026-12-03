@@ -289,7 +289,8 @@ through the selected transport. Loopback is a crossing under R-EVT-03 even with 
 `none` publisher or listener contributes no subscription. The inbound adapters are:
 
 - Kafka: a `spring-kafka` listener container, with consumer group `spring.application.name` plus the listening module.
-- AMQP: a `spring-amqp` queue per host and module, bound to the destination exchange.
+- AMQP: a `spring-amqp` durable queue `<destination>.<group>` bound to the destination's durable fanout exchange, with
+  group `application + "." + listeningModule`; one container per queue dispatches by `topolith-event-type` (D-205).
 - Cloud Stream: a functional consumer binding using Kafka, RabbitMQ or the test binder. RabbitMQ uses a durable
   `<destination>.<group>` queue, with group exactly `application + "." + listeningModule`. Failed inbound transactions
   retry with backoff without exhaustion; rejected deliveries requeue, with no automatic DLQ binding or republishing.
@@ -319,15 +320,26 @@ externalized-event and transport report and the listener-side warning are specif
 - AC-EVT-33 (M11.3): An event subscribed through the selected transport without an inbound fails startup with
   TL0077 naming the publisher, listener and missing inbound.
 - AC-EVT-34 (M11.4): Kafka inbound uses a listener container with consumer group `spring.application.name` plus
-  the listening module; AMQP inbound uses a queue per host and module bound to the destination exchange. Separate
-  hosts and modules receive their own deliveries. Both adapters pass Testcontainers integration tests.
+  the listening module; AMQP inbound uses a queue per destination, host and module, `<destination>.<group>`, bound to the destination's
+  fanout exchange (D-205). Separate hosts and modules receive their own deliveries. Both adapters pass Testcontainers integration tests.
   Covered by `AmqpAdapterTest.ac_evt_34_*` and `KafkaTransportTest.ac_evt_34_35_*`. `KafkaAdapterTest.ac_evt_34_*`
   supplies broker integration coverage, including two event types sharing one single-partition topic and group;
-  the AMQP checks cover both shared exchanges and separate exchanges feeding one module queue. Both broker tests
+  the AMQP checks cover a shared destination (one queue, one container) and separate destinations (one queue each). Both broker tests
   also cover modules with disjoint subscriptions sharing a destination, skipping unrelated event types. With two
   types on one group (D-202), a backlog of both waiting across a restart is delivered, closing while both are
   published loses no record, a second batch overlapping an open group is rejected, and a failed start releases the
   groups it registered; the Kafka test also shows a failed container start stops the container already started.
+- AC-EVT-39 (M11 gate; D-200, D-205): The native and Cloud Stream adapters of one broker family deliver to each
+  other in both directions, each asserting the event type, publisher module and D-90 context. AMQP: both adapters
+  declare the same durable fanout exchange, so either may declare it first; a native listener and a Cloud Stream
+  listener of one subscription consume one shared `<destination>.<group>` queue and each event is delivered once.
+  Kafka: both use the same topic, UTF-8 JSON payload, `topolith-*` header bytes and consumer group id. An exchange of
+  another type under the destination's name fails the native adapter's `subscribe` with TL0077 naming the
+  destination, group and broker cause, and its send with a failure naming the destination. A Cloud Stream Kafka
+  `subscribe` failure that the binder raises becomes the same TL0077; Cloud Stream's own background binding retry and
+  RabbitMQ binder's logged declaration failures do not surface (D-205). Covered by
+  `CloudStreamCrossAdapterTest.ac_evt_39_*`, `AmqpAdapterTest.ac_evt_39_*` and
+  `StreamBinderPolicyTest.ac_evt_36_rabbit_durable_group_*`.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
   retry belongs to the registry and does not rerun a successful listener merely because another failed.

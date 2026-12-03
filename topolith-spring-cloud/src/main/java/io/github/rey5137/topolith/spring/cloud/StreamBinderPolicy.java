@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.PropertyAccessorFactory;
 import org.springframework.cloud.stream.binder.Binder;
 import org.springframework.cloud.stream.binder.Binding;
@@ -37,6 +38,7 @@ final class StreamBinderPolicy {
             settings.setPropertyValue("confirmAckChannel", null);
             settings.setPropertyValue("batchingEnabled", false);
             settings.setPropertyValue("transacted", false);
+            fanout(settings);
             return true;
         }
         settings.setPropertyValue("sync", true);
@@ -72,11 +74,19 @@ final class StreamBinderPolicy {
             settings.setPropertyValue("queueNameGroupOnly", false);
             settings.setPropertyValue("prefix", "");
             settings.setPropertyValue("acknowledgeMode", "AUTO");
+            fanout(settings);
             return true;
         }
         settings.setPropertyValue("enableDlq", false);
         settings.setPropertyValue("commonErrorHandlerBeanName", errorHandler.get());
         return false;
+    }
+
+    /** The native AMQP adapter's exchange: a durable fanout, so both adapters declare the same one (D-200). */
+    private static void fanout(BeanWrapper settings) {
+        settings.setPropertyValue("exchangeType", "fanout");
+        settings.setPropertyValue("exchangeDurable", true);
+        settings.setPropertyValue("exchangeAutoDelete", false);
     }
 
     static void customizeBinding(Binding<?> binding, String destination, Duration timeout) {

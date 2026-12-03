@@ -72,7 +72,8 @@ route, externalized event, read, comparison or listener warning (INV-2). Impleme
 - AC-VAL-16 (M11.6): The handshake reports null transport or an object and each published type's effective
   destination and broker per destination. No transport, omitted type, another broker or another destination logs
   TL0078 once per listened event, including repeated checks. Matching reports, including Kafka adapter versus
-  Cloud Stream Kafka binder, produce no warning. Mixed-broker publishers report each correctly; a listener using
+  Cloud Stream Kafka binder, produce no warning; the broker token is a family, and AC-EVT-39 covers delivery between
+  the adapters of each family. Mixed-broker publishers report each correctly; a listener using
   another broker for one subscription gets exactly one warning for that event. Failed reads log TL0015 alone.
   Startup and readiness are unaffected; R-EXT-03 timeouts and D-118 apply, with no TL0078 after close starts.
 - AC-VAL-17 (M11.6): A `none` module has no handshake route, adds no event to any handshake, and its listeners cause

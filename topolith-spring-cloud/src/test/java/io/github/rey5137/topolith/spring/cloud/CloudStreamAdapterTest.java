@@ -380,7 +380,11 @@ class CloudStreamAdapterTest {
                     .when(bindings).bindConsumer(any(), any());
             try {
                 assertThatThrownBy(() -> transport.subscribe(batch))
-                        .isInstanceOf(IllegalStateException.class).hasMessage("binding rejected");
+                        .isInstanceOf(io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle
+                                .ActivationFailure.class)
+                        .hasMessageContaining("destination=orders, group=host.payment")
+                        .hasMessageContaining("binding rejected")
+                        .hasRootCauseInstanceOf(IllegalStateException.class);
                 verify(bindings, times(2)).bindConsumer(any(), any());
                 verify(bindings, times(2)).unbindConsumers(any());
                 assertThat(properties.getBindings()).isEmpty();

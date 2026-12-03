@@ -94,6 +94,12 @@ class StreamBinderPolicyTest {
         var consumer = new org.springframework.cloud.stream.binder.rabbit.properties.RabbitConsumerProperties();
         producer.setUseConfirmHeader(true);
         producer.setBatchingEnabled(true);
+        producer.setExchangeType("topic");
+        producer.setExchangeDurable(false);
+        producer.setExchangeAutoDelete(true);
+        consumer.setExchangeType("topic");
+        consumer.setExchangeDurable(false);
+        consumer.setExchangeAutoDelete(true);
         consumer.setAutoBindDlq(true);
         consumer.setRepublishToDlq(true);
         consumer.setRequeueRejected(false);
@@ -115,6 +121,14 @@ class StreamBinderPolicyTest {
         assertThat(consumer.isRepublishToDlq()).isFalse();
         assertThat(consumer.isRequeueRejected()).isTrue();
         assertThat(consumer.isDurableSubscription()).isTrue();
+        // D-200: the native AMQP adapter's exchange, so either adapter may declare it first.
+        for (var exchange : java.util.List.of(
+                new Object[] {producer.getExchangeType(), producer.isExchangeDurable(),
+                        producer.isExchangeAutoDelete()},
+                new Object[] {consumer.getExchangeType(), consumer.isExchangeDurable(),
+                        consumer.isExchangeAutoDelete()})) {
+            assertThat(exchange).containsExactly("fanout", true, false);
+        }
         assertThat(consumer.getPrefix()).isEmpty();
         assertThat(consumer.getAcknowledgeMode()).isEqualTo(org.springframework.amqp.core.AcknowledgeMode.AUTO);
         assertThat(properties.getConsumerProperties("in").getMaxAttempts()).isEqualTo(1);

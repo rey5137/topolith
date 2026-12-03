@@ -15,6 +15,10 @@ Planned as 0.1.0.
   external and loopback crossings use the `EventTransport` SPI, with an in-memory test transport. A host passes
   every inbound subscription to the transport in one batch `subscribe` call (D-202). `@TopolithEvent` marks only
   records and final classes, since events are routed by exact class (D-204).
+- **Interoperating event adapters.** The native AMQP and Cloud Stream RabbitMQ adapters declare the same durable fanout
+  exchange and the same `<destination>.<group>` queue; the native and Cloud Stream Kafka adapters share topic, codec and
+  consumer group (D-205). A native `subscribe` that cannot declare its exchange or queue fails with TL0077. An exchange
+  that an earlier Cloud Stream run declared as a topic exchange must be deleted.
 - **Event adapters.** Optional `topolith-events` integrates Spring Modulith's persistent Event Publication Registry
   with Kafka and AMQP; `topolith-spring-cloud` supplies a Cloud Stream transport with inbound delivery.
   Startup diagnostics TL0068–TL0080 cover declarations, listener semantics, transports and publisher handshakes.

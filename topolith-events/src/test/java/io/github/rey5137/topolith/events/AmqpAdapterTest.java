@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.rey5137.topolith.spring.boot.BrokerInboundHost;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
+import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycle;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +70,7 @@ class AmqpAdapterTest {
             }
             var admin = new RabbitAdmin(connection);
             for (String queue : java.util.List.of("host-one.user", "host-two.user", "host-one.payment")) {
-                assertThat(admin.getQueueProperties(queue)).isNotNull();
+                assertThat(admin.getQueueProperties(destination + "." + queue)).isNotNull();
             }
         } finally { one.close(); one.close(); two.close(); three.close(); }
     }
@@ -158,7 +159,11 @@ class AmqpAdapterTest {
             transport.send(secondDestination, other).toCompletableFuture().get(10, TimeUnit.SECONDS);
             assertThat(first.poll(10, TimeUnit.SECONDS)).isEqualTo(original);
             assertThat(second.poll(10, TimeUnit.SECONDS)).isEqualTo(other);
-            assertThat(new RabbitAdmin(connection).getQueueProperties(host + ".user")).isNotNull();
+            var admin = new RabbitAdmin(connection);
+            assertThat(admin.getQueueProperties(firstDestination + "." + host + ".user")).isNotNull();
+            // D-205: one queue per destination and group, so only a shared destination shares a queue.
+            assertThat(admin.getQueueProperties(secondDestination + "." + host + ".user")).isNotNull();
+            assertThat(admin.getQueueProperties(host + ".user")).isNull();
         }
     }
 
@@ -183,14 +188,26 @@ class AmqpAdapterTest {
         var received = new LinkedBlockingQueue<EventTransport.Envelope>();
         batch.put(user, received::add);
         batch.put(new EventTransport.Subscription("second", conflicting, "audit", host), received::add);
-        assertThatThrownBy(() -> transport.subscribe(batch)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> transport.subscribe(batch))
+                .isInstanceOf(EventSubscriptionLifecycle.ActivationFailure.class)
+                .hasMessageContaining("destination=" + conflicting).hasMessageContaining("group=" + host + ".audit")
+                .hasMessageContaining("PRECONDITION_FAILED");
         var admin = new RabbitAdmin(connection);
-        assertThat(admin.getQueueInfo(host + ".user").getConsumerCount()).isZero();
+        assertThat(admin.getQueueInfo(destination + "." + host + ".user").getConsumerCount()).isZero();
         try (var restarted = subscribe(transport, user, received::add)) {
             var envelope = new EventTransport.Envelope("first", "payment", "{}", Map.of());
             transport.send(destination, envelope).toCompletableFuture().get(10, TimeUnit.SECONDS);
             assertThat(received.poll(10, TimeUnit.SECONDS)).isEqualTo(envelope);
         }
+    }
+
+    @Test void ac_evt_39_a_foreign_exchange_type_fails_send_naming_the_destination() {
+        String destination = "orders-" + UUID.randomUUID();
+        new RabbitAdmin(connection).declareExchange(new org.springframework.amqp.core.TopicExchange(destination));
+        var sent = transport.send(destination, new EventTransport.Envelope("first", "payment", "{}", Map.of()));
+        assertThatThrownBy(() -> sent.toCompletableFuture().get(10, TimeUnit.SECONDS))
+                .cause().isInstanceOf(IllegalStateException.class).hasMessageContaining("destination " + destination)
+                .hasMessageContaining("PRECONDITION_FAILED");
     }
 
     @Test void ac_evt_35_failure_requeues_until_inbound_commits_and_listener_retry_is_independent() throws Exception {
@@ -210,7 +227,7 @@ class AmqpAdapterTest {
             assertThat(probe.returned).hasValue(0);
             BrokerInboundHost.pause(context);
             template.execute(channel -> {
-                var delivery = channel.basicGet(host + ".user", false);
+                var delivery = channel.basicGet(destination + "." + host + ".user", false);
                 assertThat(delivery).isNotNull();
                 assertThat(delivery.getEnvelope().isRedeliver()).isTrue();
                 channel.basicNack(delivery.getEnvelope().getDeliveryTag(), false, true);
@@ -231,7 +248,7 @@ class AmqpAdapterTest {
             BrokerInboundHost.runner(probe, "unused", destination, modes[0], modes[1]).run(context -> {
                 assertThat(context).hasNotFailed();
                 assertThat(probe.subscriptions).isEmpty();
-                assertThat(new RabbitAdmin(connection).getQueueProperties("unused.user")).isNull();
+                assertThat(new RabbitAdmin(connection).getQueueProperties(destination + ".unused.user")).isNull();
                 var result = BROKER.execInContainer("rabbitmqctl", "list_exchanges", "name", "--quiet");
                 assertThat(result.getExitCode()).isZero();
                 assertThat(result.getStdout()).doesNotContain(destination);

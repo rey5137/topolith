@@ -210,6 +210,11 @@ public class TopolithStreamAutoConfiguration {
                     try { group.start(); }
                     catch (UnsupportedOperationException failure) {
                         throw new ActivationFailure(group.callbacks.values().iterator().next().subscription, failure);
+                    } catch (RuntimeException failure) {
+                        // A broker or binder failure while declaring or binding: one code for every adapter (TL0077).
+                        throw new ActivationFailure(group.callbacks.values().iterator().next().subscription,
+                                new UnsupportedOperationException("cannot bind the event consumer: "
+                                        + brokerCause(failure), failure));
                     }
                 }
             }
@@ -375,6 +380,12 @@ public class TopolithStreamAutoConfiguration {
                 notifyAll();
                 callbacks.values().forEach(Callback::close);
             }
+        }
+
+        private static String brokerCause(Throwable failure) {
+            var cause = failure;
+            while (cause.getCause() != null && cause.getCause() != cause) { cause = cause.getCause(); }
+            return cause.getMessage() == null ? cause.getClass().getName() : cause.getMessage();
         }
 
         private static String encode(String value) {

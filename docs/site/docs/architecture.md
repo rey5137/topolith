@@ -77,7 +77,7 @@ sequenceDiagram
         T-->>App: topology cached, beans registered
     end
     App->>T: application ready
-    T->>T: read module handshake; compare API majors and event routes
+    T->>T: read module handshake, compare API majors and event routes
     T-->>Log: warning TL0023 or TL0015, never a failure
 ```
 

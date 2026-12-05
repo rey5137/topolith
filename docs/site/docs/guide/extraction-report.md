@@ -14,6 +14,11 @@ Both use report version 1. The report groups findings as **blockers** (issues to
 (consequences to plan for), and **info** (context for the new host). Its **not visible** section lists the limits of
 bytecode analysis, such as reflection, dynamic SQL and higher-order calls.
 
+Each JSON finding has a `kind`, a `severity`, an `evidence` object naming each role (for example a frozen reference's
+`from` and `to`, or a remote call's `caller`, `callee` and `count`), the involved `classes` and `members`, a `message`
+and a `fix`. Report version 1 changes only by adding kinds, keys and input counts, so a CI script should ignore keys
+and kinds it does not know. The report names no local paths, so it does not depend on where the host was built.
+
 ## CI example
 
 After checking out the full history and setting up Java, install the reactor into the CI runner's Maven repository,

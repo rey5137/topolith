@@ -220,6 +220,14 @@ class ExtractionReportCostsTest {
         assertEquals(Set.of(CALLER, ROOT + "Host", ROOT + "order.TransactionalCaller",
                 ROOT + "payment.TransactionalCaller"), callers.keySet());
         assertTrue(callers.get(CALLER).message().startsWith("29 call sites"));
+        assertEquals(Map.of("caller", CALLER, "callee", PAYMENT, "count", "29"), callers.get(CALLER).evidence());
+        assertEquals(Map.of("caller", ROOT + "Host", "callee", ORDER, "count", "3"),
+                callers.get(ROOT + "Host").evidence());
+        for (Finding finding : findings) {
+            assertEquals(List.of("caller", "callee", "count"), List.copyOf(finding.evidence().keySet()));
+            assertEquals(List.of(finding.evidence().get("caller"), finding.evidence().get("callee")),
+                    finding.classes());
+        }
         assertTrue(callers.get(CALLER).classes().contains(PAYMENT));
         assertEquals(26, callers.get(CALLER).members().size());
         assertTrue(callers.get(ROOT + "Host").message().startsWith("3 call sites"));
@@ -240,6 +248,17 @@ class ExtractionReportCostsTest {
                 ROOT + "payment.TransactionalCaller#call"),
                 findings.stream().map(ExtractionReportCostsTest::source).collect(Collectors.toSet()));
         assertEquals(6, findings.size());
+        for (Finding finding : findings) {
+            assertEquals(List.of("caller", "member", "count"), List.copyOf(finding.evidence().keySet()));
+            assertEquals(finding.classes().getFirst(), finding.evidence().get("caller"));
+            assertEquals(finding.members().getFirst(), finding.evidence().get("member"));
+            assertTrue(Integer.parseInt(finding.evidence().get("count")) >= 1);
+        }
+        Finding single = findings.stream()
+                .filter(finding -> source(finding).equals(ROOT + "order.TransactionalCaller#call"))
+                .findFirst().orElseThrow();
+        assertEquals(Map.of("caller", ROOT + "order.TransactionalCaller", "member", single.members().getFirst(),
+                "count", "1"), single.evidence());
         assertTrue(findings.stream().allMatch(finding -> finding.severity() == Severity.COST
                 && finding.fix().contains("compensation") && finding.fix().contains("cannot roll back the callee")));
     }
@@ -258,6 +277,9 @@ class ExtractionReportCostsTest {
         for (var finding : findings) {
             assertEquals(Severity.COST, finding.severity());
             assertEquals(List.of(CALLER, PAYMENT), finding.classes());
+            assertEquals(List.of("caller", "callee", "member"), List.copyOf(finding.evidence().keySet()));
+            assertEquals(Map.of("caller", CALLER, "callee", PAYMENT, "member", finding.members().getFirst()),
+                    finding.evidence());
             assertTrue(finding.message().contains("instruction "));
             String name = source(finding).substring(CALLER.length() + 1);
             String reason = switch (name) {
@@ -295,7 +317,11 @@ class ExtractionReportCostsTest {
                 .flatMap(finding -> finding.classes().stream()).collect(Collectors.toSet()));
         assertTrue(events.stream().anyMatch(finding -> finding.message().contains("outbound from order")));
         assertTrue(events.stream().anyMatch(finding -> finding.message().contains("inbound to order")));
+        assertEquals(Set.of(Map.of("event", ROOT + "order.api.OrderEvent", "direction", "outbound", "count", "1"),
+                Map.of("event", ROOT + "payment.api.PaymentEvent", "direction", "inbound", "count", "1")),
+                events.stream().map(Finding::evidence).collect(Collectors.toSet()));
         for (Finding event : events) {
+            assertEquals(List.of("event", "direction", "count"), List.copyOf(event.evidence().keySet()));
             assertEquals(2, event.members().size());
             assertTrue(event.message().contains("Transports: none found; persistent registry: none found"));
         }
@@ -321,6 +347,7 @@ class ExtractionReportCostsTest {
         assertEquals(1, peers.size());
         assertEquals(Severity.INFO, peers.getFirst().severity());
         assertEquals(List.of("order requires payment"), peers.getFirst().members());
+        assertEquals(Map.of("peer", "payment"), peers.getFirst().evidence());
         assertTrue(peers.getFirst().message().contains("Required peer payment"));
     }
 
@@ -335,6 +362,7 @@ class ExtractionReportCostsTest {
         assertEquals(Severity.INFO, resolved.severity());
         assertTrue(resolved.message().contains("/api/order/orders/list"));
         assertTrue(unresolved.message().contains("admin (route unresolved"));
+        for (Finding route : routes) assertEquals(Map.of("member", route.members().getFirst()), route.evidence());
         assertTrue(routes.stream().allMatch(finding -> finding.message()
                 .contains("gateway target moves to the extracted process")));
     }
@@ -356,6 +384,26 @@ class ExtractionReportCostsTest {
             assertFalse(finding.message().isBlank());
             assertFalse(finding.fix().isBlank());
         }
+    }
+
+    @Test
+    void ac_rep_17_cost_and_info_evidence_roles_survive_into_json_and_markdown() throws IOException {
+        ExtractionReport report = fixture();
+        Map<String, Object> json = ExtractionReportWritersTest.parseJson(ReportWriters.json(report));
+        assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
+                json.get("findings"));
+        assertEquals(json, ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
+        Map<Kind, Set<List<String>>> keys = new java.util.EnumMap<>(Kind.class);
+        for (int i = 0; i < report.findings().size(); i++) {
+            keys.computeIfAbsent(report.findings().get(i).kind(), kind -> new java.util.HashSet<>())
+                    .add(List.copyOf(ExtractionReportWritersTest.evidence(json, i).keySet()));
+        }
+        assertEquals(Map.of(Kind.REMOTE_CALL_SITE, Set.of(List.of("caller", "callee", "count")),
+                Kind.TRANSACTIONAL_BOUNDARY, Set.of(List.of("caller", "member", "count")),
+                Kind.CALL_IN_LOOP, Set.of(List.of("caller", "callee", "member")),
+                Kind.EVENT_BOUNDARY, Set.of(List.of("event", "direction", "count")),
+                Kind.REQUIRED_PEER, Set.of(List.of("peer")),
+                Kind.AUDIENCE_ROUTE, Set.of(List.of("member"))), keys);
     }
 
     @Test

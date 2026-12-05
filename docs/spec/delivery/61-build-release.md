@@ -9,7 +9,8 @@ It routes build, layering, documentation and publishing work.
 
 The 0.2 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
 `topolith-spring-cloud-gateway` and `topolith-events`, processor, `topolith-spring-test`, `topolith-maven-plugin`, a BOM
-and samples. It also builds `topolith-tooling`, a build-time module using only the JDK, ASM and SnakeYAML (D-214).
+and samples. It also builds `topolith-tooling`, a build-time module using only the JDK, `topolith-core`, ASM and
+SnakeYAML (D-214).
 The BOM supplies the optional events module's version (RFC 0004, D-184).
 Use Java 21, Spring Boot 4.2 and Spring Framework 7; Spring Cloud 2026.0 supplies discovery and refresh in the optional
 Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7, D-10, D-18, D-20 and D-140.
@@ -24,7 +25,8 @@ Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7
   `verify` phase.
 - AC-BUILD-26 (M11.4): The reactor builds optional `topolith-events` and the BOM supplies its version.
   Covered by `EventModuleBuildTest.ac_build_26_*`.
-- AC-BUILD-29 (M12.2): The reactor builds `topolith-tooling` with only JDK, ASM and SnakeYAML dependencies.
+- AC-BUILD-29 (M12.2): The reactor builds `topolith-tooling` with only JDK, `topolith-core`, ASM and SnakeYAML
+  dependencies.
 
 ### R-BUILD-02 — Dependency boundaries
 

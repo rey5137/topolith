@@ -3,8 +3,11 @@ package io.github.rey5137.topolith.tooling;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import io.github.rey5137.topolith.core.Diagnostic;
@@ -36,6 +39,8 @@ public final class ExtractionReport {
         this.findings = findings.stream().sorted(Comparator.comparing(Finding::severity)
                 .thenComparing(Finding::kind).thenComparing(Finding::classes, ExtractionReport::compareNames)
                 .thenComparing(Finding::members, ExtractionReport::compareNames)
+                .thenComparing(finding -> finding.evidence().entrySet().stream()
+                        .map(entry -> entry.getKey() + "=" + entry.getValue()).toList(), ExtractionReport::compareNames)
                 .thenComparing(Finding::message).thenComparing(Finding::fix)).toList();
     }
 
@@ -63,13 +68,22 @@ public final class ExtractionReport {
         REMOTE_CALL_SITE, TRANSACTIONAL_BOUNDARY, CALL_IN_LOOP, EVENT_BOUNDARY, REQUIRED_PEER, AUDIENCE_ROUTE
     }
 
-    public record Finding(Kind kind, Severity severity, List<String> classes, List<String> members,
-                          String message, String fix) {
+    /**
+     * One finding. {@code evidence} names each role in the finding (keys per kind in R-REP-01, D-223), in insertion
+     * order; {@code classes} and {@code members} list every name involved, in analysis order.
+     */
+    public record Finding(Kind kind, Severity severity, Map<String, String> evidence, List<String> classes,
+                          List<String> members, String message, String fix) {
         public Finding {
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(severity, "severity");
-            classes = classes.stream().sorted().toList();
-            members = members.stream().sorted().toList();
+            evidence = Collections.unmodifiableMap(new LinkedHashMap<>(evidence));
+            evidence.forEach((key, value) -> {
+                Objects.requireNonNull(key, "evidence key");
+                Objects.requireNonNull(value, "evidence value");
+            });
+            classes = List.copyOf(classes);
+            members = List.copyOf(members);
             Objects.requireNonNull(message, "message");
             Objects.requireNonNull(fix, "fix");
         }
@@ -83,7 +97,10 @@ public final class ExtractionReport {
         return Integer.compare(left.size(), right.size());
     }
 
-    /** No analysis switches are needed by the input-only report. */
+    /**
+     * Analysis switches; later switches are added as components and set through {@code defaults().withX(...)}
+     * (D-223).
+     */
     public record Options() {
         public static Options defaults() {
             return new Options();

@@ -21,17 +21,53 @@ JSON at `target/topolith/report/<id>.json`; both carry `report-version: 1`. An u
 implementation is absent from the host class path fails with TL0081. `topolith.report.fail-on` defaults to `none`;
 `blocker` fails with TL0082 when the report contains any blocker.
 
+**Versioning (D-223).** `report-version` stays 1 for additive changes: new kinds, new optional keys (including new
+evidence keys) and new `inputs` counts. Consumers must ignore unknown keys and kinds. Removing or renaming a key or
+constant, or changing a key's meaning, bumps the version. `ExtractionReport.Options` grows only through
+`Options.defaults().withX(…)`. Until 0.2.0 is tagged, M13 may add record components without a version bump. No report
+value names a local path: a directory host and the same host packaged as a jar give identical reports.
+
+**JSON vocabulary.** Keys appear in the order listed. Markdown carries the same content: an input table, one table per
+finding with `severity`, one `evidence.<key>` row per role, one `class` and one `member` row per list entry, `message`
+and `fix`, and a "Not visible to bytecode" list.
+
+| Location | Keys or constants |
+| --- | --- |
+| Top level | `report-version`, `module-id`, `inputs`, `findings`, `not-visible` |
+| `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers) |
+| `findings[]` | `kind`, `severity`, `evidence` (object of strings, keys in the order below), `classes`, `members` (string arrays in analysis order), `message`, `fix` |
+| `severity` | `BLOCKER`, `COST`, `INFO` |
+| `kind` | `FROZEN_NON_API_REFERENCE`, `PROHIBITED_TYPE`, `UNROUTABLE_CONTRACT`, `SHARED_TABLE`, `REMOTE_CALL_SITE`, `TRANSACTIONAL_BOUNDARY`, `CALL_IN_LOOP`, `EVENT_BOUNDARY`, `REQUIRED_PEER`, `AUDIENCE_ROUTE` |
+
+Evidence keys per kind. Class values are binary names; a `member` is `Owner#name` plus a method descriptor, a field
+`Owner#name`, `super-interface` or `event type`; a `count` is a decimal string. `test` and `call-site` are reserved for
+M13.
+
+| Kind | Evidence keys |
+| --- | --- |
+| `FROZEN_NON_API_REFERENCE` | `from` (referencing class), `to` (referenced non-API class) |
+| `PROHIBITED_TYPE` | `contract` or `event` (the subject), `type` (the prohibited type), `member` (where it is used) |
+| `UNROUTABLE_CONTRACT` | `contract`, `member` (the unroutable method) |
+| `SHARED_TABLE` | `table`, `entity` (the moved module's), then `other-entity` (another module's) or `migration` (class-path-relative path of the outside script) |
+| `REMOTE_CALL_SITE` | `caller` (class), `callee` (contract), `count` (call sites) |
+| `TRANSACTIONAL_BOUNDARY` | `caller` (class), `member` (transactional method), `count` (remote calls) |
+| `CALL_IN_LOOP` | `caller` (class), `callee` (contract), `member` (origin method) |
+| `EVENT_BOUNDARY` | `event`, `direction` (`outbound` or `inbound`), `count` (peer modules) |
+| `REQUIRED_PEER` | `peer` (module id) |
+| `AUDIENCE_ROUTE` | `member` (handler method) |
+
 - AC-REP-01 (M12.2): The incubating analysis API reads all specified host class-path inputs without starting Spring.
-- AC-REP-02 (M12.2): Markdown and JSON writers produce equivalent report content, each with `report-version: 1`.
+- AC-REP-02 (M12.2): Markdown and JSON writers produce equivalent report content, each with `report-version: 1`,
+  evidence keys in insertion order and the class and member lists in analysis order.
 - AC-REP-03 (M12.5): The unbound goal models the host with the selected module moved and writes both named files.
 - AC-REP-04 (M12.5): Unknown and absent module implementations each fail the goal with TL0081.
 - AC-REP-05 (M12.5): Default `none` succeeds with blockers; `blocker` fails with TL0082 if and only if blockers exist.
 
 ### R-REP-02 — Static findings
 
-Each finding states its kind, severity, involved classes and members, and a fix (D-212). The fixture product seeds
-at least one instance of each kind and of each variant its ACs name. A finding can only describe evidence available
-on the host class path.
+Each finding states its kind, severity, named evidence, involved classes and members, and a fix (D-212, D-223). The
+fixture product seeds at least one instance of each kind and of each variant its ACs name. A finding can only describe
+evidence available on the host class path.
 
 - **Frozen non-API reference — blocker:** A bytecode reference crosses the module boundary in either
   direction and reaches a non-API type frozen in the baseline.
@@ -77,7 +113,8 @@ iteration methods.
 - AC-REP-14 (M12.4): The fixture reports required peers as info.
 - AC-REP-15 (M12.4): The fixture reports moving audience routes as info.
 - AC-REP-16 (M12.4): The report names every bytecode visibility limit listed above, including other higher-order calls.
-- AC-REP-17 (M12.4): Findings name kind, severity, involved classes and members, and a fix.
+- AC-REP-17 (M12.4): Findings name kind, severity, the R-REP-01 evidence keys of their kind, involved classes and
+  members, and a fix; both outputs keep a frozen reference's `from` and `to`.
 - AC-REP-18 (M12.5): The sample monolith's `payment` report has zero blockers under `fail-on=blocker`.
 
 ### R-REP-04 — Precision
@@ -86,5 +123,5 @@ A blocker must come only from a rule Topolith already enforces (R-ARCH-02, R-ARC
 table-name match. Inferred loops, transactions and crossing events are costs, never blockers (D-212).
 
 - AC-REP-19 (M12.3): The fixture reports all seeded blockers and no additional blocker; each blocker has permitted
-  evidence.
+  evidence. The directory host and its packaged jar give identical reports.
 - AC-REP-20 (M12.4): Inferred loop, transaction and crossing-event findings never become blockers.

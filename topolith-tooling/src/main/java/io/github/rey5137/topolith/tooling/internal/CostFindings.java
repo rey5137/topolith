@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal;
 
+import static io.github.rey5137.topolith.tooling.internal.BlockerFindings.evidence;
+
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
@@ -94,9 +96,10 @@ public final class CostFindings {
         return provided.isEmpty() || provided.contains(binary(target.owner()));
     }
 
-    private void add(Kind kind, List<String> classes, List<String> members, String message, String fix) {
+    private void add(Kind kind, Map<String, String> evidence, List<String> classes, List<String> members,
+                     String message, String fix) {
         findings.add(new Finding(kind, kind == Kind.REQUIRED_PEER || kind == Kind.AUDIENCE_ROUTE
-                ? Severity.INFO : Severity.COST, classes.stream().distinct().toList(),
+                ? Severity.INFO : Severity.COST, evidence, classes.stream().distinct().toList(),
                 members.stream().distinct().toList(), message, fix));
     }
 
@@ -126,7 +129,8 @@ public final class CostFindings {
                 List<String> members = new ArrayList<>();
                 members.add(moved.id() + (outbound ? " publishes " : " listens to ") + event);
                 peers.forEach(id -> members.add(id + (outbound ? " listens to " : " publishes ") + event));
-                add(Kind.EVENT_BOUNDARY, List.of(event), members,
+                add(Kind.EVENT_BOUNDARY, evidence("event", event, "direction", outbound ? "outbound" : "inbound",
+                                "count", Integer.toString(peers.size())), List.of(event), members,
                         event + (outbound ? " outbound from " : " inbound to ") + moved.id()
                                 + " crosses the boundary with " + String.join(", ", peers) + "." + infrastructure,
                         "Review transport delivery and persistent publication registry configuration.");
@@ -146,7 +150,7 @@ public final class CostFindings {
         for (String peer : moved.requires()) {
             List<String> classes = types.localClasses().keySet().stream()
                     .filter(name -> moved.id().equals(owner(name))).map(CostFindings::binary).sorted().toList();
-            add(Kind.REQUIRED_PEER, classes, List.of(moved.id() + " requires " + peer),
+            add(Kind.REQUIRED_PEER, evidence("peer", peer), classes, List.of(moved.id() + " requires " + peer),
                     "Required peer " + peer + " remains a dependency of " + moved.id() + ".",
                     "Provide connectivity and a compatible contract for required peer " + peer + ".");
         }
@@ -177,7 +181,8 @@ public final class CostFindings {
                     handler.paths().forEach(path -> routes.add(prefix + "/" + moved.id() + path));
                 } else routes.add(audience + " (route unresolved from bytecode and host configuration)");
             }
-            if (!routes.isEmpty()) add(Kind.AUDIENCE_ROUTE, List.of(binary(handler.method().owner())),
+            if (!routes.isEmpty()) add(Kind.AUDIENCE_ROUTE, evidence("member", member(handler.method())),
+                    List.of(binary(handler.method().owner())),
                     List.of(member(handler.method())), "Audience routes " + String.join(", ", routes)
                             + ": gateway target moves to the extracted process.",
                     "Update the gateway target for these audience routes to the extracted process.");
@@ -218,7 +223,8 @@ public final class CostFindings {
                     .add(call);
             methods.computeIfAbsent(call.origin(), key -> new ArrayList<>()).add(call);
         }
-        groups.forEach((pair, sites) -> add(Kind.REMOTE_CALL_SITE,
+        groups.forEach((pair, sites) -> add(Kind.REMOTE_CALL_SITE, evidence("caller", binary(pair.caller()),
+                        "callee", binary(pair.contract()), "count", Integer.toString(sites.size())),
                 List.of(binary(pair.caller()), binary(pair.contract())),
                 sites.stream().map(site -> member(site.origin())).toList(),
                 sites.size() + " call sites from " + binary(pair.caller()) + " to " + binary(pair.contract())
@@ -227,7 +233,9 @@ public final class CostFindings {
             if (!transactional(entry.getKey())) continue;
             List<String> classes = new ArrayList<>(List.of(binary(entry.getKey().owner())));
             entry.getValue().forEach(call -> classes.add(binary(call.target().owner())));
-            add(Kind.TRANSACTIONAL_BOUNDARY, classes, List.of(member(entry.getKey())),
+            add(Kind.TRANSACTIONAL_BOUNDARY, evidence("caller", binary(entry.getKey().owner()),
+                            "member", member(entry.getKey()), "count", Integer.toString(entry.getValue().size())),
+                    classes, List.of(member(entry.getKey())),
                     member(entry.getKey()) + " makes remote calls from a transactional method or class.",
                     "Use compensation: the caller cannot roll back the callee across the extracted boundary.");
         }
@@ -253,7 +261,9 @@ public final class CostFindings {
             if (call.inLoop()) reason = call.backward() ? "backward branch"
                     : "lambda created inside a backward branch";
             if (reason == null) continue;
-            add(Kind.CALL_IN_LOOP, List.of(binary(call.origin().owner()), binary(call.target().owner())),
+            add(Kind.CALL_IN_LOOP, evidence("caller", binary(call.origin().owner()),
+                            "callee", binary(call.target().owner()), "member", member(call.origin())),
+                    List.of(binary(call.origin().owner()), binary(call.target().owner())),
                     List.of(member(call.origin())), "Remote call at " + member(call.bytecodeOrigin())
                             + " instruction " + call.instruction() + " is in a loop: " + reason + ".",
                     "Batch remote work or move it outside the loop to avoid repeated network calls.");

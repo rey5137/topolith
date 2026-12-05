@@ -163,7 +163,7 @@ public final class BytecodeIndex {
         Set<String> result = new TreeSet<>();
         for (ClassNode node : local.values()) {
             if (inside(node, root) || apiPackages.contains(pkg(node.name))) {
-                result.addAll(references.get(node.name));
+                result.addAll(references.getOrDefault(node.name, Set.of()));
             }
         }
         return result;

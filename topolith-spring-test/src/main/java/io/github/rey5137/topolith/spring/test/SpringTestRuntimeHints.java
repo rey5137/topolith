@@ -13,6 +13,7 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             "org.mockito.MockingDetails",
             "org.mockito.Mockito",
             "org.springframework.http.HttpStatus",
+            "org.springframework.transaction.support.TransactionSynchronizationManager",
             "org.springframework.web.bind.annotation.ResponseStatus",
             "org.springframework.web.client.RestClient");
 

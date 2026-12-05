@@ -190,6 +190,17 @@ class RecordedReportTest {
     }
 
     @Test
+    void ac_rep_27_a_hash_in_the_method_name_is_read_and_an_empty_method_is_rejected() throws Exception {
+        String row = row("order", "payment", 2, 0, "[]");
+        Files.writeString(directory.resolve("Foo.jsonl"), row.replace("Test#run", "Foo#with # hash"));
+        var result = read(1);
+        assertEquals(List.of(), result.unreadable());
+        assertEquals(1, result.tests());
+        Files.writeString(directory.resolve("Foo.jsonl"), row.replace("Test#run", "Foo#"));
+        assertEquals(List.of("calls/Foo.jsonl"), read(1).unreadable());
+    }
+
+    @Test
     void ac_rep_27_invalid_and_truncated_files_are_named() throws Exception {
         Files.writeString(directory.resolve("Test.jsonl"), "{\n");
         Files.writeString(directory.resolve("Other.jsonl"), "{");

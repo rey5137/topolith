@@ -258,7 +258,8 @@ callees and ends with the starting call's callee. Record one chain for each matc
 chains by count; an unrelated sibling or a later root never supplies an ancestor. In-transaction means
 `TransactionSynchronizationManager.isActualTransactionActive()` at observation start, before R-EXT-07 suspends the
 caller transaction: exactly the condition of D-2's `topolith.contract.calls.in.transaction` counter. Read it directly;
-`ModuleCallContext` has no transaction key (spike 2). Count starts, including calls that later throw.
+`ModuleCallContext` has no transaction key (spike 2). Without `spring-tx` on the context's class path the count is 0
+(AC-TEST-35). Count starts, including calls that later throw.
 
 **File and identity (D-227).** Write UTF-8 JSONL to `target/topolith/calls/<test class>.jsonl`, where `<test class>`
 is the concrete test class's binary name, including its package. A test identity is `<test class>#<method name>`;

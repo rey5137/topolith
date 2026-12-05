@@ -218,6 +218,31 @@ class ReportMojoTest {
     }
 
     @Test
+    void ac_rep_27_only_a_bad_recording_does_not_name_migrations() throws Exception {
+        ReportMojo mojo = fixture(true);
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        Files.writeString(calls.resolve("Test.jsonl"), "{\n");
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.contains("rerun the tests that write target/topolith/calls"), message);
+        assertFalse(message.contains("migrations"), message);
+        assertFalse(message.contains("ASM"), message);
+    }
+
+    @Test
+    void ac_rep_27_a_bad_recording_and_a_bad_migration_name_both_fixes() throws Exception {
+        ReportMojo mojo = fixture(true);
+        write("db/shared/broken.xml", "<changelog>");
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        Files.writeString(calls.resolve("Test.jsonl"), "{\n");
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.contains("calls/Test.jsonl") && message.contains("db/shared/broken.xml"), message);
+        assertTrue(message.contains("malformed migrations"), message);
+        assertTrue(message.contains("rerun the tests that write target/topolith/calls"), message);
+    }
+
+    @Test
     void ac_rep_22_unreadable_inputs_warn_under_none_and_fail_with_tl0083_under_blocker() throws Exception {
         ReportMojo mojo = fixture(false);
         write("db/shared/broken.xml", "<changelog>");

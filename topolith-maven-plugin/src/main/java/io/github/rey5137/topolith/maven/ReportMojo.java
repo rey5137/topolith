@@ -97,7 +97,9 @@ public final class ReportMojo extends AbstractMojo {
                 getLog().warn("Unreadable inputs were skipped, so the report may miss blockers: " + names);
                 failures.add(new Diagnostic(TopolithCode.TL0083,
                         "The report could not read " + unreadable.size() + " input(s): " + names + ".",
-                        "Fix or remove the malformed migrations and compile with a Java release ASM can read; "
+                        (unreadable.stream().anyMatch(name -> !name.startsWith("calls/"))
+                                ? "Fix or remove the malformed migrations and compile with a Java release ASM "
+                                + "can read; " : "")
                                 + (unreadable.stream().anyMatch(name -> name.startsWith("calls/"))
                                 ? "ensure each test class matches its filename and "
                                 + "rerun the tests that write target/topolith/calls; " : "")

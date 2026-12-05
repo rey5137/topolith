@@ -47,6 +47,20 @@ class MonolithPaymentTest extends AbstractPaymentTest {
     }
 // snippet:end monolith-payment-test
 
+    @Test
+    void ac_rep_30_mode_matrix_enables_call_recording() {
+        assertEquals("true", environment.getProperty("topolith.test.record-calls"));
+        assertEquals(Mode.INTERNAL, paymentMode());
+    }
+
+    @org.junit.jupiter.api.AfterAll
+    static void verifyRecordedCalls() throws Exception {
+        java.nio.file.Path file = java.nio.file.Path.of(
+                "target/topolith/calls/" + MonolithPaymentTest.class.getName() + ".jsonl");
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(file), file.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.size(file) > 0, file.toString());
+    }
+
     @Autowired
     ApplicationContext context;
 

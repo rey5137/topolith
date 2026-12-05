@@ -48,12 +48,21 @@ jobs:
           java-version: 21
           cache: maven
       - run: ./mvnw -B -q install -DskipTests
+      - name: Record monolith calls
+        run: >-
+          ./mvnw -B -ntp -pl samples/hosts/monolith -am test
+          -Dtest=MonolithPaymentTest,MonolithLoopbackPaymentTest -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.timeout=300
       - name: Report payment extraction
         run: |
+          test -s samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithPaymentTest.jsonl
+          test -f samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithLoopbackPaymentTest.jsonl
+          test ! -s samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithLoopbackPaymentTest.jsonl
           version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
           ./mvnw -B -f samples/hosts/monolith/pom.xml \
             "io.github.rey5137:topolith-maven-plugin:${version}:report" \
             -Dtopolith.module=payment -Dtopolith.report.fail-on=blocker
+          grep -q "MEASURED_CALL_VOLUME" samples/hosts/monolith/target/topolith/report/payment.json
+          grep -q "MonolithPaymentTest#" samples/hosts/monolith/target/topolith/report/payment.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

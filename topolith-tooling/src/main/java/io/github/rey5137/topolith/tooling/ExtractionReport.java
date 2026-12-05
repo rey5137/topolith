@@ -19,6 +19,7 @@ import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
 import io.github.rey5137.topolith.tooling.internal.BlockerFindings;
 import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
 import io.github.rey5137.topolith.tooling.internal.CostFindings;
+import io.github.rey5137.topolith.tooling.internal.RecordedEvidence;
 
 /** The build-time extraction analysis entry point (R-REP-01). */
 @Incubating
@@ -30,7 +31,9 @@ public final class ExtractionReport {
             "String-built SQL",
             "Physical naming strategies",
             "Calls through a dependency absent from the host class path",
-            "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining and java.util.stream");
+            "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining and java.util.stream",
+            "Recorded calls measure eligible internal observations only; skipped modes, disabled observations and "
+                    + "unexecuted code are unmeasured. Absence of a finding does not prove absence of call cost.");
     private final String moduleId;
     private final InputsSummary inputs;
     private final List<Finding> findings;
@@ -39,7 +42,8 @@ public final class ExtractionReport {
         this.moduleId = Objects.requireNonNull(moduleId, "moduleId");
         this.inputs = Objects.requireNonNull(inputs, "inputs");
         this.findings = findings.stream().sorted(Comparator.comparing(Finding::severity)
-                .thenComparing(Finding::kind).thenComparing(Finding::classes, ExtractionReport::compareNames)
+                .thenComparing(Finding::kind).thenComparing(ExtractionReport::compareVolume)
+                .thenComparing(Finding::classes, ExtractionReport::compareNames)
                 .thenComparing(Finding::members, ExtractionReport::compareNames)
                 .thenComparing(finding -> finding.evidence().entrySet().stream()
                         .map(entry -> entry.getKey() + "=" + entry.getValue()).toList(), ExtractionReport::compareNames)
@@ -67,7 +71,8 @@ public final class ExtractionReport {
 
     public enum Kind {
         FROZEN_NON_API_REFERENCE, PROHIBITED_TYPE, UNROUTABLE_CONTRACT, SHARED_TABLE,
-        REMOTE_CALL_SITE, TRANSACTIONAL_BOUNDARY, CALL_IN_LOOP, EVENT_BOUNDARY, REQUIRED_PEER, AUDIENCE_ROUTE
+        REMOTE_CALL_SITE, TRANSACTIONAL_BOUNDARY, CALL_IN_LOOP, EVENT_BOUNDARY, REQUIRED_PEER, AUDIENCE_ROUTE,
+        CHATTY_CALL, BOUNCE_BACK, MEASURED_CALL_VOLUME
     }
 
     /**
@@ -91,6 +96,20 @@ public final class ExtractionReport {
         }
     }
 
+    private static int compareVolume(Finding left, Finding right) {
+        if (left.kind() != Kind.MEASURED_CALL_VOLUME || right.kind() != Kind.MEASURED_CALL_VOLUME) return 0;
+        int test = left.evidence().get("test").compareTo(right.evidence().get("test"));
+        if (test != 0) return test;
+        int count = Long.compare(Long.parseLong(right.evidence().get("count")),
+                Long.parseLong(left.evidence().get("count")));
+        if (count != 0) return count;
+        for (String key : List.of("caller", "callee", "contract", "method")) {
+            int compared = left.evidence().get(key).compareTo(right.evidence().get(key));
+            if (compared != 0) return compared;
+        }
+        return 0;
+    }
+
     private static int compareNames(List<String> left, List<String> right) {
         for (int i = 0; i < Math.min(left.size(), right.size()); i++) {
             int result = left.get(i).compareTo(right.get(i));
@@ -103,10 +122,14 @@ public final class ExtractionReport {
      * Analysis switches; later switches are added as components and set through {@code defaults().withX(...)}
      * (D-223).
      */
-    public record Options() {
-        public static Options defaults() {
-            return new Options();
+    public record Options(Path recordedCalls, int chattyThreshold) {
+        public Options() { this(null, 10); }
+        public Options {
+            if (chattyThreshold < 0) throw new IllegalArgumentException("chattyThreshold must be non-negative");
         }
+        public static Options defaults() { return new Options(); }
+        public Options withRecordedCalls(Path path) { return new Options(path, chattyThreshold); }
+        public Options withChattyThreshold(int value) { return new Options(recordedCalls, value); }
     }
 
     /**
@@ -114,7 +137,11 @@ public final class ExtractionReport {
      * ASM cannot read or a migration path that does not parse (D-225).
      */
     public record InputsSummary(int modules, int apis, int baselines, int migrations, int classes,
-                                int skippedClasses, List<String> unreadable) {
+                                int skippedClasses, List<String> unreadable, int recordedFiles, int recordedTests) {
+        public InputsSummary(int modules, int apis, int baselines, int migrations, int classes,
+                             int skippedClasses, List<String> unreadable) {
+            this(modules, apis, baselines, migrations, classes, skippedClasses, unreadable, 0, 0);
+        }
         public InputsSummary {
             unreadable = List.copyOf(unreadable);
         }
@@ -152,8 +179,12 @@ public final class ExtractionReport {
         findings.addAll(CostFindings.analyze(model, matches.getFirst(), index));
         var unreadable = new TreeSet<>(index.unreadableClasses());
         unreadable.addAll(model.unreadableMigrations());
+        var recorded = RecordedEvidence.read(options.recordedCalls(), moduleId, options.chattyThreshold(),
+                model, index);
+        unreadable.addAll(recorded.unreadable());
+        findings.addAll(recorded.findings());
         return new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),
                 model.baselines().size(), model.migrations().size(), model.classes().size(), index.skippedClasses(),
-                List.copyOf(unreadable)), findings);
+                List.copyOf(unreadable), recorded.files(), recorded.tests()), findings);
     }
 }

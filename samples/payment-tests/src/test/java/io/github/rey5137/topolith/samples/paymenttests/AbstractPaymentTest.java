@@ -79,6 +79,7 @@ public abstract class AbstractPaymentTest {
     @DynamicPropertySource
     static void sampleJwtKey(DynamicPropertyRegistry registry) {
         registry.add("sample.jwt.secret", SampleTokens::secret);
+        registry.add("topolith.test.record-calls", () -> "true");
     }
 
     @Autowired

@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import fixture.reportcosts.payment.api.PaymentContract;
 
 public final class Calls {
+    public void overloaded(PaymentContract api) { api.accept(1); }
     public void plain(PaymentContract api) { api.accept("one"); api.accept("two"); }
     public Consumer<String> reference(PaymentContract api) { return api::accept; }
     public void txSpring(PaymentContract api) { api.accept("value"); api.accept("again"); }

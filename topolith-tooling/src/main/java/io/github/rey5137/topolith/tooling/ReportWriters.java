@@ -18,6 +18,8 @@ public final class ReportWriters {
         row(out, "migrations", Integer.toString(inputs.migrations()));
         row(out, "classes", Integer.toString(inputs.classes()));
         row(out, "skipped-classes", Integer.toString(inputs.skippedClasses()));
+        row(out, "recorded-files", Integer.toString(inputs.recordedFiles()));
+        row(out, "recorded-tests", Integer.toString(inputs.recordedTests()));
         for (String name : inputs.unreadable()) row(out, "unreadable", name);
         out.append("\n## Findings\n\n");
         if (report.findings().isEmpty()) out.append("No findings.\n");
@@ -73,6 +75,8 @@ public final class ReportWriters {
         out.append(",\n    \"classes\": ").append(inputs.classes());
         out.append(",\n    \"skipped-classes\": ").append(inputs.skippedClasses());
         out.append(",\n    \"unreadable\": ").append(jsonStrings(inputs.unreadable()));
+        out.append(",\n    \"recorded-files\": ").append(inputs.recordedFiles());
+        out.append(",\n    \"recorded-tests\": ").append(inputs.recordedTests());
         out.append("\n  },\n  \"findings\": [");
         for (int i = 0; i < report.findings().size(); i++) {
             if (i > 0) out.append(", ");

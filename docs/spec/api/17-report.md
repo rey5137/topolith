@@ -59,7 +59,8 @@ creating the lambda (D-219). A method reference targeting a contract method coun
 its lambda's creation or an enclosing lambda's creation, transitively, is inside a backward branch of that method, or
 its lambda or method reference is passed directly to a method that is, overrides or inherits `Iterable.forEach`,
 `Map.forEach` or `Iterator.forEachRemaining`, or to a `java.util.stream` operation. This is always a cost, never a
-blocker. The report's "not visible to bytecode" section lists reflection, SpEL, Spring Data derived and native queries,
+blocker. Both outputs name the bytecode visibility limits (D-222): Markdown's "Not visible to bytecode" section and
+JSON's `not-visible` array list reflection, SpEL, Spring Data derived and native queries,
 string-built SQL, calls through a dependency absent from the host class path, and higher-order calls outside those JDK
 iteration methods.
 

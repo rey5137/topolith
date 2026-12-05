@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.tooling;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -13,10 +14,18 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
 import io.github.rey5137.topolith.tooling.internal.BlockerFindings;
 import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
+import io.github.rey5137.topolith.tooling.internal.CostFindings;
 
 /** The build-time extraction analysis entry point (R-REP-01). */
 @Incubating
 public final class ExtractionReport {
+    private static final List<String> NOT_VISIBLE = List.of(
+            "Reflection",
+            "SpEL",
+            "Spring Data derived and native queries",
+            "String-built SQL",
+            "Calls through a dependency absent from the host class path",
+            "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining and java.util.stream");
     private final String moduleId;
     private final InputsSummary inputs;
     private final List<Finding> findings;
@@ -34,18 +43,25 @@ public final class ExtractionReport {
     public InputsSummary inputs() { return inputs; }
     public List<Finding> findings() { return findings; }
 
+    /** Fixed limits of static analysis, also present in both report renderings (R-REP-02). */
+    public List<String> notVisible() { return NOT_VISIBLE; }
+
     @Override
     public boolean equals(Object other) {
         return other instanceof ExtractionReport that && moduleId.equals(that.moduleId)
-                && inputs.equals(that.inputs) && findings.equals(that.findings);
+                && inputs.equals(that.inputs) && findings.equals(that.findings)
+                && notVisible().equals(that.notVisible());
     }
 
     @Override
-    public int hashCode() { return Objects.hash(moduleId, inputs, findings); }
+    public int hashCode() { return Objects.hash(moduleId, inputs, findings, notVisible()); }
 
     public enum Severity { BLOCKER, COST, INFO }
 
-    public enum Kind { FROZEN_NON_API_REFERENCE, PROHIBITED_TYPE, UNROUTABLE_CONTRACT, SHARED_TABLE }
+    public enum Kind {
+        FROZEN_NON_API_REFERENCE, PROHIBITED_TYPE, UNROUTABLE_CONTRACT, SHARED_TABLE,
+        REMOTE_CALL_SITE, TRANSACTIONAL_BOUNDARY, CALL_IN_LOOP, EVENT_BOUNDARY, REQUIRED_PEER, AUDIENCE_ROUTE
+    }
 
     public record Finding(Kind kind, Severity severity, List<String> classes, List<String> members,
                           String message, String fix) {
@@ -94,8 +110,10 @@ public final class ExtractionReport {
                     "Module '" + moduleId + "' is unknown or its implementation is absent from the host class path.",
                     "Add the module implementation to the host runtime class path."));
         }
+        var findings = new ArrayList<>(BlockerFindings.analyze(model, matches.getFirst(), index));
+        findings.addAll(CostFindings.analyze(model, matches.getFirst(), index));
         return new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),
                 model.baselines().size(), model.migrations().size(), model.classes().size(), index.skippedClasses()),
-                BlockerFindings.analyze(model, matches.getFirst(), index));
+                findings);
     }
 }

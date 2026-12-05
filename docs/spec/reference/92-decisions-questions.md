@@ -228,6 +228,20 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-216 | **`topolith:generate` (phase `generate-resources`, deployable `topolith.deployable`, default the artifact id) checks the file against the host's class path and the other deployables and writes `META-INF/topolith/topology.properties`; a missing or unknown module, a `service:` naming no internal exposed deployable, a required module `none` in the deployable, and an invalid file fail the build. No goal reads another host's build; a host without the goal or the resource is unchanged** (RFC 0005 T-2, T-3, T-5) | INV-3 and INV-4 at build time and across processes; the file is in the JAR before AOT, so D-170 covers it unchanged (INV-9) | RFC 0005, 2026-12-05; owner |
 | D-217 | **The generated resource is the lowest-precedence property source. A packaged config file setting a generated key to another value fails startup naming both values and origins; the same value is allowed; outside sources (command line, system properties, environment, test property sources) win and the `topolith` actuator endpoint shows each mode's origin** (RFC 0005 T-4) | No silent winner inside the artifact (INV-4), while operators, the mode matrix and container tests keep Boot's ordering | RFC 0005, 2026-12-05; owner |
 | D-218 | **With `<kubernetes>true</kubernetes>`, `topolith:generate` writes a `Service` (named by the `service-id`, port default 8080, selector `app.kubernetes.io/name`) and a Helm values fragment with the `topolith.modules` map per serving deployable; no chart, `Deployment`, `Ingress` or probes** (RFC 0005 K-1, K-2) | Topolith writes only what the topology decides, so names cannot drift; image, resources and rollout differ per adopter | RFC 0005, 2026-12-05; owner |
+| D-219 | **Loop calls; see below** | Common chatty calls | RFC 0005 spike 1, 2026-12-05; owner |
+
+### D-219 — Loop call origins and iteration
+
+A call site's origin is its enclosing source method, including transitively through lambda bodies. A method reference
+targeting a contract method counts as one call site at the `invokedynamic` in its enclosing method. A call is in a loop
+if it lies inside a backward branch of its origin method, its lambda's creation or an enclosing lambda's creation,
+transitively, is inside a backward branch of that method, or its lambda or method reference is passed directly to a
+method that is, overrides or inherits `Iterable.forEach`, `Map.forEach` or `Iterator.forEachRemaining`, or to a
+`java.util.stream` operation. It is a cost, never a blocker (D-212). Other higher-order calls are listed in the report's
+"not visible to bytecode" section.
+
+`forEach` and stream pipelines are common forms of chatty calls. Spike 1 found zero parity differences after lambda
+origin normalization across 32 classes and 141 invokedynamic sites.
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 

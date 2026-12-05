@@ -1,11 +1,11 @@
-# 62 — 0.1 scope and roadmap
+# 62 — Release scope and roadmap
 
-This file defines the 0.1 release scope, milestone exits, RFC coverage and exclusions.
+This file defines the 0.1 and 0.2 release scopes, milestone exits, RFC coverage and exclusions.
 It maps RFC 0001's 0.1 items to the child rules that implement them.
 
 ## Rules
 
-### R-ROAD-01 — 0.1 release scope
+### R-ROAD-01 — Release scope
 
 Release 0.1.0 consists of core, Spring Boot and optional Cloud integrations, processor, Spring test support, BOM and
 reference samples. It supports internal, external, loopback and none modes, inclusion-based activation, fixed URL and
@@ -21,6 +21,9 @@ Release criteria include AC-BUILD-01, AC-EXT-09, AC-TEST-05, AC-TEST-06, AC-TEST
 by AC-MODE-13 and AC-EXT-18 through AC-EXT-24. Mode-aware events ship in 0.1.0, folding RFC 0001 §10's event scope
 into this release (D-184); AC-EVT-17 covers the monolith, Kafka hybrid and native sample exit criterion.
 
+Release 0.2.0 adds the bytecode extraction report, recorded call evidence, topology as configuration and Kubernetes
+`Service` and values output (D-210, RFC 0005). These are M12 through M15; legacy adoption is 0.3.
+
 ### R-ROAD-02 — Milestone exits
 
 The 0.1.0 milestones are M0 spec and bootstrap, M1 modules and activation, M2 external mode, M3 boundaries, M4
@@ -33,6 +36,19 @@ decision. Implements P-3 and P-4.
 - AC-ROAD-02 (M2.5): A hybrid host passes the same contract tests as the monolith.
 
 Other exit criteria are AC-CI-03, AC-CI-04, AC-ARCH-01, AC-ARCH-11, AC-BUILD-13 and AC-BUILD-14.
+
+The 0.2.0 milestone exits are (D-210):
+
+- M12: the fixture product's report lists every seeded finding and no other blocker (RFC 0001 §10's criterion),
+  the sample's `payment` reports zero blockers, `topolith-tooling` is on no runtime module's class path, and every M12
+  TL code is raised by a test.
+- M13: a fixture with a call in a loop and a bounce-back chain shows both as recorded costs naming their tests, the
+  recorder off writes nothing, and a `none` module has no recorder entry.
+- M14: every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
+  conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
+  the file passes the drift check, and a host without the file is unchanged.
+- M15: the sample's serving deployables get a `Service` and values fragment whose names match each host's
+  `remote.service-id`, and 0.2.0 is ready to tag on the owner's decision.
 
 ## RFC 0001 0.1 coverage
 
@@ -100,19 +116,12 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | Q-32: routes for listed contracts | D-125 | R-EXT-05, R-DESC-02 | M8.6 |
 | Q-33: route coverage of exposed and loopback modules | D-126 | R-EXT-05 | M8.3 |
 
-## 0.1 exclusions
+## 0.2 exclusions
 
-- RFC §6 and §10: outgoing authentication, context propagation and Observation tags are scheduled for 0.1.0 in M6
-  (D-74); their rules are R-EXT-11 through R-EXT-13 (M6.1, D-86 through D-95). Loopback, latency and fault
-  injection, the by-value (mutation) proxy and the mode matrix are in scope (R-MODE-06, R-EXT-09, R-EXT-10, R-TEST-04,
-  R-TEST-05), as are D-2 and the M3.1 contract-type checks.
 - RFC 0002: a declared exception's payload beyond its message (Q-21 option C) is later; a second supported
   circuit-breaker implementation and its selection key (D-124) are later; both can be added without breaking 0.1.0.
-- RFC §9 and §10: topology file generation, Helm/Kubernetes generation and extraction reports are 0.4.
-- RFC §4.3, §8 and §10: the automated adoption goal, per-module config tooling and data-ownership checks are 0.5;
-  0.1 includes the adoption documentation and persistence isolation.
-- D-16: retry, circuit breakers and declarations of idempotency are scheduled for 0.1.0 in M7 (D-74); their rules are
-  R-DESC-05, R-EXT-14 and R-EXT-15 (M7.1, D-100 through D-105).
+- RFC §4.3, §8 and §10: the automated adoption goal, per-module config tooling and data-ownership checks are 0.3;
+  0.1 includes the adoption documentation and persistence isolation (D-210).
 - RFC §8 and §10: the Modulith bridge, graph docs, Backstage export, API compatibility gate, hybrid local development
   and Consul registrar SPI are later. D-11 requires the topology actuator status in 0.1 despite the RFC's later row.
 - RFC 0003 §9 (D-146): a per-module audience source path override, a gateway audience on its own port, OpenAPI groups

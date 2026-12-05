@@ -115,7 +115,7 @@ class ReportMojoTest {
     }
 
     @Test
-    void ac_rep_03_pom_packaging_is_skipped_and_a_missing_classes_directory_says_to_compile() throws Exception {
+    void ac_rep_22_pom_packaging_is_skipped_and_a_missing_classes_directory_says_to_compile() throws Exception {
         ReportMojo mojo = fixture(false);
         mojo.packaging = "pom";
         mojo.classesDirectory = temp.resolve("absent").toFile();
@@ -130,7 +130,7 @@ class ReportMojoTest {
     }
 
     @Test
-    void ac_rep_05_unreadable_inputs_warn_under_none_and_fail_with_tl0083_under_blocker() throws Exception {
+    void ac_rep_22_unreadable_inputs_warn_under_none_and_fail_with_tl0083_under_blocker() throws Exception {
         ReportMojo mojo = fixture(false);
         write("db/shared/broken.xml", "<changelog>");
         write("db/shared/fine.yaml", "databaseChangeLog: []\n");
@@ -155,7 +155,7 @@ class ReportMojoTest {
     }
 
     @Test
-    void ac_rep_05_blockers_and_unreadable_inputs_fail_with_both_codes() throws Exception {
+    void ac_rep_22_blockers_and_unreadable_inputs_fail_with_both_codes() throws Exception {
         ReportMojo mojo = fixture(true);
         write("db/shared/broken.xml", "<changelog>");
         mojo.failOn = "blocker";
@@ -166,7 +166,7 @@ class ReportMojoTest {
     }
 
     @Test
-    void ac_rep_05_a_long_unreadable_list_is_capped_in_the_log_and_the_failure_but_not_the_report() throws Exception {
+    void ac_rep_22_a_long_unreadable_list_is_capped_in_the_log_and_the_failure_but_not_the_report() throws Exception {
         ReportMojo mojo = fixture(false);
         for (int i = 10; i < 22; i++) write("db/shared/broken" + i + ".xml", "<changelog>");
         mojo.failOn = "blocker";

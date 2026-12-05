@@ -238,17 +238,20 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 
 ### D-225 — Unreadable inputs
 
-An input the report could not read is an input it could not analyse, so a blocker it would have produced may be
-missing. `inputs.unreadable` lists each one, sorted: the dotted name of a class ASM cannot read (a class file version
-newer than ASM supports) and the path of an XML, YAML or JSON migration that does not parse. The scope is what the
-analysis actually consulted, never a class-path sweep. Every migration is parsed, whichever module it belongs to. A
-class is listed when it is scanned (host output and module packages) or when an analysis step looks it up (for example
-the contract types a module provides). A dependency class nothing looks up is not listed, even if ASM
-cannot read it. `skipped-classes` is the number of unreadable classes. `topolith:report` logs a WARN naming the inputs
-and, under `fail-on=blocker`, fails with TL0083 even when there is no blocker; with blockers too it reports TL0083 and
-TL0082 together. Under `none` it succeeds. Messages, the WARN and the TL0081 note name at most ten inputs, then
-"and N more"; the report keeps the full list. TL0081 mentions the skipped classes, since an unreadable module class
-looks like an absent implementation. The key is additive under D-223.
+An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.
+`inputs.unreadable` lists each one, sorted: the dotted name of a class ASM cannot read (a class file ASM cannot parse: a
+version newer than it supports, or a corrupt or truncated file) and the path of an XML, YAML or JSON migration that does
+not parse. The scope is what the analysis actually consulted, never a class-path sweep. Every migration is parsed,
+whichever module it belongs to. A class is listed when it is scanned (host output and module packages) or when an
+analysis step looks it up (for example the contract types a module provides). A dependency class nothing looks up is not
+listed, even if ASM cannot read it. ASM cannot read a class when its version is newer than ASM supports or its file is
+corrupt or truncated; only the ASM read is guarded, so a failure elsewhere in the analysis still fails the goal. A
+changelog is unreadable when it does not parse, never for size: the YAML reader has no code-point limit.
+`skipped-classes` is the number of unreadable classes. `topolith:report` logs a WARN naming the inputs and, under
+`fail-on=blocker`, fails with TL0083 even when there is no blocker; with blockers too it reports TL0083 and TL0082
+together. Under `none` it succeeds. Messages, the WARN and the TL0081 note name at most ten inputs, then "and N more";
+the report keeps the full list. TL0081 mentions the skipped classes, since an unreadable module class looks like an
+absent implementation. The key is additive under D-223.
 
 `topolith:report` also skips `pom` packaging with an info log, fails with a "compile the host first" message when the
 host's classes directory is missing, and builds TL0082 as a `Diagnostic` with fix text like TL0081.
@@ -256,24 +259,32 @@ host's classes directory is missing, and builds TL0082 as a `Diagnostic` with fi
 ### D-224 — Listed, inferred and schema-qualified blocker rules
 
 The report models the moved module as exposed. It reads the listed set as `ModuleDeclarations` does: the
-`@TopolithModule` of the module package's `package-info` class, when its `id` matches, intersected with the module's
-`provides`. A listed contract method is unroutable only when its own declaration has no `@HttpExchange`-family
-annotation (TL0026), since D-125 registers a route for it. An inferred contract method is unroutable without a module
-handler implementing it (TL0044), or when neither the contract nor an interface extending it carries `@HttpExchange` on
-the type or a method (TL0026's client check). Then the fix names both annotating the contract and a
-`remote.http-interface` mapping (D-49), because the search covers only the host output, module packages and API
-packages. Two near misses of the same kind are `UNROUTABLE_CONTRACT` costs, one per contract with the affected
-methods in `members` and no `member`. One is an extending HTTP interface carrying `@HttpExchange` for a contract that
-carries none, keyed `contract` and `http-interface`. The other is a contract that carries `@HttpExchange` with methods
-lacking their own annotation, keyed `contract`: Topolith does not check that at startup.
+`@TopolithModule` of every `package-info` class of the module package (a package split across jars has several), when
+its `id` matches, unioned and intersected with the module's `provides`. A listed contract method is unroutable only when
+its own declaration has no `@HttpExchange`-family annotation (TL0026), since D-125 registers a route for it. An inferred
+contract method is unroutable without a module controller method that is mapped (TL0044), or when neither the contract
+nor an interface extending it carries `@HttpExchange` on the type or a method (TL0026's client check). Then the fix
+names both annotating the contract and a `remote.http-interface` mapping (D-49), because the search covers only the host
+output, module packages and API packages. Two near misses of the same kind are `UNROUTABLE_CONTRACT` costs, one per
+contract with the affected methods in `members` and no `member`. One is an extending HTTP interface carrying
+`@HttpExchange` for a contract that carries none, keyed `contract` and `http-interface`. The other is a contract that
+carries `@HttpExchange` with methods lacking their own annotation, keyed `contract`, and listing only methods a module
+controller serves. A method is mapped, as `RouteCoverageCheck` sees it, when the concrete method or an interface
+declaration of it carries a `@RequestMapping`-family or `@HttpExchange`-family annotation; a method with neither, for
+example one only under a type-level `@HttpExchange`, is no handler method and is a TL0044 blocker, even beside the D-49
+cost. What Topolith does not check at startup is a controller that maps the method itself while the contract's own
+declaration lacks `@HttpExchange`, which a remote client cannot call. A `@Controller` or `@RestController` class is the
+only handler type the report recognises, as in Spring Framework 6.
 
 A table is `(catalog, schema, name)` on both sides: `@Table`'s `catalog` and `schema`; Liquibase `catalogName`,
 `schemaName` and `tableName`; the last three parts of a dotted SQL name. Equal names with the same parts, or both
 unqualified, are a `SHARED_TABLE` blocker. A part named on one side only is a cost, since the default schema is not
-visible. Different parts are no finding; a script with both kinds of match reports the stronger. `table` evidence is
-the moved entity's dotted name. Physical naming strategies join the D-222 limits. A listened event is checked for
-prohibited types only when some descriptor on the host class path publishes it (D-208), and contracts of `requires`
-modules stay checked (R-ARCH-02). Severity can now vary within a kind; that is additive under D-223.
+visible. A catalog or schema containing a Liquibase `${...}` placeholder is unknown the same way, even when both sides
+name the same placeholder: a cost that names the placeholder. Different parts are no finding; a script with both kinds
+of match reports the stronger. `table` evidence is the moved entity's dotted name. Physical naming strategies join the
+D-222 limits. A listened event is checked for prohibited types only when some descriptor on the host class path
+publishes it (D-208), and contracts of `requires` modules stay checked (R-ARCH-02). Severity can now vary within a kind;
+that is additive under D-223.
 
 Rejected: a Spring-context parity test in `topolith-tooling`. Tooling has no Spring dependency, even test-scoped. Its
 fixtures add Spring annotations by bytecode rewriting, and D-214 keeps it off the runtime modules. Fixture tests cover

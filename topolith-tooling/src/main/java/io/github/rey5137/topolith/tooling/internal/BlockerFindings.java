@@ -292,12 +292,20 @@ public final class BlockerFindings {
         return result;
     }
 
-    /** The contracts the moved module's {@code @TopolithModule} lists in {@code provides}, read as the runtime does. */
+    /**
+     * The contracts the moved module's {@code @TopolithModule} lists in {@code provides}, read as the runtime does:
+     * the union over every {@code package-info} of the module package, as when the package is split across jars.
+     */
     private Set<String> listed() throws IOException {
-        ClassNode info = types.get(moved.packageName().replace('.', '/') + "/package-info");
-        AnnotationNode declaration = info == null ? null : BytecodeIndex.annotation(info, BytecodeIndex.MODULE);
-        if (declaration == null || !moved.id().equals(BytecodeIndex.value(declaration, "id"))) return Set.of();
-        Set<String> result = BytecodeIndex.values(declaration, "provides");
+        String name = moved.packageName().replace('.', '/') + "/package-info";
+        Set<String> result = new TreeSet<>();
+        for (var compiled : model.classes()) {
+            ClassNode info = compiled.name().equals(name) ? types.read(compiled) : null;
+            AnnotationNode declaration = info == null ? null : BytecodeIndex.annotation(info, BytecodeIndex.MODULE);
+            if (declaration != null && moved.id().equals(BytecodeIndex.value(declaration, "id"))) {
+                result.addAll(BytecodeIndex.values(declaration, "provides"));
+            }
+        }
         result.retainAll(provided(moved.id()));
         return result;
     }
@@ -312,25 +320,40 @@ public final class BlockerFindings {
         return false;
     }
 
+    /**
+     * As the runtime's route coverage (TL0044): a module controller implements the method and the method is mapped,
+     * by a {@code @RequestMapping} or {@code @HttpExchange} family annotation on any declaration of it in the
+     * controller's type hierarchy. A method with neither is no handler method, even on a mapped HTTP interface.
+     */
     private boolean served(ClassNode contract, String key) throws IOException {
         for (ClassNode node : types.localClasses().values()) {
             if (!BytecodeIndex.inside(node, moved.packageName()) || !BytecodeIndex.concrete(node)) continue;
             List<ClassNode> hierarchy = types.hierarchy(node);
             if (hierarchy.stream().noneMatch(parent -> parent.name.equals(contract.name)) || !handler(node)) continue;
+            boolean implemented = false;
+            boolean mapped = false;
             for (ClassNode parent : hierarchy) {
                 for (MethodNode method : parent.methods) {
-                    if (methodKey(method).equals(key) && (method.access & Opcodes.ACC_ABSTRACT) == 0) return true;
+                    if (!methodKey(method).equals(key)) continue;
+                    implemented |= (method.access & Opcodes.ACC_ABSTRACT) == 0;
+                    mapped |= mapping(method.visibleAnnotations) || http(method.visibleAnnotations);
                 }
             }
+            if (implemented && mapped) return true;
         }
         return false;
+    }
+
+    private boolean mapping(List<AnnotationNode> annotations) throws IOException {
+        return annotated(annotations, "Lorg/springframework/web/bind/annotation/RequestMapping;", new HashSet<>());
     }
 
     /**
      * The moved module runs exposed, so a remote host calls it through a client (D-224). A listed contract method
      * fails startup only without its own {@code @HttpExchange}, since D-125 registers its route (TL0026). An inferred
      * one fails without a module handler (TL0044), or when neither the contract nor an interface extending it carries
-     * {@code @HttpExchange} (TL0026's client check); a D-49 HTTP interface or a partly annotated contract is a cost.
+     * {@code @HttpExchange} (TL0026's client check); a D-49 HTTP interface, or a controller-mapped method the contract
+     * leaves unannotated, is a cost.
      */
     private void unroutable() throws IOException {
         Set<String> listed = listed();
@@ -341,6 +364,7 @@ public final class BlockerFindings {
             Set<String> mapped = carries ? Set.of() : httpInterfaces(contract);
             List<String> methods = new ArrayList<>();
             List<String> unannotated = new ArrayList<>();
+            List<String> unchecked = new ArrayList<>();
             for (var entry : abstractMethods(contract).entrySet()) {
                 String member = name + "#" + entry.getValue().name + entry.getValue().desc;
                 Map<String, String> evidence = evidence("contract", name, "member", member);
@@ -362,8 +386,10 @@ public final class BlockerFindings {
                             + " (D-49)");
                 }
                 if (!served(contract, entry.getKey())) {
-                    reasons.add("no module controller implementation (TL0044)");
-                    fixes.add("implement the method in a module controller");
+                    reasons.add("no mapped module controller method (TL0044)");
+                    fixes.add("implement and map the method in a module controller");
+                } else if (unannotated.contains(member)) {
+                    unchecked.add(member);
                 }
                 if (!reasons.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, evidence, List.of(name), List.of(member),
                         String.join("; ", reasons) + ".", capitalized(String.join("; ", fixes)) + ".");
@@ -377,10 +403,11 @@ public final class BlockerFindings {
                         "Set topolith.modules." + moved.id() + ".remote.http-interface." + name + "="
                                 + httpInterface + " on every host that calls the moved module.");
             }
-            if (carries && !unannotated.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, Severity.COST,
-                    evidence("contract", name), List.of(name), unannotated,
+            if (carries && !unchecked.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, Severity.COST,
+                    evidence("contract", name), List.of(name), unchecked,
                     "contract methods without an @HttpExchange-family annotation cannot be called by a remote "
-                            + "client; Topolith does not check this at startup.",
+                            + "client; Topolith does not check this at startup when a module controller maps the "
+                            + "method itself.",
                     "Annotate each contract method in members with an @HttpExchange-family annotation.");
         }
     }
@@ -409,7 +436,8 @@ public final class BlockerFindings {
 
     /**
      * BLOCKER when the names match exactly, catalog and schema included; COST when they match but one side leaves
-     * out a catalog or schema the other names (the default schema is not visible); null otherwise (D-224).
+     * out a catalog or schema the other names (the default schema is not visible) or either names a {@code ${...}}
+     * placeholder (its value is not visible); null otherwise (D-224).
      */
     private static Severity match(Table left, Table right) {
         if (right == null || !left.name().equals(right.name())) return null;
@@ -417,15 +445,21 @@ public final class BlockerFindings {
         for (var parts : List.of(List.of(left.catalog(), right.catalog()), List.of(left.schema(), right.schema()))) {
             String one = parts.get(0);
             String other = parts.get(1);
-            if (one.isEmpty() != other.isEmpty()) result = Severity.COST;
-            else if (!one.equals(other)) return null;
+            if (one.isEmpty() && other.isEmpty()) continue;
+            if (one.isEmpty() || other.isEmpty() || one.contains("${") || other.contains("${")) {
+                result = Severity.COST;
+            } else if (!one.equals(other)) {
+                return null;
+            }
         }
         return result;
     }
 
-    private static String possibly(Severity severity, Table other) {
-        return severity == Severity.BLOCKER ? "" : " (as '" + other + "'; the default catalog and schema are not "
-                + "visible, so this is a possible match)";
+    private static String possibly(Severity severity, Table own, Table other) {
+        if (severity == Severity.BLOCKER) return "";
+        String placeholder = own.placeholder().isEmpty() ? other.placeholder() : own.placeholder();
+        return " (as '" + other + "'; " + (placeholder.isEmpty() ? "the default catalog and schema are not visible"
+                : "the placeholder '" + placeholder + "' is not resolved") + ", so this is a possible match)";
     }
 
     private void tables() {
@@ -444,7 +478,7 @@ public final class BlockerFindings {
                                     "other-entity", binary(other.name)),
                             List.of(binary(entity.name), binary(other.name)), List.of(name),
                             "Entities in different modules map the table '" + name + "'"
-                                    + possibly(severity, otherTable) + ".",
+                                    + possibly(severity, table, otherTable) + ".",
                             "Give one module ownership of the table and access it through a contract.");
                 }
             }
@@ -464,7 +498,7 @@ public final class BlockerFindings {
                                     "migration", migration.path()),
                             List.of(binary(entity.name)), List.of(name, migration.path()),
                             "Outside migration " + migration.path() + " touches module table '" + name + "'"
-                                    + possibly(severity, touched) + ".",
+                                    + possibly(severity, table, touched) + ".",
                             "Move the table migration under db/modules/" + moved.id() + "/.");
                 }
             }

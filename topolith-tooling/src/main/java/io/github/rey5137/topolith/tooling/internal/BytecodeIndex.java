@@ -98,18 +98,23 @@ public final class BytecodeIndex {
         return node;
     }
 
+    /** One compiled class, or null (and marked unreadable) when ASM cannot read it: an unsupported or corrupt file. */
+    ClassNode read(ClassPathModel.CompiledClass type) throws IOException {
+        byte[] bytes = type.bytes();
+        try {
+            return read(bytes);
+        } catch (RuntimeException corrupt) {
+            if (this.unreadable != null) this.unreadable.markUnreadable(type.name());
+            return null;
+        }
+    }
+
     public ClassNode get(String name) throws IOException {
         if (cache.containsKey(name)) {
             return cache.get(name);
         }
         if (compiled.containsKey(name)) {
-            ClassNode node;
-            try {
-                node = read(compiled.get(name).bytes());
-            } catch (IllegalArgumentException unsupported) {
-                node = null;
-                if (unreadable != null) unreadable.markUnreadable(name);
-            }
+            ClassNode node = read(compiled.get(name));
             cache.put(name, node);
             return node;
         }

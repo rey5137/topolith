@@ -2,7 +2,7 @@
 
 This file specifies the build-time extraction report's goal, static findings, precision and output.
 The reactor and dependency boundaries are in `delivery/61-build-release.md`; diagnostics are in
-`reference/90-catalog.md`. Recorded findings are specified in M13.1.
+`reference/90-catalog.md`; R-TEST-07 specifies the recorded evidence format.
 
 ## Rules
 
@@ -20,12 +20,14 @@ The `@Incubating` `ExtractionReport.analyze(classPath, moduleId, options)` API l
 JSON at `target/topolith/report/<id>.json`; both carry `report-version: 1`. An unknown module or a module whose
 implementation is absent from the host class path fails with TL0081. `topolith.report.fail-on` defaults to `none`;
 `blocker` fails with TL0082 when the report contains any blocker and with TL0083 when an input was unreadable (D-225).
+A malformed recorded file fails with TL0083 under either setting (R-REP-03, D-229).
 
 **Versioning (D-223).** `report-version` stays 1 for additive changes: new kinds, new optional keys (including new
 evidence keys) and new `inputs` counts. Consumers must ignore unknown keys and kinds. Removing or renaming a key or
 constant, or changing a key's meaning, bumps the version. `ExtractionReport.Options` grows only through
 `Options.defaults().withX(…)`. Until 0.2.0 is tagged, M13 may add record components without a version bump. No report
-value names a local path: a directory host and the same host packaged as a jar give identical reports.
+value names an absolute local path: a directory host and the same host packaged as a jar give identical reports
+when supplied the same recorded evidence (D-228).
 
 **JSON vocabulary.** Keys appear in the order listed. Markdown carries the same content: an input table, one table per
 finding with `severity`, one `evidence.<key>` row per role, one `class` and one `member` row per list entry, `message`
@@ -35,13 +37,15 @@ and `fix`, and a "Not visible to bytecode" list.
 | --- | --- |
 | Top level | `report-version`, `module-id`, `inputs`, `findings`, `not-visible` |
 | `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers), `unreadable` (string array: dotted class names ASM cannot read and migration paths that do not parse, sorted; D-225) |
+| `inputs` (recorded) | `recorded-files`, `recorded-tests` (integers; R-REP-03) |
 | `findings[]` | `kind`, `severity`, `evidence` (object of strings, keys in the order below), `classes`, `members` (string arrays in analysis order), `message`, `fix` |
 | `severity` | `BLOCKER`, `COST`, `INFO` |
 | `kind` | `FROZEN_NON_API_REFERENCE`, `PROHIBITED_TYPE`, `UNROUTABLE_CONTRACT`, `SHARED_TABLE`, `REMOTE_CALL_SITE`, `TRANSACTIONAL_BOUNDARY`, `CALL_IN_LOOP`, `EVENT_BOUNDARY`, `REQUIRED_PEER`, `AUDIENCE_ROUTE` |
+| `kind` (recorded) | `CHATTY_CALL`, `BOUNCE_BACK`, `MEASURED_CALL_VOLUME` |
 
 Evidence keys per kind. Class values are binary names; a `member` is `Owner#name` plus a method descriptor, a field
-`Owner#name`, `super-interface` or `event type`; a `count` is a decimal string. `test` and `call-site` are reserved for
-M13.
+`Owner#name`, `super-interface` or `event type`; a `count` is a decimal string. Recorded kinds use `test` and
+`call-site` as defined in R-REP-03 (D-228).
 
 | Kind | Evidence keys |
 | --- | --- |
@@ -136,11 +140,109 @@ iteration methods.
   members, and a fix; both outputs keep a frozen reference's `from` and `to`.
 - AC-REP-18 (M12.5): The sample monolith's `payment` report has zero blockers under `fail-on=blocker`.
 
+### R-REP-03 — Recorded findings
+
+The report reads the host project's `target/topolith/calls/*.jsonl`, when present, using R-TEST-07's schema
+(D-213, D-227 through D-229). This is an additional analysis input, passed through the incubating analysis options
+as well as by the Maven goal; reading it starts no Spring context. Read files in filename order.
+`inputs.recorded-files` counts the files consulted, including empty ones, and `inputs.recorded-tests` counts distinct
+`test` identities in valid rows. No directory, no files or empty files give no recorded findings; retain the static
+findings. Both outputs state the recording scope: only tests run with eligible internal observations are measured;
+skipped modes, disabled observations and unexecuted code are unmeasured, and absence of a finding proves no absence
+of a call cost. This scope also appears in `not-visible` (R-REP-04).
+
+Only evidence crossing the selected module's extraction boundary produces a recorded finding: a row whose caller
+or callee is that module, or a nested chain containing an edge into or out of it. Ignore unrelated valid evidence.
+The three kinds are:
+
+- **Chatty call — cost (`CHATTY_CALL`):** One root call makes more than `topolith.report.chatty-threshold` calls to
+  the same callee, contract and method, summing callers as R-TEST-07 specifies. The property defaults to `10` and is
+  a non-negative integer; an invalid value fails the goal naming the property and value. Equality is not chatty.
+  First select boundary-crossing tuples, then sum their `roots` counts by root ordinal, callee, contract and method
+  and take the maximum. `largest-per-root` is the single-tuple case, never a test total or a sum of independent root
+  maxima. Emit one finding per test, callee, contract and method. A high count on an unrelated caller's edge or root
+  cannot make the selected module's edge chatty.
+- **Bounce-back chain — cost (`BOUNCE_BACK`):** A recorded `nested` chain crosses the extraction boundary and
+  returns to an ancestor's caller as R-TEST-07 defines it. Emit one finding per test, chain, contract and method,
+  with its recorded occurrence count. Name the complete chain and explain the additional remote round trips and
+  a fix such as batching work or removing the callback. Do not reconstruct a chain from row ordering or totals.
+- **Measured call volume — info (`MEASURED_CALL_VOLUME`):** For each boundary-crossing test and tuple, show
+  `count` and `in-transaction`, and rank its matching static call-site group by descending `count` within that test.
+  Break ties lexicographically by `(caller, callee, contract, method)`. Retain the static costs; measured volume
+  adds usage information and does not promote any finding to a blocker.
+
+**Attribution and evidence (D-228).** Match a row to static call sites by caller module (`_host` for host code),
+callee module, contract binary name and simple method name. Lambda and method-reference origins follow R-REP-02.
+Overloads and multiple matching sites form one group: observations cannot distinguish their individual volume.
+Do not multiply the observed count by the number of sites, assign that count to each site, or claim an individual
+site executed. Rank the group and name all possible origins; an unmatched row still reports its measured volume,
+explicitly labelled as having no visible static call site. For chatty findings use all contributing boundary-crossing
+caller rows; for bounce-backs match the returning call and list the chain separately.
+
+These evidence keys appear in this order; all values are strings, as in R-REP-01:
+
+| Kind | Evidence keys |
+| --- | --- |
+| `CHATTY_CALL` | `test`, `callee`, `contract`, `method`, `count`, `threshold`, `call-site` |
+| `BOUNCE_BACK` | `test`, `caller`, `callee`, `contract`, `method`, `chain`, `count`, `call-site` |
+| `MEASURED_CALL_VOLUME` | `test`, `caller`, `callee`, `contract`, `method`, `count`, `in-transaction`, `call-site` |
+
+`test` is the producing test's R-TEST-07 identity, never just a filename. `caller` and `callee` are module ids;
+`contract` and `method` retain the recording's values. `count` is the root maximum for chatty calls, the chain's
+occurrences for bounce-backs, and total starts for volume. `threshold` and `in-transaction` are decimal strings.
+`chain` joins module ids with ` -> `. `call-site` joins sorted, unique origin members in R-REP-01's member notation
+with `; `, or is `not visible to bytecode` when there is no match. `classes` and `members` list the matched classes
+and origin members, sorted; unmatched evidence leaves these lists empty. Both outputs name the producing test,
+explain group attribution, and give a fix appropriate to the kind. These additive kinds, input counts and evidence
+keys keep `report-version: 1` (D-223).
+
+**Invalid recorded inputs (D-229).** A file that cannot be opened or decoded as UTF-8, an incomplete or invalid JSON
+line, a blank line, a non-object row, a missing required key, a wrong value type or a violated R-TEST-07 count or chain
+constraint makes the input unreadable. So do a `test` class differing from the filename, a duplicate test/tuple across
+any files, repeated root ordinals within a row, or root counts inconsistent with `count` or `largest-per-root`.
+Unknown keys are ignored. An empty file is valid. List every bad file as `calls/<filename>` in `inputs.unreadable`.
+Fail the goal with TL0083 naming the file under both `fail-on=none` and `blocker`; do not silently discard bad rows and
+present a successful partial analysis. D-225's bounded message convention still applies, and valid static blockers
+under `blocker` also report TL0082. Class and migration input behavior under `none` remains D-225's WARN.
+
+- AC-REP-23 (M13.3): The analysis API and goal read the specified JSONL inputs without starting Spring, count files
+  and tests, filter to the selected boundary and retain static findings. Missing, empty and unrelated valid inputs
+  add no recorded finding; both outputs state their recording scope.
+- AC-REP-24 (M13.3): A fixture root with eleven calls is chatty at the default ten and not at eleven; ten is not
+  chatty at default, and a custom lower threshold is used. Boundary-crossing calls split across callers in one root
+  count together once, independent roots never add together, and another caller's unrelated edge or root cannot
+  cause a finding. Zero is allowed, and invalid thresholds fail naming the property and value.
+- AC-REP-25 (M13.3): Direct and multi-hop bounce-back fixture chains produce costs naming their complete chain,
+  count and test when they cross the selected boundary; ordinary nested calls, unrelated chains and separate roots
+  do not. The fixture's loop and bounce-back costs both name the tests that recorded them.
+- AC-REP-26 (M13.3): Measured volume ranks matching static groups by each test's actual counts, breaks ties as
+  specified and shows in-transaction counts. Overloads, multiple sites, lambda and method-reference origins and an
+  unmatched observation have the specified attribution; no group count becomes an individual site's count.
+- AC-REP-27 (M13.3): Every invalid-input case above, including a truncated last line, fails the goal with TL0083
+  under both fail-on settings naming the file, and all bad files appear in `inputs.unreadable`. Empty files and
+  unknown keys pass; simultaneous blockers under `blocker` retain TL0082, and D-225's class/migration WARN behavior
+  under `none` is unchanged.
+- AC-REP-28 (M13.3): Off, loopback, external and `none` runs supply no recorded call rows for those modes, so the
+  report draws no chatty or bounce-back finding from them; tracing does not change this. The outputs describe the
+  unmeasured scope rather than declaring that no call costs exist.
+- AC-REP-29 (M13.3): Markdown and JSON carry equivalent recorded findings, every required evidence key and test,
+  the specified ordering, fixes and attribution; costs remain costs and volume remains info under either fail-on
+  setting. The same evidence with a directory or jar host gives identical `report-version: 1` content.
+- AC-REP-30 (M13.3): The sample's mode-matrix run enables recording, its internal run writes calls and its loopback
+  and external runs write no rows for those modules. The CI report step consumes the internal run's files after the
+  tests, without a clean deleting them, and produces recorded evidence naming the sample tests.
+- AC-REP-31 (M13.3): The report guide documents recorder opt-in, file location, internal-only coverage, the chatty
+  threshold, all three recorded kinds, grouped attribution, test names and malformed-input failure. The CHANGELOG
+  records the recorder and recorded report findings.
+
 ### R-REP-04 — Precision
 
 A blocker must come only from a rule Topolith already enforces (R-ARCH-02, R-ARCH-03, TL0026 or TL0044) or an exact
 table-name match, catalog and schema included. Inferred loops, transactions and crossing events are costs, never
 blockers (D-212).
+Recorded chatty and bounce-back evidence is also a cost, never a blocker; measured volume is info. Unlinked or
+unrecorded calls cannot justify a chatty or bounce-back finding, and missing evidence cannot establish safety
+(R-REP-03, D-226, D-228).
 
 - AC-REP-19 (M12.3): The fixture reports all seeded blockers and no additional blocker; each blocker has permitted
   evidence. The directory host and its packaged jar give identical reports.

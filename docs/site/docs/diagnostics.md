@@ -134,4 +134,9 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0080` | Event transport cannot prepare its outbound destination | failure | Check broker connectivity and destination configuration. |
 | `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |
-| `TL0083` | Report could not read a class or migration with `fail-on=blocker` | failure | Fix the named migrations or compile with a Java release the analyzer reads; see the [extraction report guide](guide/extraction-report.md). |
+| `TL0083` | Unreadable report input | failure | Fix the named input; see [report](guide/extraction-report.md). |
+
+TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. In M13, an unreadable or malformed
+recorded file fails under either fail-on setting; fix the named `target/topolith/calls/*.jsonl` file or rerun its tests
+to regenerate it. The existing class/migration fix is to repair the migration or compile with a Java release the
+analyzer reads.

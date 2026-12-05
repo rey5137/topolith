@@ -20,7 +20,8 @@ The `@Incubating` `ExtractionReport.analyze(classPath, moduleId, options)` API l
 JSON at `target/topolith/report/<id>.json`; both carry `report-version: 1`. An unknown module or a module whose
 implementation is absent from the host class path fails with TL0081. `topolith.report.fail-on` defaults to `none`;
 `blocker` fails with TL0082 when the report contains any blocker and with TL0083 when an input was unreadable (D-225).
-A malformed recorded file fails with TL0083 under either setting (R-REP-03, D-229).
+A malformed recorded file fails with TL0083 under either setting (R-REP-03, D-229). Valid but incomplete recording
+evidence fails with TL0084 under either setting (D-232).
 
 **Versioning (D-223).** `report-version` stays 1 for additive changes: new kinds, new optional keys (including new
 evidence keys) and new `inputs` counts. Consumers must ignore unknown keys and kinds. Removing or renaming a key or
@@ -36,6 +37,7 @@ and `fix`, and a "Not visible to bytecode" list.
 | Location | Keys or constants |
 | --- | --- |
 | Top level | `report-version`, `module-id`, `inputs`, `findings`, `not-visible` |
+| Top level (recorded) | `recording` (additive; R-REP-03) |
 | `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers), `unreadable` (string array: dotted class names ASM cannot read and migration paths that do not parse, sorted; D-225) |
 | `inputs` (recorded) | `recorded-files`, `recorded-tests` (integers; R-REP-03) |
 | `findings[]` | `kind`, `severity`, `evidence` (object of strings, keys in the order below), `classes`, `members` (string arrays in analysis order), `message`, `fix` |
@@ -142,14 +144,65 @@ iteration methods.
 
 ### R-REP-03 — Recorded findings
 
-The report reads the host project's `target/topolith/calls/*.jsonl`, when present, using R-TEST-07's schema
-(D-213, D-227 through D-229). This is an additional analysis input, passed through the incubating analysis options
-as well as by the Maven goal; reading it starts no Spring context. Read files in filename order.
-`inputs.recorded-files` counts the files consulted, including empty ones, and `inputs.recorded-tests` counts distinct
-`test` identities in valid rows. No directory, no files or empty files give no recorded findings; retain the static
-findings. Both outputs state the recording scope: only tests run with eligible internal observations are measured;
-skipped modes, disabled observations and unexecuted code are unmeasured, and absence of a finding proves no absence
-of a call cost. This scope also appears in `not-visible` (R-REP-04).
+**Selection and provenance (D-231, D-234).** The report reads R-TEST-07 v2 from
+`<topolith.test.record-calls.directory>/runs/<topolith.test.record-calls.run-id>/manifest.json` and exactly the class
+files it lists, in filename order. In a Maven recording build, `prepare-recording` at `initialize` generates the run
+id/claim and sets those project properties, sharing one normalized absolute root with Surefire/Failsafe; the root
+defaults to `${project.build.directory}/topolith/calls`. `finalize-recording` at `verify` seals it after successful
+class/launcher verification and test-JVM exit. Fixed plugin/Surefire/Failsafe wiring is in RFC 0005 Amendment 1;
+recording=true remains the only adopter setting. A test-only lifecycle explicitly finalizes before reporting.
+A later standalone report or non-Maven consumer explicitly names the finalized id and root. It must never select
+the latest directory or discover run ownership from disk. IDE runs without ids generate one per launcher session
+and announce it; the subsequent report must name it.
+
+The incubating analysis options accept explicit recorded root/run selection as well as explicit legacy-v1 selection;
+the Maven goal is not the only reader and no reader starts Spring. A v2 run requires matching claim, manifest,
+headers and audits, complete class/participant statuses, exact file membership and reconciled disjoint audit totals.
+Maven manifests additionally require exact equality between `expected-classes` from the recording executions'
+independent test-report inventory and verified v2 class files (R-TEST-07, D-234). Launcher-session manifests have no
+independent inventory and cannot claim that reconciliation. The report preserves this distinction in both formats.
+Missing requested run/files, foreign ids, extra class files, failed/open manifests or missing participants are TL0084,
+never successful partial or empty evidence. Reject a valid v2 schema with unresolved gaps using TL0084 under both
+fail-on settings; malformed/unreadable structures remain TL0083. Do not mix runs or fold legacy files into v2.
+
+No requested run means no v2 evidence (`coverage: "not-requested"`), even if old files are present. When the Maven
+recording build requested a run it cannot silently degrade to not-requested if prepare/wiring/finalize is missing:
+that is TL0084. Legacy v1 flat `*.jsonl` input requires explicit legacy selection (Maven
+`topolith.report.recorded-format=v1` plus the directory property); its default is v2, and unsupported values fail
+configuration naming the property/value. No automatic legacy fallback. Empty v1 files are valid; their coverage is
+`unknown`, never verified. Empty v2 class files are malformed because header/audit are mandatory.
+
+`inputs.recorded-files` counts class files consulted, including zero-call classes and selected empty v1 files,
+excluding claim/manifest/control files; `inputs.recorded-tests` counts distinct public `test` names in valid call
+rows. Missing unrequested, zero-call or unrelated valid evidence adds no recorded finding; retain static findings.
+Both outputs describe only tests run with enabled eligible internal observations, through the finalized recording
+window. Skipped modes, observations suppressed upstream and unexecuted code remain unmeasured. Fixture, autonomous,
+late, unattributed and linkage-gap activity is visible in audit, never silently treated as no work.
+
+**Coverage output (D-231, D-232).** Both outputs carry an additive top-level `recording` object (JSON key order below;
+Markdown shows equivalent fields/tables), while keeping `report-version: 1`:
+
+| Key | Value |
+| --- | --- |
+| `format-version` | `2`, legacy `1`, or `null` when not requested. |
+| `run-id` | Opaque v2 id, otherwise `null`; never an absolute local path. |
+| `coverage` | `verified` for a completed v2 window, `unknown` for v1, `not-requested` without selection. |
+| `coverage-scope` | V2 `maven-executions` or `launcher-session`; `unknown` otherwise. |
+| `status` | `complete`, `open`, `failed`, or `unknown` without a v2 audit. |
+| `policy` | `causal`, `exclusive-context`, `mixed`, or `unknown`; exclusive ownership is labelled non-causal. |
+| `contexts` | Sorted context id/policy/capabilities entries; preserve unavailable integrations as false. |
+| `audit` | Sum of disjoint class/context counters plus sorted reasons from R-TEST-07; `null` for unknown coverage. |
+
+`verified` qualifies only that run's enabled eligible window, never completeness of the application/test suite.
+`maven-executions` includes reconciliation against this build's recording Surefire/Failsafe class inventory;
+`launcher-session` explicitly covers only that launcher's participating tests without an independent inventory.
+Show that limitation in Markdown and JSON, including `not-visible`; a completed IDE run is never labelled as
+Maven execution-inventory coverage.
+Do not replace unknown counters with reassuring zeroes. Keep unassigned/late tuple counts and original public names
+when known; never fabricate names, roots or ancestry. Attributed but unlinked starts are audit-only, as are all
+unattributed/fixture/late starts; they cannot produce test-named measured volume, chatty or bounce-back findings.
+Failures retain available diagnostics and scope in the outputs without a successful partial result. Missing evidence
+proves no absence of a call cost. All these limits also appear in `not-visible` (R-REP-04).
 
 Only evidence crossing the selected module's extraction boundary produces a recorded finding: a row whose caller
 or callee is that module, or a nested chain containing an edge into or out of it. Ignore unrelated valid evidence.
@@ -200,14 +253,19 @@ keys keep `report-version: 1` (D-223).
 line, a blank line, a non-object row, a missing required key, a wrong value type or a violated R-TEST-07 count or chain
 constraint makes the input unreadable. So do a `test` class differing from the filename, a duplicate test/tuple across
 any files, repeated root ordinals within a row, or root counts inconsistent with `count` or `largest-per-root`.
-Unknown keys are ignored. An empty file is valid. List every bad file as `calls/<filename>` in `inputs.unreadable`.
+Unknown keys are ignored. Only an explicitly selected empty v1 file is valid. A v2 file requires the ordered
+header/call/audit envelope, matching class identity, supported format version, typed counters, valid reason entries
+and the R-TEST-07 reconciliation rules; wrong envelope/version or inconsistent counts are TL0083. A well-formed
+foreign run id, incomplete status or unresolved coverage is TL0084 instead. A missing listed file is incomplete;
+an existing unreadable one is TL0083. List bad inputs using normalized names (`calls/<filename>` for v1,
+`calls/runs/<id>/<filename>` or `manifest.json`/`claim.json` within that run for v2), never absolute local paths.
 Fail the goal with TL0083 naming the file under both `fail-on=none` and `blocker`; do not silently discard bad rows and
 present a successful partial analysis. D-225's bounded message convention still applies, and valid static blockers
 under `blocker` also report TL0082. Class and migration input behavior under `none` remains D-225's WARN.
 
 - AC-REP-23 (M13.3): The analysis API and goal read the specified JSONL inputs without starting Spring, count files
-  and tests, filter to the selected boundary and retain static findings. Missing, empty and unrelated valid inputs
-  add no recorded finding; both outputs state their recording scope.
+  and tests, filter to the selected boundary and retain static findings. Unrequested, zero-call and unrelated valid
+  inputs add no recorded finding; both outputs state their recording scope. V2 selection follows AC-REP-32/33.
 - AC-REP-24 (M13.3): A fixture root with eleven calls is chatty at the default ten and not at eleven; ten is not
   chatty at default, and a custom lower threshold is used. Boundary-crossing calls split across callers in one root
   count together once, independent roots never add together, and another caller's unrelated edge or root cannot
@@ -219,9 +277,9 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
   specified and shows in-transaction counts. Overloads, multiple sites, lambda and method-reference origins and an
   unmatched observation have the specified attribution; no group count becomes an individual site's count.
 - AC-REP-27 (M13.3): Every invalid-input case above, including a truncated last line, fails the goal with TL0083
-  under both fail-on settings naming the file, and all bad files appear in `inputs.unreadable`. Empty files and
-  unknown keys pass; simultaneous blockers under `blocker` retain TL0082, and D-225's class/migration WARN behavior
-  under `none` is unchanged.
+  under both fail-on settings naming the file; all bad files appear in `inputs.unreadable`. Explicit legacy empty
+  files and unknown keys pass; simultaneous blockers under `blocker` retain TL0082, and D-225's class/migration WARN
+  behavior under `none` is unchanged.
 - AC-REP-28 (M13.3): Off, loopback, external and `none` runs supply no recorded call rows for those modes, so the
   report draws no chatty or bounce-back finding from them; tracing does not change this. The outputs describe the
   unmeasured scope rather than declaring that no call costs exist.
@@ -230,19 +288,42 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
   setting. The same evidence with a directory or jar host gives identical `report-version: 1` content.
 - AC-REP-30 (M13.3): The sample's mode-matrix run enables recording, its internal run writes calls and its loopback
   and external runs write no rows for those modules. The CI report step consumes the internal run's files after the
-  tests, without a clean deleting them, and produces recorded evidence naming the sample tests.
+  tests, without a clean deleting them, and produces recorded evidence naming the sample tests. M13.9 updates it to
+  the named, finalized v2 run; stale/off-run files cannot satisfy it.
 - AC-REP-31 (M13.3): The report guide documents recorder opt-in, file location, internal-only coverage, the chatty
   threshold, all three recorded kinds, grouped attribution, test names and malformed-input failure. The CHANGELOG
   records the recorder and recorded report findings.
+
+- AC-REP-32 (M13.9): The API and goal explicitly select v2 run/root, validate claim/manifest/file provenance and
+  read the exact listed files without Spring; reconcile Maven expected-classes with verified v2 class files.
+  Stale, flat, foreign, renamed/deleted/unselected-test files cannot become current evidence. A requested missing run
+  never degrades to no evidence. Explicit v1 input (including empty files) has coverage unknown, is not mixed with v2
+  and old strict readers visibly reject v2's header.
+- AC-REP-33 (M13.9): Under both fail-on settings, valid unresolved, failed/open/unfinalized, missing-participant,
+  missing/extra-file or foreign-run evidence fails with exact TL0084 and persisted diagnostics. Malformed/unreadable
+  v2/v1, invalid envelope/version/reconciliation and truncated lines remain TL0083; existing TL0082 behavior remains.
+- AC-REP-34 (M13.9): Markdown and JSON show equivalent coverage/status/policy and coverage-scope, context capabilities,
+  and label non-Maven/IDE coverage launcher-session only, without an independent execution inventory. Show reconciled
+  class/context counts and tuple/reason diagnostics, including zero-call runs and unknown v1 counters. Unattributed,
+  late, fixture or unlinked activity never invents a test-named finding, root or bounce-back. Exclusive ownership is
+  labelled non-causal; static findings persist, severities stay unchanged and report-version stays 1.
+- AC-REP-35 (M13.9): The sample's inherited POST /user/orders test produces its exact user-to-payment tuple under
+  that public test name in the finalized v2 run and the report; an unrelated nonempty file cannot satisfy it.
+  Guide/CHANGELOG document automatic Maven run ownership, exact goal/property wiring, the sole recording opt-in,
+  IDE/non-Maven id/path selection, configurable 5 s deadline, audits/capabilities, exclusions, legacy unknown coverage
+  and TL0083/TL0084 failures. CI consumes the same named finalized run, without guessing from disk.
 
 ### R-REP-04 — Precision
 
 A blocker must come only from a rule Topolith already enforces (R-ARCH-02, R-ARCH-03, TL0026 or TL0044) or an exact
 table-name match, catalog and schema included. Inferred loops, transactions and crossing events are costs, never
 blockers (D-212).
-Recorded chatty and bounce-back evidence is also a cost, never a blocker; measured volume is info. Unlinked or
-unrecorded calls cannot justify a chatty or bounce-back finding, and missing evidence cannot establish safety
-(R-REP-03, D-226, D-228).
+Recorded chatty and bounce-back evidence is also a cost, never a blocker; measured volume is info. Unattributed,
+late, fixture or unlinked starts cannot justify a test-named recorded finding, and missing evidence cannot establish
+safety (R-REP-03, D-226, D-228, D-230 through D-235). Display their audit counts/reasons and capability limits in both
+outputs and `not-visible`. Verified v2 coverage is only of enabled eligible starts through finalization; v1 coverage
+is unknown. Never treat a failed/unfinalized requested run as no findings or use context ownership to infer causal
+parents. TL0084 is an evidence-verification failure, not a promoted recorded blocker, under either fail-on setting.
 
 - AC-REP-19 (M12.3): The fixture reports all seeded blockers and no additional blocker; each blocker has permitted
   evidence. The directory host and its packaged jar give identical reports.

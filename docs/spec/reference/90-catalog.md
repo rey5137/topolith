@@ -95,9 +95,18 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0081 | Report module unknown or implementation absent (D-211) | failure | M12.5 (AC-REP-04) |
 | TL0082 | Report found a blocker under `topolith.report.fail-on=blocker` (D-211) | failure | M12.5 (AC-REP-05) |
 | TL0083 | Report input unreadable (D-225, D-229) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27) |
+| TL0084 | Recording coverage unavailable (D-232) | failure | M13.5 (AC-TEST-47), M13.9 (AC-REP-33) |
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229).
+
+TL0084 fails recording setup/verification for missing required infrastructure, invalid configuration/token,
+conflicting or unresolved ownership, missing claimed ancestry or outstanding work at the deadline. Identified
+fixture/autonomous activity and known late starts alone are counted, not failures; no active-test-count inference
+is allowed. Requested missing/foreign/incomplete/unfinalized run evidence fails report ingestion under both fail-on
+settings (R-TEST-07, R-REP-03, D-232). Persist diagnostics before failing verification, never fail the observed
+business call. Unreadable/malformed files remain TL0083; this is one failure severity, not a warning (INV-10).
+M13.5 adds the `TopolithCode` constant and catalog-count test with AC-TEST-47; M13.4 registers the meaning only.
 
 TL0075 rejects a host-defined `EventExternalizationConfiguration` unless it composes Topolith's configuration.
 TL0076 rejects selecting the in-memory transport outside a test or with an `external` crossing, including in a test.

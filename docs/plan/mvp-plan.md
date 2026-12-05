@@ -6,8 +6,10 @@ progress: status is read from git (`mN-<name>` branches, slice commits, `mN-veri
 
 Milestones M0–M11 make up release **0.1.0**: M0–M4 cover RFC 0001 §10's "0.1 (MVP)"; M5–M7 add its "0.2: Parity and
 loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003's gateway audiences (D-146); M10 and M11 add RFC
-0004's native images and mode-aware events (D-184). Later releases are planned as milestones
-only when 0.1.0 ships.
+0004's native images and mode-aware events (D-184). 0.1.0 shipped (D-209).
+
+Milestones M12–M15 make up release **0.2.0**: RFC 0005's extraction report (M12, M13), topology as configuration
+(M14) and Kubernetes output (M15), D-210.
 
 ---
 
@@ -235,3 +237,67 @@ listener activation, placement parity).
 delivered once through the transport, a `none` module leaves no hint, subscription, consumer group, destination or
 listener, the native job passes with events, and every RFC 0004 TL code is raised by a test; 0.1.0 not yet published
 (D-133).
+
+## 13. M12 — Extraction report from bytecode
+
+Release 0.2.0 (D-210) starts here. Builds RFC 0005 Part R's static report (D-211, D-212, D-214).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M12.1 | Spike first (RFC 0005 spike 1: ASM finds calls in javac 21 `for`, `while` and enhanced-`for` loops and misses no call site ArchUnit's method-call view sees); a failed spike stops the slice for an owner decision. Then `<revision>` to `0.2.0-SNAPSHOT`; spec: new child file `api/17-report.md` (R-REP-01 goal and output, R-REP-02 static findings, R-REP-04 precision, and their ACs); R-BUILD-01 and R-BUILD-02 amended for `topolith-tooling` and its layering rule; `62-roadmap` covers 0.2.0 (R-ROAD-01 scope, R-ROAD-02 M12–M15, exclusions renumbered); TL0081 onward for a report on an unknown or absent module and a blocker under `fail-on=blocker` in `reference/90` with their `TopolithCode` constants | Spike recorded; M12 rules, ACs and TL rows written |
+| M12.2 | New `topolith-tooling` (JDK, ASM): the class-path model (module and API descriptors, packaged baselines, `db/modules/<id>` scripts, compiled classes) and the call-site index, moving `topolith-maven-plugin`'s `BytecodeIndex` there; the `@Incubating` `ExtractionReport.analyze` API; Markdown and JSON writers (`report-version: 1`); an ArchUnit rule keeping `topolith-tooling` off every runtime module | M12.2-owned ACs; `topolith:verify` unchanged |
+| M12.3 | Blocker findings: frozen non-API reference in either direction, prohibited contract or event type (the D-56 name list moved to `topolith-core` so the ArchUnit rule and the report share it), unroutable contract method (TL0026 and TL0044 conditions), shared table (exact `@Table`/`@Entity`/default-naming match, and a migration outside `db/modules/<id>` touching a module table); a fixture product under `topolith-tooling`'s tests seeding one case per kind | M12.3-owned ACs; each blocker fixture found, no other blocker |
+| M12.4 | Cost and info findings: call sites that become remote (both directions, counted), calls in a `@Transactional` method or class, calls inside a backward branch, events that start crossing (with the transports and persistent registry the host's class path has), required peers, audience routes that move; the report's "not visible to bytecode" section | M12.4-owned ACs |
+| M12.5 | `topolith:report` in `topolith-maven-plugin` (`-Dtopolith.module`, `-Dtopolith.report.fail-on`, no phase); a CI step reporting the sample's `payment` from `samples/hosts/monolith` with `fail-on=blocker`; docs-site page; CHANGELOG | Sample `payment` reports zero blockers in CI; docs site and CHANGELOG cover M12 |
+
+**Model:** `opus` / `high` for M12.1 (public goal, report format and new module's layering).
+
+**Exit:** the fixture product's report lists every seeded finding and no other blocker (RFC 0001 §10's criterion),
+the sample's `payment` reports zero blockers, `topolith-tooling` is on no runtime module's class path, and every M12
+TL code is raised by a test.
+
+## 14. M13 — Recorded call evidence
+
+Builds RFC 0005 R-3 (D-213).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M13.1 | Spike first (RFC 0005 spike 2: a parent `topolith.module.call` observation is visible to a handler in internal and loopback mode); a failed spike stops the slice for an owner decision. Spec: R-REP-03 recorded findings in `api/17-report.md`, the recorder in `test/21-test-helpers.md` (new R-TEST rule), their ACs and any TL code | Spike recorded; M13 rules and ACs written |
+| M13.2 | The recorder in `topolith-spring-test`: an `ObservationHandler` on `topolith.module.call`, on with `topolith.test.record-calls=true`, writing `target/topolith/calls/<test class>.jsonl` (caller, callee, contract method, count, largest count per root call, in-transaction count, nested calls); nothing written when off; INV-2 test that a `none` module gets no entry | M13.2-owned ACs |
+| M13.3 | The report reads recorded files: chatty calls (`topolith.report.chatty-threshold`, default 10), bounce-back chains, measured volume ranking the static call sites, each naming its test; a malformed file fails the goal naming it; the sample's mode-matrix run records calls and the CI report step reads them; docs; CHANGELOG | M13.3-owned ACs; docs site and CHANGELOG cover M13 |
+
+**Model:** `opus` / `high` for M13.1 (observation semantics across modes).
+
+**Exit:** a fixture with a call in a loop and a bounce-back chain shows both as recorded costs naming their tests, the
+recorder off writes nothing, and a `none` module has no recorder entry.
+
+## 15. M14 — Topology as configuration
+
+Builds RFC 0005 Part T (D-215 to D-217).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M14.1 | Spike first (RFC 0005 spike 3: the generated property source is seen by the AOT processor and the actuator's origin lookup, and Boot's origins tell a packaged config file from an outside source); a failed spike stops the slice for an owner decision. Spec: new child file `api/18-topology.md` (R-TOPO-01 file, R-TOPO-02 generation, R-TOPO-03 build checks, R-TOPO-04 runtime source, and their ACs); R-MODE-01 and the actuator rule amended; the build-time and startup TL codes in `reference/90` with their `TopolithCode` constants | Spike recorded; M14 rules, ACs and TL rows written |
+| M14.2 | `topolith-tooling`: the `topology.yml` model and parser (SnakeYAML, `version: 1`, unknown keys fail), `service:` resolution to `service-id` or `url`, the checks that read only the file | M14.2-owned ACs |
+| M14.3 | `topolith:generate` (phase `generate-resources`, `topolith.deployable` defaulting to the artifact id): the class-path checks (known module missing, listed module without descriptor, required module `none`), `META-INF/topolith/topology.properties` with the deployable name and file hash; a host without the goal unchanged | M14.3-owned ACs |
+| M14.4 | `topolith-spring-boot`: the `EnvironmentPostProcessor` adding the generated resource at lowest precedence, the startup failure on a disagreeing packaged config file, outside sources winning, each mode's origin in the `topolith` actuator endpoint; an AOT host built from the file passes the drift check; INV-2 test that a `none` module gets no generated key beyond its `mode` | M14.4-owned ACs |
+| M14.5 | `topolith:report -Dtopolith.target=<deployable>`; `samples/topology.yml` drives the sample hosts and `payment-service`, their `application.yml` keeping the other settings; docs-site page; CHANGELOG | Sample suites, native job and mode matrix green from the file; docs site and CHANGELOG cover M14 |
+
+**Model:** `opus` / `high` for M14.1 to M14.4 (activation, INV-3, INV-4, INV-9, the actuator payload); architect
+review at the gate.
+
+**Exit:** every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
+conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
+the file passes the drift check, and a host without the file is unchanged.
+
+## 16. M15 — Kubernetes output and 0.2.0
+
+Builds RFC 0005 Part K (D-218) and releases 0.2.0.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M15.1 | Spec: R-TOPO-05 and its ACs. `<kubernetes>true</kubernetes>` writes `target/topolith/kubernetes/<deployable>-service.yaml` (named by `service-id`, `port:` default 8080, selector `app.kubernetes.io/name`) and `target/topolith/helm/<deployable>-values.yaml` for each deployable exposing a module; nothing for a deployable that exposes none; output parsed back and checked against the file in tests | M15.1-owned ACs |
+| M15.2 | Docs-site Kubernetes section; the roadmap page (0.2.0 released scope, legacy adoption as 0.3); CHANGELOG 0.2.0 section; release checks per R-BUILD | Release checks green; docs site and CHANGELOG cover 0.2.0 |
+
+**Exit:** the sample's serving deployables get a `Service` and values fragment whose names match each host's
+`remote.service-id`, and 0.2.0 is ready to tag on the owner's decision.

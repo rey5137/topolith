@@ -219,8 +219,8 @@ class ExtractionReportCostsTest {
                         .orElseThrow(), Function.identity()));
         assertEquals(Set.of(CALLER, ROOT + "Host", ROOT + "order.TransactionalCaller",
                 ROOT + "payment.TransactionalCaller"), callers.keySet());
-        assertTrue(callers.get(CALLER).message().startsWith("29 call sites"));
-        assertEquals(Map.of("caller", CALLER, "callee", PAYMENT, "count", "29"), callers.get(CALLER).evidence());
+        assertTrue(callers.get(CALLER).message().startsWith("30 call sites"));
+        assertEquals(Map.of("caller", CALLER, "callee", PAYMENT, "count", "30"), callers.get(CALLER).evidence());
         assertEquals(Map.of("caller", ROOT + "Host", "callee", ORDER, "count", "3"),
                 callers.get(ROOT + "Host").evidence());
         for (Finding finding : findings) {
@@ -229,7 +229,7 @@ class ExtractionReportCostsTest {
                     finding.classes());
         }
         assertTrue(callers.get(CALLER).classes().contains(PAYMENT));
-        assertEquals(26, callers.get(CALLER).members().size());
+        assertEquals(27, callers.get(CALLER).members().size());
         assertTrue(callers.get(ROOT + "Host").message().startsWith("3 call sites"));
         assertTrue(callers.get(ROOT + "Host").classes().contains(ORDER));
         for (String module : List.of("order", "payment")) {

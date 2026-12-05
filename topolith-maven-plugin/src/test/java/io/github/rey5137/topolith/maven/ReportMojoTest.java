@@ -115,6 +115,94 @@ class ReportMojoTest {
     }
 
     @Test
+    void ac_rep_27_bad_recording_fails_under_both_settings_with_blockers_preserved() throws Exception {
+        ReportMojo mojo = fixture(true);
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        Files.writeString(calls.resolve("Test.jsonl"), "{\n");
+        for (String mode : List.of("none", "blocker")) {
+            mojo.failOn = mode;
+            String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(message.contains("TL0083"), message);
+            assertTrue(message.contains("calls/Test.jsonl"), message);
+            assertEquals(mode.equals("blocker"), message.contains("TL0082"), message);
+        }
+    }
+
+    @Test
+    void ac_rep_27_multiple_bad_files_are_named_before_other_unreadable_inputs() throws Exception {
+        ReportMojo mojo = fixture(false);
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        String valid = "{\"test\":\"Good#run\",\"caller\":\"_host\",\"callee\":\"payment\","
+                + "\"contract\":\"example.Api\",\"method\":\"run\",\"count\":1,\"largest-per-root\":1,"
+                + "\"in-transaction\":0,\"roots\":[{\"root\":0,\"count\":1}],\"nested\":[]}\n";
+        for (int i = 0; i < 12; i++) write("aaa/Bad" + i + ".class", "broken");
+        Files.writeString(calls.resolve("Good.jsonl"), valid);
+        Files.writeString(calls.resolve("Bad.jsonl"), valid.replace("Good#run", "Bad#run").stripTrailing());
+        Files.writeString(calls.resolve("Other.jsonl"), "{\n");
+        for (String mode : List.of("none", "blocker")) {
+            mojo.failOn = mode;
+            String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(message.contains("calls/Bad.jsonl"), message);
+            assertTrue(message.contains("calls/Other.jsonl"), message);
+            assertTrue(message.contains("rerun the tests that write target/topolith/calls"), message);
+        }
+    }
+
+    @Test
+    void ac_rep_27_a_copied_file_fails_on_test_class_filename_mismatch() throws Exception {
+        ReportMojo mojo = fixture(false);
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        String row = "{\"test\":\"Test#run\",\"caller\":\"_host\",\"callee\":\"payment\","
+                + "\"contract\":\"example.Api\",\"method\":\"run\",\"count\":1,\"largest-per-root\":1,"
+                + "\"in-transaction\":0,\"roots\":[{\"root\":0,\"count\":1}],\"nested\":[]}\n";
+        Files.writeString(calls.resolve("Test.jsonl"), row);
+        Files.writeString(calls.resolve("Copy.jsonl"), row);
+        for (String mode : List.of("none", "blocker")) {
+            mojo.failOn = mode;
+            String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(message.contains("TL0083"), message);
+            assertTrue(message.contains("calls/Copy.jsonl"), message);
+            assertTrue(message.contains("test class matches its filename"), message);
+        }
+    }
+
+    @Test
+    void ac_rep_23_goal_reads_recorded_files_and_applies_threshold() throws Exception {
+        ReportMojo mojo = fixture(false);
+        Path calls = temp.resolve("target/topolith/calls");
+        Files.createDirectories(calls);
+        Files.writeString(calls.resolve("Test.jsonl"), "{\"test\":\"Test#run\","
+                + "\"caller\":\"_host\",\"callee\":\"payment\",\"contract\":\"example.Api\","
+                + "\"method\":\"run\",\"count\":2,\"largest-per-root\":2,\"in-transaction\":0,"
+                + "\"roots\":[{\"root\":0,\"count\":2}],\"nested\":[]}\n");
+        mojo.chattyThreshold = "1";
+        mojo.execute();
+        String json = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+        assertTrue(json.contains("CHATTY_CALL"), json);
+        assertTrue(json.contains("Test#run"), json);
+        mojo.failOn = "blocker";
+        mojo.execute();
+        assertEquals(json, Files.readString(temp.resolve("target/topolith/report/payment.json")));
+        mojo.chattyThreshold = "2";
+        mojo.execute();
+        assertFalse(Files.readString(temp.resolve("target/topolith/report/payment.json")).contains("CHATTY_CALL"));
+    }
+
+    @Test
+    void ac_rep_24_invalid_threshold_names_property_and_value() throws Exception {
+        ReportMojo mojo = fixture(false);
+        for (String value : List.of("-1", "abc", "+5")) {
+            mojo.chattyThreshold = value;
+            String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(message.contains("topolith.report.chatty-threshold"), message);
+            assertTrue(message.contains(value), message);
+        }
+    }
+
+    @Test
     void ac_rep_22_pom_packaging_is_skipped_and_a_missing_classes_directory_says_to_compile() throws Exception {
         ReportMojo mojo = fixture(false);
         mojo.packaging = "pom";

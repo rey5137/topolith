@@ -33,7 +33,8 @@ class ExtractionReportWritersTest {
             assertEquals(Map.of("report-version", 1, "module-id", "payment",
                     "inputs", Map.of("modules", 2, "apis", 3, "baselines", 4, "migrations", 5,
                             "classes", 6, "skipped-classes", 1,
-                            "unreadable", List.of("db/shared/a-b.xml", "example.Future")),
+                            "unreadable", List.of("db/shared/a-b.xml", "example.Future"),
+                            "recorded-files", 0, "recorded-tests", 0),
                     "not-visible", report.notVisible(),
                     "findings", report.findings().stream()
                             .map(ExtractionReportWritersTest::fields).toList()), parsedJson);
@@ -147,7 +148,9 @@ class ExtractionReportWritersTest {
                 "String-built SQL", "Physical naming strategies",
                 "Calls through a dependency absent from the host class path",
                 "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining"
-                        + " and java.util.stream");
+                        + " and java.util.stream",
+                "Recorded calls measure eligible internal observations only; skipped modes, disabled observations and "
+                        + "unexecuted code are unmeasured. Absence of a finding does not prove absence of call cost.");
         assertEquals(limits, report.notVisible());
         assertThrows(UnsupportedOperationException.class, () -> report.notVisible().clear());
         assertTrue(ReportWriters.markdown(report).contains("## Not visible to bytecode\n"));
@@ -179,7 +182,8 @@ class ExtractionReportWritersTest {
                 report.put("report-version", Integer.parseInt(line.substring("report-version: ".length())));
             } else if (line.startsWith("| module-id | ")) {
                 report.put("module-id", decodeMarkdown(line.substring(14, line.length() - 2)));
-            } else if (line.matches("\\| (modules|apis|baselines|migrations|classes|skipped-classes) \\| [0-9]+ \\|")) {
+            } else if (line.matches("\\| (modules|apis|baselines|migrations|classes|skipped-classes"
+                    + "|recorded-files|recorded-tests) \\| [0-9]+ \\|")) {
                 String[] cells = line.split("\\|");
                 inputs.put(cells[1].strip(), Integer.parseInt(cells[2].strip()));
             } else if (line.startsWith("| unreadable | ")) {

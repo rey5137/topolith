@@ -15,7 +15,8 @@ classes, so run `compile` first (`./mvnw compile topolith:report ...`); a missin
 compile, but a stale one is read as it is.
 
 An input the report cannot read, such as a class file newer than the analyzer supports or a Liquibase XML, YAML or JSON
-changelog that does not parse, may hide a blocker. Such inputs are listed in `inputs.unreadable` and logged as a warning.
+changelog that does not parse, may hide a blocker. Such inputs are listed in `inputs.unreadable` and logged as a
+warning.
 Under `blocker` they fail the goal with `TL0083`, with or without blockers, after the files are written. The goal reads
 every migration, and each class in the host output and the module packages, plus any other class an analysis step looks
 up; a dependency class nothing looks up is not listed. Messages name at most ten inputs, and the report has the full
@@ -32,7 +33,8 @@ default schema would make shared. Filter on `severity`, not `kind`.
 Each JSON finding has a `kind`, a `severity`, an `evidence` object naming each role (for example a frozen reference's
 `from` and `to`, or a remote call's `caller`, `callee` and `count`), the involved `classes` and `members`, a `message`
 and a `fix`. Report version 1 changes only by adding kinds, keys and input counts, so a CI script should ignore keys
-and kinds it does not know. `inputs.unreadable` is a list of strings: dotted class names and migration paths. The report names no local paths, so it does not depend on where the host was built.
+and kinds it does not know. `inputs.unreadable` is a list of strings: dotted class names and migration paths. The report
+names no local paths, so it does not depend on where the host was built.
 
 ## CI example
 
@@ -47,3 +49,21 @@ version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
   "io.github.rey5137:topolith-maven-plugin:${version}:report" \
   -Dtopolith.module=payment -Dtopolith.report.fail-on=blocker
 ```
+
+## Recorded call evidence
+
+Set `topolith.test.record-calls=true` in the test context to enable the test recorder. It writes UTF-8 JSONL files
+to the host's `target/topolith/calls/` directory. Run the tests before the report without cleaning that directory.
+Only eligible internal calls are recorded: loopback, external and none modes, disabled observations and code that
+did not execute are unmeasured. Missing evidence does not prove that calls have no cost.
+
+The report names the producing test for chatty calls, bounce-back chains and measured call volume. Chatty calls
+exceed `topolith.report.chatty-threshold` per root (default 10); set it to a non-negative integer to change the limit.
+Bounce-backs show the full chain and its count. Volume is ranked per test, with in-transaction counts. Observations
+are attributed to a group of matching static sites, including overloads and lambda origins; no individual site is
+claimed to have executed. A row with no visible site is labelled accordingly. These findings are costs or information,
+never blockers. A malformed recorded file fails the goal with TL0083 under either fail-on setting.
+
+Recorded inputs are counted as `recorded-files` and `recorded-tests`. The finding kinds are `CHATTY_CALL`,
+`BOUNCE_BACK` and `MEASURED_CALL_VOLUME`. Their evidence names the `test`; volume evidence also names the
+`call-site` or says `not visible to bytecode` when no static site matches.

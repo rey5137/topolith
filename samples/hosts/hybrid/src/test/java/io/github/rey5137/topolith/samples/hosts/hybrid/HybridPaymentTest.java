@@ -77,6 +77,19 @@ class HybridPaymentTest extends AbstractPaymentTest {
     }
 
     @Test
+    void ac_rep_30_external_mode_enables_call_recording() {
+        assertEquals("true", environment.getProperty("topolith.test.record-calls"));
+        assertEquals(Mode.EXTERNAL, paymentMode());
+    }
+
+    @AfterAll
+    static void verifyRecordedCalls() throws Exception {
+        java.nio.file.Path file = java.nio.file.Path.of(
+                "target/topolith/calls/" + HybridPaymentTest.class.getName() + ".jsonl");
+        assertTrue(!java.nio.file.Files.exists(file) || java.nio.file.Files.size(file) == 0, file.toString());
+    }
+
+    @Test
     void ac_test_07_fixed_url_reaches_the_payment_service_container() {
         assertTrue(paymentService.isRunning(), "payment-service container");
         assertEquals(PAYMENT_PORT, paymentService.getMappedPort(PaymentServiceContainers.PAYMENT_PORT));

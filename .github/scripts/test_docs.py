@@ -248,6 +248,12 @@ def parse_markdown_table(text, terms):
 
 
 class DocsTest(unittest.TestCase):
+    def test_ac_rep_31_recorded_report_guide_names_inputs_and_findings(self):
+        guide = (Path(__file__).resolve().parents[2] / "docs/site/docs/guide/extraction-report.md").read_text()
+        for term in ("CHATTY_CALL", "BOUNCE_BACK", "MEASURED_CALL_VOLUME", "recorded-files",
+                     "recorded-tests", "`test`", "call-site", "not visible to bytecode", "TL0083"):
+            self.assertIn(term, guide)
+
     def test_ac_build_11_guide_pages_and_seven_adoption_steps_present(self):
         for page in (GETTING_STARTED, LEGACY_ADOPTION, CONFIGURATION):
             self.assertTrue(page.is_file(), f'missing {page}')

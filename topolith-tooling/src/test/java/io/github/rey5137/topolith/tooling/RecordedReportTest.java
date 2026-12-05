@@ -1,0 +1,250 @@
+package io.github.rey5137.topolith.tooling;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
+import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
+import io.github.rey5137.topolith.tooling.internal.RecordedEvidence;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RecordedReportTest {
+    @TempDir Path directory;
+
+    private String row(String caller, String callee, int count, int root, String nested) {
+        return "{\"test\":\"Test#run\",\"caller\":\"" + caller + "\",\"callee\":\"" + callee
+                + "\",\"contract\":\"sample.Api\",\"method\":\"call\",\"count\":" + count
+                + ",\"largest-per-root\":" + count + ",\"in-transaction\":1,\"roots\":[{\"root\":" + root
+                + ",\"count\":" + count + "}],\"nested\":" + nested + "}\n";
+    }
+
+    private RecordedEvidence.Result read(int threshold) throws Exception {
+        var model = ClassPathModel.read(List.of());
+        return RecordedEvidence.read(directory, "order", threshold, model, new CallSiteIndex(model));
+    }
+
+    @Test
+    void ac_rep_23_counts_files_tests_and_filters_boundary() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 3, 0, "[]")
+                + row("other", "payment", 20, 1, "[]"));
+        Files.writeString(directory.resolve("Empty.jsonl"), "");
+        var result = read(10);
+        assertEquals(2, result.files());
+        assertEquals(1, result.tests());
+        assertEquals(1, result.findings().size());
+        assertEquals("Test#run", result.findings().getFirst().evidence().get("test"));
+    }
+
+    @Test
+    void ac_rep_24_threshold_is_strict_and_roots_are_not_summed() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 11, 0, "[]"));
+        assertEquals(1, read(10).findings().stream()
+                .filter(f -> f.kind() == ExtractionReport.Kind.CHATTY_CALL).count());
+        assertEquals(0, read(11).findings().stream()
+                .filter(f -> f.kind() == ExtractionReport.Kind.CHATTY_CALL).count());
+        assertEquals(1, read(0).findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.CHATTY_CALL).count());
+        String independent = row("order", "payment", 20, 0, "[]")
+                .replace("\"largest-per-root\":20", "\"largest-per-root\":10")
+                .replace("{\"root\":0,\"count\":20}",
+                        "{\"root\":0,\"count\":10},{\"root\":1,\"count\":10}");
+        Files.writeString(directory.resolve("Test.jsonl"), independent);
+        assertEquals(0, read(10).findings().stream()
+                .filter(f -> f.kind() == ExtractionReport.Kind.CHATTY_CALL).count());
+    }
+
+    @Test
+    void ac_rep_24_boundary_callers_share_roots_but_unrelated_rows_do_not() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), row("a", "order", 6, 0, "[]")
+                + row("b", "order", 5, 0, "[]") + row("c", "payment", 30, 0, "[]"));
+        var chat = read(10).findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.CHATTY_CALL)
+                .findFirst().orElseThrow();
+        assertEquals("11", chat.evidence().get("count"));
+    }
+
+    @Test
+    void ac_rep_25_bounce_back_names_chain() throws Exception {
+        String nested = "[{\"chain\":[\"order\",\"payment\",\"order\"],\"count\":1}]";
+        Files.writeString(directory.resolve("Test.jsonl"), row("payment", "order", 1, 0, nested));
+        var finding = read(10).findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.BOUNCE_BACK)
+                .findFirst().orElseThrow();
+        assertEquals("order -> payment -> order", finding.evidence().get("chain"));
+    }
+
+    @Test
+    void ac_rep_25_multi_hop_requires_a_crossing_edge() throws Exception {
+        String chain = "[{\"chain\":[\"payment\",\"order\",\"user\",\"payment\"],\"count\":1}]";
+        Files.writeString(directory.resolve("Test.jsonl"), row("user", "payment", 1, 0, chain));
+        var finding = read(10).findings().getFirst();
+        assertEquals(ExtractionReport.Kind.BOUNCE_BACK, finding.kind());
+        assertEquals("payment -> order -> user -> payment", finding.evidence().get("chain"));
+    }
+
+    @Test
+    void ac_rep_26_unmatched_volume_names_group_and_transaction_count() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 2, 0, "[]"));
+        var finding = read(10).findings().getFirst();
+        assertEquals("1", finding.evidence().get("in-transaction"));
+        assertEquals("not visible to bytecode", finding.evidence().get("call-site"));
+        assertTrue(finding.members().isEmpty());
+    }
+
+    @Test
+    void ac_rep_26_static_origins_are_grouped_and_ranked_by_test_volume() throws Exception {
+        Path host = directory.resolve("host");
+        for (Path source : List.of(Path.of("src/test/resources/cost-fixture"),
+                Path.of("target/test-classes"))) {
+            try (var paths = Files.walk(source)) {
+                for (Path file : paths.filter(Files::isRegularFile).toList()) {
+                    if (source.endsWith("test-classes")
+                            && !source.relativize(file).startsWith("fixture/reportcosts/order")
+                            && !source.relativize(file).startsWith("fixture/reportcosts/payment")) {
+                        continue;
+                    }
+                    Path destination = host.resolve(source.relativize(file));
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(file, destination);
+                }
+            }
+        }
+        Path calls = directory.resolve("calls");
+        Files.createDirectories(calls);
+        String first = row("order", "payment", 2, 0, "[]")
+                .replace("sample.Api", "fixture.reportcosts.payment.api.PaymentContract")
+                .replace("\"method\":\"call\"", "\"method\":\"accept\"");
+        String second = row("order", "payment", 5, 1, "[]");
+        Files.writeString(calls.resolve("Test.jsonl"), first + second);
+        var report = ExtractionReport.analyze(List.of(host), "order",
+                ExtractionReport.Options.defaults().withRecordedCalls(calls));
+        var volume = report.findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.MEASURED_CALL_VOLUME)
+                .toList();
+        assertEquals("5", volume.getFirst().evidence().get("count"));
+        var matched = volume.getLast();
+        assertTrue(matched.members().stream().anyMatch(member -> member.contains("#plain(")), matched.toString());
+        assertTrue(matched.members().stream().anyMatch(member -> member.contains("#overloaded(")), matched.toString());
+        assertEquals(matched.members().stream().sorted().toList(), matched.members());
+        assertTrue(matched.members().stream().anyMatch(member -> member.contains("#reference(")), matched.toString());
+        assertTrue(matched.members().stream().anyMatch(member -> member.contains("#txLambda(")), matched.toString());
+        assertTrue(matched.members().size() > 1);
+        assertTrue(matched.members().stream().noneMatch(member -> member.contains("count=")));
+        Path jar = directory.resolve("host.jar");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar)); var paths = Files.walk(host)) {
+            for (Path file : paths.filter(Files::isRegularFile).toList()) {
+                out.putNextEntry(new java.util.jar.JarEntry(host.relativize(file).toString().replace('\\', '/')));
+                Files.copy(file, out);
+                out.closeEntry();
+            }
+        }
+        var jarReport = ExtractionReport.analyze(List.of(jar), "order",
+                ExtractionReport.Options.defaults().withRecordedCalls(calls));
+        assertEquals(ReportWriters.json(report), ReportWriters.json(jarReport));
+        assertEquals(ReportWriters.markdown(report), ReportWriters.markdown(jarReport));
+    }
+
+    @Test
+    void ac_rep_26_volume_ranks_each_test_and_breaks_ties_by_group() throws Exception {
+        String a = row("alpha", "order", 2, 0, "[]");
+        String b = row("beta", "order", 2, 1, "[]");
+        Files.writeString(directory.resolve("Test.jsonl"), b + a);
+        Files.writeString(directory.resolve("Other.jsonl"), (a.replace("count\":2", "count\":3")
+                .replace("largest-per-root\":2", "largest-per-root\":3") + b)
+                .replace("Test#run", "Other#run"));
+        var data = read(10);
+        var report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
+                data.unreadable(), data.files(), data.tests()), data.findings());
+        var groups = report.findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.MEASURED_CALL_VOLUME)
+                .map(f -> f.evidence().get("test") + ":" + f.evidence().get("caller")).toList();
+        assertEquals(List.of("Other#run:alpha", "Other#run:beta", "Test#run:alpha", "Test#run:beta"), groups);
+    }
+
+    @Test
+    void ac_rep_28_empty_recordings_leave_scope_unmeasured() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), "");
+        assertTrue(read(10).findings().isEmpty());
+        assertEquals(0, read(10).tests());
+        assertEquals(1, read(10).files());
+        var data = read(10);
+        var report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
+                data.unreadable(), data.files(), data.tests()), data.findings());
+        assertTrue(ReportWriters.markdown(report).contains("internal"));
+        assertTrue(ReportWriters.json(report).contains("internal"));
+        var model = ClassPathModel.read(List.of());
+        assertEquals(0, RecordedEvidence.read(directory.resolve("missing"), "order", 10,
+                model, new CallSiteIndex(model)).files());
+    }
+
+    @Test
+    void ac_rep_27_a_copied_file_fails_on_test_class_filename_mismatch() throws Exception {
+        String value = row("order", "payment", 2, 0, "[]");
+        Files.writeString(directory.resolve("Test.jsonl"), value);
+        Files.writeString(directory.resolve("Copy.jsonl"), value);
+        assertEquals(List.of("calls/Copy.jsonl"), read(10).unreadable());
+        var parse = RecordedEvidence.class.getDeclaredMethod("parse", String.class, String.class);
+        parse.setAccessible(true);
+        var error = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> parse.invoke(null, value.stripTrailing(), "Copy.jsonl"));
+        assertEquals("test class must match filename", error.getCause().getMessage());
+    }
+
+    @Test
+    void ac_rep_27_invalid_and_truncated_files_are_named() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), "{\n");
+        Files.writeString(directory.resolve("Other.jsonl"), "{");
+        assertEquals(List.of("calls/Other.jsonl", "calls/Test.jsonl"), read(10).unreadable());
+    }
+
+    @Test
+    void ac_rep_27_rejects_bad_schema_and_accepts_unknown_keys() throws Exception {
+        String valid = row("order", "payment", 2, 0, "[]");
+        List<String> invalid = List.of("\n", "[]\n", valid.replace("\"count\":2", "\"count\":0"),
+                valid.replace("\"in-transaction\":1", "\"in-transaction\":3"),
+                valid.replace("\"root\":0", "\"root\":-1"), valid.replace("Test#run", "Wrong#run"),
+                valid + valid, valid.replace("\"nested\":[]", "\"nested\":[{\"chain\":[\"x\"],\"count\":1}]"),
+                valid.replace("\"method\":\"call\"", "\"method\":3"), "{} {}\n",
+                valid.stripTrailing(), valid.replace("\"method\":\"call\",", ""),
+                valid.replace("\"roots\":[{\"root\":0,\"count\":2}],", ""),
+                valid.replace("\"roots\":[{\"root\":0,\"count\":2}]", "\"roots\":true"),
+                valid.replace(",\"nested\":[]", ""), valid.replace("\"nested\":[]", "\"nested\":{}"),
+                valid.replace("\"largest-per-root\":2", "\"largest-per-root\":1"),
+                valid.replace("\"root\":0,\"count\":2", "\"root\":0,\"count\":1"),
+                valid.replace("{\"root\":0,\"count\":2}",
+                        "{\"root\":0,\"count\":1},{\"root\":0,\"count\":1}"),
+                valid.replace("\"nested\":[]", "\"nested\":[{\"chain\":[\"bad\",\"order\",\"payment\"],\"count\":1}]"),
+                valid.replace("\"nested\":[]",
+                        "\"nested\":[{\"chain\":[\"payment\",\"bad\",\"payment\"],\"count\":1}]"),
+                valid.replace("\"nested\":[]",
+                        "\"nested\":[{\"chain\":[\"payment\",\"order\",\"payment\"],\"count\":3}]"),
+                valid.replace("\"nested\":[]", "\"nested\":[{\"chain\":[\"payment\",\"order\",\"bad\"],\"count\":1}]"),
+                valid.replace("\"nested\":[]",
+                        "\"nested\":[{\"chain\":[\"payment\",\"order\",\"payment\"],\"count\":1},"
+                        + "{\"chain\":[\"payment\",\"order\",\"payment\"],\"count\":1}]"),
+                valid.replace("\"test\":", "\"test\":\"Test#run\",\"test\":"));
+        Path file = directory.resolve("Test.jsonl");
+        for (String value : invalid) {
+            Files.writeString(file, value);
+            assertEquals(List.of("calls/Test.jsonl"), read(10).unreadable(), value);
+        }
+        Files.write(file, new byte[] {(byte) 0xc3, (byte) 0x28, '\n'});
+        assertEquals(List.of("calls/Test.jsonl"), read(10).unreadable());
+        Files.delete(file);
+        Files.createDirectory(file);
+        assertEquals(List.of("calls/Test.jsonl"), read(10).unreadable());
+        Files.delete(file);
+        Files.writeString(file, valid.replace("\"test\":", "\"unknown\":true,\"test\":"));
+        assertTrue(read(10).unreadable().isEmpty());
+    }
+
+    @Test
+    void ac_rep_29_recorded_evidence_round_trips_through_both_writers() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 11, 0, "[]")
+                + row("payment", "order", 1, 1, "[{\"chain\":[\"order\",\"payment\",\"order\"],\"count\":1}]"));
+        var data = read(10);
+        var report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
+                data.unreadable(), data.files(), data.tests()), data.findings());
+        assertEquals(ExtractionReportWritersTest.parseJson(ReportWriters.json(report)),
+                ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
+    }
+}

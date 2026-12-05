@@ -2,6 +2,7 @@
 
 This file specifies 0.1 test helpers for selecting module modes, wiring external dependencies and passing internal
 calls by value. It also specifies the shared tests for the reference topologies and the mode matrix.
+The 0.2 call recorder supplies test evidence to the extraction report (R-REP-03).
 
 ## Rules
 
@@ -232,3 +233,92 @@ asserts on TL0015 or TL0023 calls it before asserting (D-118). Implements INV-4 
 - AC-TEST-25 (M8.7): After `awaitVersionChecks(context, timeout)` returns `true`, the TL0015 for an unreachable external
   provider and the TL0023 for a major mismatch are in the captured log; it returns `false` when the provider answers
   after the timeout, and `true` at once for a context with no external module.
+
+### R-TEST-07 — Call recorder
+
+`topolith-spring-test` supplies an `ObservationHandler` for `topolith.module.call` (R-EXT-11), enabled by
+`topolith.test.record-calls=true` in the test context's `Environment`. The property defaults to `false`: off registers
+no recorder handler, retains no recording state and creates, changes or deletes no file or directory. Recording is
+test-only and requires an `ObservationRegistry` and enabled module-call observations; it does not override a host's
+observation predicate. With no observations there are no call rows. Implements INV-2, D-213 and D-226 through D-227.
+
+**Modes (D-226).** Record internal calls only. Skip a call when its callee or its caller module runs `loopback`,
+`external` or `none`; `_host` is an eligible caller. Also skip a call with such a module-call ancestor. A skipped call
+contributes no row, count, root maximum or nested chain, with or without Micrometer Tracing. Do not join separate
+HTTP-thread chains or infer a missing parent. An eligible internal chain with no module-call ancestor is a root of
+its own; it is not evidence about calls beyond that chain. To measure the complete monolith graph, run the test with
+its participating modules internal. A `none` module has no recorder entry as either caller or callee (INV-2).
+
+**Definitions.** At observation start, follow `Observation.Context#getParentObservation` through all ancestors,
+including intervening observations with other names. The root call is the outermost `topolith.module.call` in that
+chain, or the starting observation itself when it has no module-call ancestor. Each separate outermost call is a
+separate root, even within the same test. A nested bounce-back call is one whose callee equals a module-call
+ancestor's caller. Its chain starts with that ancestor's caller, follows the ancestor and intervening module-call
+callees and ends with the starting call's callee. Record one chain for each matching ancestor, aggregating identical
+chains by count; an unrelated sibling or a later root never supplies an ancestor. In-transaction means
+`TransactionSynchronizationManager.isActualTransactionActive()` at observation start, before R-EXT-07 suspends the
+caller transaction: exactly the condition of D-2's `topolith.contract.calls.in.transaction` counter. Read it directly;
+`ModuleCallContext` has no transaction key (spike 2). Count starts, including calls that later throw.
+
+**File and identity (D-227).** Write UTF-8 JSONL to `target/topolith/calls/<test class>.jsonl`, where `<test class>`
+is the concrete test class's binary name, including its package. A test identity is `<test class>#<method name>`;
+parameterized and repeated invocations of that method aggregate under that identity for this class run. Observe
+only the per-test lifecycle, including its per-method setup and teardown, never context startup or class fixtures.
+Each line is one object per test and `(caller, callee, contract, method)` tuple, with these keys in this order:
+
+| Key | Value |
+| --- | --- |
+| `test` | Test identity above. |
+| `caller` | `caller.module` module id, or `_host`. |
+| `callee` | `module.id` module id. |
+| `contract` | `contract`, the fully qualified contract name. |
+| `method` | `method`, the simple method name; overloads aggregate together, as in D-87. |
+| `count` | Positive integer: observation starts for this test and tuple. |
+| `largest-per-root` | Positive integer: maximum starts for this tuple in any one root. |
+| `in-transaction` | Integer from zero through `count`: starts meeting the condition above. |
+| `roots` | Array of objects with `root` (test-local non-negative integer) and `count` (positive integer). |
+| `nested` | Array of objects with `chain` (ordered module-id string array) and `count` (positive integer). |
+
+Allocate each root a distinct ordinal within the test identity, shared by all its descendant rows and never reused
+by another invocation of that test in this class run. `roots` gives this tuple's starts in each root: one entry per
+root, sorted by ordinal; their sum equals `count` and their maximum equals `largest-per-root`. These counts let
+R-REP-03 sum the same contract method across callers within a root, after selecting boundary-crossing tuples,
+without adding independent roots or attributing another caller's maximum to this caller. Root ordinals are local
+references, not tracing identifiers. A `nested` entry's chain has at least three module ids, begins and ends with the
+row's callee, and its penultimate module is the row's caller; its count is at most the row's count. No bounce-back
+means `nested: []`. Sort rows by
+`(test, caller, callee, contract, method)` and nested entries lexicographically by chain. Do not record arguments,
+results, exception messages, tenant or authentication values, trace ids or timestamps.
+
+**Lifecycle (D-227).** An enabled class run invalidates its previous file before collecting calls, including when
+Spring reuses a cached context. After each test invocation, publish the class run's accumulated rows by replacing
+the file atomically; a repeated class run replaces evidence rather than doubling counts. Publish calls from a
+failed test too. Release per-invocation state after publishing and all class state at class completion; distinct
+classes and concurrently running tests must not receive each other's calls. Remove temporary files on success and
+failure, and remove an interrupted earlier write's temporary file when the same class next starts. An output I/O
+failure fails the test with `IllegalStateException` naming the file; it must not leave a partially written JSONL file
+as current evidence. With no eligible calls the enabled class file is empty. A recording describes only tests that
+ran and observations that were enabled, never proof that unrecorded code makes no calls.
+
+- AC-TEST-31 (M13.2): With the property absent or `false`, a contract call registers no recorder, retains no state
+  and creates no output; an existing calls file remains unchanged.
+- AC-TEST-32 (M13.2): An enabled test writes the exact path, keys, types and ordering above, one row per tuple;
+  overloads and repeated or parameterized invocations aggregate as specified, separate concrete classes do not, and
+  recorded content contains none of the excluded values. Disabled observations or no registry produce no call rows.
+- AC-TEST-33 (M13.2): Eleven calls to one tuple in a root give maximum eleven; another root with ten does not raise
+  it to twenty-one. Calls split across caller modules share a root ordinal, including through intervening non-module
+  observations, with per-tuple counts whose root sum is eleven. Root ordinals remain distinct across invocations.
+- AC-TEST-34 (M13.2): Direct and multi-hop bounce-backs produce the specified chains and occurrence counts for
+  every matching ancestor; an ordinary nested call, sibling and later independent root produce no bounce-back.
+- AC-TEST-35 (M13.2): An outer call started in a transaction increments `in-transaction`, one outside does not,
+  and a provider's callback outside its own transaction does not inherit the suspended caller transaction. A call
+  that throws still increments its counts.
+- AC-TEST-36 (M13.2): A `none` module contributes no recorder row as caller or callee while an internal peer records.
+- AC-TEST-37 (M13.2): Calls involving loopback or external modules and their observable descendants are skipped,
+  with and without tracing; an independent eligible internal chain still records. No HTTP-server root is joined to
+  the client root and no skipped call contributes to a maximum or nested chain.
+- AC-TEST-38 (M13.2): Context startup and class fixtures are excluded; per-method setup and teardown are included.
+  Cached contexts, concurrent tests and distinct classes do not share counts; rerunning the same class replaces its
+  old evidence, and a failed test's starts are published. Per-invocation and class state is released as specified.
+- AC-TEST-39 (M13.2): Output failure fails the test naming its file, leaves no partial current file or temporary
+  file, and a later class run removes an interrupted write's temporary file before publishing fresh evidence.

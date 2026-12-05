@@ -235,6 +235,95 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-223 | **Named finding evidence and report versioning; see below** | CI consumers | M12 gate, 2026-12-05; owner |
 | D-224 | **Unroutable and shared-table findings follow the runtime; near misses are costs; see below** | No false blockers (R-REP-04) | M12 gate, 2026-12-05 |
 | D-225 | **Unreadable inputs are listed in `inputs.unreadable`; `fail-on=blocker` fails on them with TL0083; see below** | A partial read must not pass the gate | M12 gate, 2026-12-05; owner |
+| D-226 | **Internal-only recorder; see below** | Reliable parent links | M13.1, 2026-12-05; owner |
+| D-227 | **Recorder rows and lifecycle; see below** | Per-test, per-root evidence | M13.1, 2026-12-05 |
+| D-228 | **Recorded findings and attribution; see below** | No false precision | M13.1, 2026-12-05 |
+| D-229 | **Reuse TL0083 for malformed recordings; see below** | Recorded input must be usable | M13.1, 2026-12-05 |
+
+### D-226 — Record internal calls only
+
+M13.1, 2026-12-05; owner. RFC 0005 spike 2 found that an internal call's observation links a nested callback to its
+parent and outermost module-call root. In loopback, the provider's HTTP server thread loses that link without
+Micrometer Tracing. The recorder therefore records internal calls only. INV-6 requires the same call graph in every
+mode, so recording the monolith internally finds the graph costs that loopback would exercise.
+
+Skip a call involving a loopback or external module as caller or callee, and its observable module-call descendants;
+do not emit even volume-only rows for those calls. A `none` module likewise has no entry (INV-2). `_host` may call an
+internal module. This choice keeps every row usable for root and bounce-back analysis instead of introducing a
+second, partly linked row shape. Independent internal chains can still record; they claim nothing about a missing
+HTTP ancestor. R-REP-03 must describe this coverage and must not infer a chatty or bounce-back finding across that
+gap. Recording and findings are the same with or without tracing on the classpath.
+
+Rejected alternatives: a Topolith header naming the root would change the main-code wire protocol, could be
+stripped at security gateways and would still leave external-mode calls unjoined. Linking through tracing when
+present would make results depend on the classpath; without tracing a missing finding would read as "no problem",
+against R-REP-04. Neither is needed to measure the internal graph. The owner authorized M13.1's spec work after
+the spike gate on this basis; no main-code propagation change is part of M13.
+
+Root means the outermost `topolith.module.call` in the complete observation ancestor chain, skipping other names.
+A bounce-back's callee is an ancestor module-call's caller. In-transaction is
+`TransactionSynchronizationManager.isActualTransactionActive()` at observation start, the D-2 counter's condition;
+spike 2 found no transaction key in `ModuleCallContext`.
+
+### D-227 — Recorder evidence shape and lifetime
+
+M13.1, 2026-12-05. R-TEST-07 fixes the JSONL vocabulary: `test`, `caller`, `callee`, `contract`, `method`, `count`,
+`largest-per-root`, `in-transaction`, `roots` and `nested`, one row per test and caller/callee/contract/method tuple.
+The filename is the concrete test class's binary name; the test is that name plus `#` and its method name.
+Parameterized and repeated invocations aggregate under that method, while concrete mode-matrix subclasses remain
+distinct. The contract is fully qualified and the method is its simple name, matching D-87: overloads deliberately
+share counts, because the observation cannot distinguish them. No arguments, results or request-specific values
+are recorded.
+
+`roots` holds a count per test-local root ordinal shared across caller rows; `largest-per-root` caches the tuple's
+maximum, and root counts sum to its total. A lone maximum cannot combine several callers within one root or tell
+whether an unrelated caller's busiest root crossed the selected extraction boundary. Per-root counts can, without
+new main-code observation keys or tracing. `nested` holds each matching ancestor-to-callback module chain and its
+count; full paths preserve multi-hop bounce-backs without inferring them from row order. Starts count even when
+the call throws. The transaction flag is read on start as D-226 specifies.
+
+Only per-test setup, execution and teardown are measured. Startup and class fixtures are outside the test identity.
+Off registers no recorder and touches no files; enabled observations with no eligible calls produce an empty class
+file. Each enabled class run invalidates its old evidence and atomically replaces its own file after each invocation,
+including failed tests. Aggregate repeated invocations only within that run, release state after its defined
+lifecycle, and isolate concurrent tests and classes. This prevents cached contexts and reruns from inflating counts.
+Temporary output is cleaned on failure and on the next same-class run after interruption; I/O failure fails the
+test naming the file rather than silently losing evidence. Recording never asserts that the entire suite ran.
+
+### D-228 — Recorded costs and grouped volume
+
+M13.1, 2026-12-05. R-REP-03 uses the additive version-1 kinds `CHATTY_CALL`, `BOUNCE_BACK` and
+`MEASURED_CALL_VOLUME`, with named string evidence including the reserved `test` and `call-site` keys (D-223).
+Every recorded finding names its producing test. Input counts `recorded-files` and `recorded-tests` state what was
+read; absent evidence leaves static findings intact and states the internal-only, executed-test coverage limit.
+The incubating analysis options accept recorded inputs so the Maven goal is not their only consumer (D-214).
+
+Chatty counts sum boundary-crossing rows for the same root ordinal, callee, contract and simple method, then take
+the maximum. Compare strictly above a non-negative integer threshold, default ten; equality is not chatty and zero
+is valid. Reject invalid configuration naming its key and value. Never add independent roots or borrow an unrelated
+edge's maximum. Bounce-back findings use recorded paths crossing the boundary, never inferred row order. Both are
+costs; volume is info, and no recording raises a blocker (R-REP-04).
+
+Volume ranks static call-site groups by descending count within each test, with lexical tuple ties. Join on caller
+and callee modules, contract and simple method name; overloads and multiple possible origins remain a group. Name
+all origin members in `call-site`, separated by `; `, or `not visible to bytecode` when none matches. Do not claim
+an individual site ran or multiply the count by its number of candidates. Use R-REP-02's lambda origins. Both
+writers preserve the test, counts, chains, scope and attribution. Only absolute local paths are forbidden in report
+values; normalized input names and identical evidence keep directory/jar output equivalent.
+
+### D-229 — Recorded input failures reuse TL0083
+
+M13.1, 2026-12-05. Extend D-225's existing unreadable-input diagnostic TL0083 to recorded JSONL files; add no TL
+constant or catalog entry. The constant already means failure, and the same actionable diagnostic can name an input
+that could not be analysed. A malformed or unreadable recording always fails `topolith:report`, including under
+`fail-on=none`, as M13 requires. This adds a recorded-input case to TL0083; D-225's class and
+migration behavior stays unchanged. Catalog and diagnostics wording cover both conditions.
+
+R-REP-03 defines schema validation, including duplicate tuples, root/count consistency and filename/test identity.
+Unknown keys are ignored for additive compatibility and an empty recording is valid. List bad recording names as
+`calls/<filename>` in `inputs.unreadable`, use D-225's bounded goal messages and retain TL0082 for simultaneous
+static blockers under `blocker`. A new TL0084 would duplicate the same unreadable-input action without helping the
+user fix the file. AC-REP-27 belongs to M13.3; no catalog count changes in M13.1.
 
 ### D-225 — Unreadable inputs
 

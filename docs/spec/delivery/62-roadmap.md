@@ -43,7 +43,9 @@ The 0.2.0 milestone exits are (D-210):
   the sample's `payment` reports zero blockers, `topolith-tooling` is on no runtime module's class path, and every M12
   TL code is raised by a test.
 - M13: a fixture with a call in a loop and a bounce-back chain shows both as recorded costs naming their tests, the
-  recorder off writes nothing, and a `none` module has no recorder entry.
+  recorder off writes nothing, and a `none` module has no recorder entry (AC-REP-24, AC-REP-25, AC-TEST-31,
+  AC-TEST-36). Recording covers internal calls only (D-226); the mode matrix and CI report consume that evidence
+  under AC-REP-30.
 - M14: every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
   conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
   the file passes the drift check, and a host without the file is unchanged.

@@ -292,3 +292,34 @@ methods, while the `invokedynamic` creating the outer lambda is inside a loop. D
 The scan recorded invokedynamic separately: three instructions in the fixture (including a method reference) and
 141 in the main-class corpus. These are not `MethodInsnNode` calls; method references are not included in ArchUnit's
 method-call view. Their presence therefore does not constitute a call-site parity difference.
+
+**M13, spike 2.** A throwaway two-module fixture called from alpha into beta, whose provider called back into
+alpha's contract. Both internal and loopback modes ran with and without a caller transaction, without Micrometer
+Tracing. An `ObservationHandler` captured each `ModuleCallContext` at `onStart`, its complete parent chain and the
+registry's current observation. The two mode cases passed their assertions about the observed behavior on 2026-12-05.
+
+In internal mode, beta's outer call had no parent, and alpha's inner call had that same outer observation as its
+direct parent and as the registry's current observation. Both ran on the calling thread. Walking the module-call
+ancestors identified the outermost `topolith.module.call` as the root of both calls.
+
+In loopback mode, beta's provider ran on an HTTP server thread. Its current observation, also the inner alpha
+call's parent, was `http.server.requests` with no parent. Neither that observation nor any ancestor of the inner
+call referred to the outer beta call. The outer call had no parent, so walking module-call ancestors treated both
+calls as separate roots and could not identify their shared root call.
+
+In both modes the handler saw `module.id`, `module.mode`, `caller.module`, `contract`, `method` and `exception`,
+with no high-cardinality keys or transaction field in the context. At `onStart`,
+`TransactionSynchronizationManager.isActualTransactionActive()` read the D-2 counter's condition before the internal
+boundary suspended the caller's transaction: true for the outer call made inside a transaction, false for the outer
+call made outside one, and false for both inner calls. The providers ran outside the caller's transaction.
+
+A configured R-EXT-12 MDC key reached the loopback provider and the inner call unchanged. The captured HTTP headers
+had no `traceparent` or `b3`. `ObservationHandoff` retained the observation as a client request attribute and reopened
+its scope around the client exchange; it did not carry the observation to the server. R-EXT-12 carries configured
+MDC and tenant values, not an automatically generated root-call identity; R-EXT-11 assigns W3C trace propagation to
+Micrometer Tracing. Existing propagation therefore supplied no automatic parent link to this handler without tracing.
+
+The internal parent-link spike passed; the loopback parent-link spike failed without tracing. No main code changed,
+and the throwaway test was removed. M13 spec work stops for the owner decision required by the spike gate.
+
+D-226 (M13.1, 2026-12-05; owner) resolves the gate: record internal calls only and skip loopback/external calls.

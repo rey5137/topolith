@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal;
 
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MigrationTablesToolingTest {
     private Set<String> tables(String extension, String text) {
         return MigrationTables.touched(new ClassPathModel.Migration("host!/db/shared/test." + extension,
-                "db/shared/test." + extension, null, text));
+                "db/shared/test." + extension, null, text)).stream().map(MigrationTables.Table::toString)
+                .collect(Collectors.toSet());
     }
 
     @Test
@@ -110,4 +112,41 @@ class MigrationTablesToolingTest {
                 """));
     }
 
+
+    private static Set<MigrationTables.Table> qualified(String extension, String text) {
+        return MigrationTables.touched(new ClassPathModel.Migration("host!/db/shared/test." + extension,
+                "db/shared/test." + extension, null, text));
+    }
+
+    @Test
+    void ac_rep_09_catalog_and_schema_stay_with_the_table_name() {
+        var plain = new MigrationTables.Table("", "", "audit");
+        var schema = new MigrationTables.Table("", "ord", "audit");
+        var catalog = new MigrationTables.Table("cat", "ord", "audit");
+        assertEquals(Set.of(plain, schema, catalog), qualified("sql", """
+                CREATE TABLE audit (id integer);
+                ALTER TABLE "ord".audit ADD COLUMN value integer;
+                CREATE TABLE server.cat.ord.audit (id integer);
+                """));
+        assertEquals(Set.of(plain, schema, catalog), qualified("xml", """
+                <databaseChangeLog>
+                  <createTable tableName="audit"/>
+                  <addColumn schemaName="ord" tableName="audit"/>
+                  <createTable catalogName="cat" schemaName="ord" tableName="audit"/>
+                </databaseChangeLog>
+                """));
+        assertEquals(Set.of(plain, schema, catalog), qualified("json", """
+                {"changes":[{"createTable":{"tableName":"audit"}},
+                 {"addColumn":{"schemaName":"ord","tableName":"audit"}},
+                 {"createTable":{"catalogName":"cat","schemaName":"ord","tableName":"audit"}}]}
+                """));
+        assertEquals(Set.of(plain, schema, catalog), qualified("yaml", """
+                changes:
+                  - createTable: {tableName: audit}
+                  - addColumn: {schemaName: ord, tableName: audit}
+                  - createTable: {catalogName: cat, schemaName: ord, tableName: audit}
+                """));
+        assertEquals("cat.ord.audit", catalog.toString());
+        assertEquals("audit", plain.toString());
+    }
 }

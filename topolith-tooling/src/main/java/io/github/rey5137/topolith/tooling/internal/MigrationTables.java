@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.tooling.internal;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +33,33 @@ final class MigrationTables {
 
     private MigrationTables() { }
 
-    static Set<String> touched(ClassPathModel.Migration migration) {
+    /** A literal table name with its catalog and schema, each empty when the script leaves it out (D-224). */
+    record Table(String catalog, String schema, String name) implements Comparable<Table> {
+        private static final Comparator<Table> ORDER = Comparator.comparing(Table::catalog)
+                .thenComparing(Table::schema).thenComparing(Table::name);
+
+        Table {
+            catalog = catalog == null ? "" : catalog;
+            schema = schema == null ? "" : schema;
+        }
+
+        /** The last three parts of a dotted SQL name: catalog, schema, table. */
+        static Table of(List<String> parts) {
+            int size = parts.size();
+            return new Table(size > 2 ? parts.get(size - 3) : "", size > 1 ? parts.get(size - 2) : "",
+                    parts.get(size - 1));
+        }
+
+        @Override
+        public int compareTo(Table other) { return ORDER.compare(this, other); }
+
+        @Override
+        public String toString() {
+            return (catalog.isEmpty() ? "" : catalog + ".") + (schema.isEmpty() ? "" : schema + ".") + name;
+        }
+    }
+
+    static Set<Table> touched(ClassPathModel.Migration migration) {
         String path = migration.path().toLowerCase(Locale.ROOT);
         if (path.endsWith(".sql")) return sql(migration.text());
         if (path.endsWith(".xml")) return xml(migration.text());
@@ -40,8 +67,8 @@ final class MigrationTables {
         return yaml(migration.text());
     }
 
-    private static Set<String> sql(String text) {
-        Set<String> names = new TreeSet<>();
+    private static Set<Table> sql(String text) {
+        Set<Table> names = new TreeSet<>();
         List<String> tokens = new ArrayList<>();
         var matcher = SQL_TOKEN.matcher(sqlCode(text));
         while (matcher.find()) tokens.add(matcher.group());
@@ -56,13 +83,13 @@ final class MigrationTables {
             }
             if (keyword(tokens, next, "ONLY")) next++;
             if (next >= tokens.size() || !tokens.get(next).matches(IDENTIFIER)) continue;
-            StringBuilder name = new StringBuilder(identifier(tokens.get(next++)));
+            List<String> parts = new ArrayList<>(List.of(identifier(tokens.get(next++))));
             while (next + 1 < tokens.size() && tokens.get(next).equals(".")
                     && tokens.get(next + 1).matches(IDENTIFIER)) {
-                name.append('.').append(identifier(tokens.get(next + 1)));
+                parts.add(identifier(tokens.get(next + 1)));
                 next += 2;
             }
-            names.add(name.toString());
+            names.add(Table.of(parts));
             i = next - 1;
         }
         return names;
@@ -120,8 +147,8 @@ final class MigrationTables {
         return code.toString();
     }
 
-    private static Set<String> xml(String text) {
-        Set<String> names = new TreeSet<>();
+    private static Set<Table> xml(String text) {
+        Set<Table> names = new TreeSet<>();
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -131,7 +158,10 @@ final class MigrationTables {
                 while (reader.hasNext()) {
                     if (reader.next() == javax.xml.stream.XMLStreamConstants.START_ELEMENT) {
                         String name = reader.getAttributeValue(null, "tableName");
-                        if (name != null && TABLE_CHANGES.contains(reader.getLocalName())) names.add(name);
+                        if (name != null && TABLE_CHANGES.contains(reader.getLocalName())) {
+                            names.add(new Table(reader.getAttributeValue(null, "catalogName"),
+                                    reader.getAttributeValue(null, "schemaName"), name));
+                        }
                     }
                 }
             } finally {
@@ -143,8 +173,8 @@ final class MigrationTables {
         return names;
     }
 
-    private static Set<String> yaml(String text) {
-        Set<String> names = new TreeSet<>();
+    private static Set<Table> yaml(String text) {
+        Set<Table> names = new TreeSet<>();
         var parser = new Yaml(new SafeConstructor(new LoaderOptions()));
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
@@ -155,12 +185,14 @@ final class MigrationTables {
         return names;
     }
 
-    private static void collectChanges(Object value, Set<String> names, Set<Object> seen) {
+    private static void collectChanges(Object value, Set<Table> names, Set<Object> seen) {
         if (value == null || !seen.add(value)) return;
         if (value instanceof Map<?, ?> mapping) {
             for (var entry : mapping.entrySet()) {
                 if (TABLE_CHANGES.contains(entry.getKey()) && entry.getValue() instanceof Map<?, ?> change
-                        && change.get("tableName") instanceof String table) names.add(table);
+                        && change.get("tableName") instanceof String table) {
+                    names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
+                }
                 if (!"preConditions".equals(entry.getKey()) && !"preconditions".equals(entry.getKey())) {
                     collectChanges(entry.getValue(), names, seen);
                 }
@@ -169,4 +201,6 @@ final class MigrationTables {
             for (Object child : sequence) collectChanges(child, names, seen);
         }
     }
+
+    private static String text(Object value) { return value instanceof String string ? string : ""; }
 }

@@ -45,4 +45,20 @@ public final class OrderModule {
     public static final class Service implements OrderApi.NonHandler {
         public String unserved() { return "value"; }
     }
+    public static final class ListedBean implements OrderApi.Listed {
+        public String listedGet() { return "value"; }
+    }
+    /** A D-49 HTTP interface: the contract carries no spring-web annotation. */
+    public interface HttpSeparate extends OrderApi.Separate { }
+    public static final class SeparateController implements HttpSeparate {
+        public String separate() { return "value"; }
+        public String other() { return "value"; }
+    }
+    public static final class PartialController implements OrderApi.Partial {
+        public String annotated() { return "value"; }
+        public String plain() { return "value"; }
+    }
+    public static final class RedeclaredController implements OrderApi.Redeclared {
+        public String good() { return "value"; }
+    }
 }

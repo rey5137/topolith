@@ -2,11 +2,13 @@ package io.github.rey5137.topolith.tooling.internal;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.ApiDescriptor;
@@ -16,13 +18,14 @@ import io.github.rey5137.topolith.core.ProhibitedTypes;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
+import io.github.rey5137.topolith.tooling.internal.MigrationTables.Table;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/** Only evidence allowed by R-REP-04 becomes a blocker. */
+/** Only evidence allowed by R-REP-04 becomes a blocker; near misses of the same kinds are costs (D-224). */
 @Incubating
 public final class BlockerFindings {
     private final ClassPathModel model;
@@ -31,6 +34,7 @@ public final class BlockerFindings {
     private final BytecodeIndex types;
     private final List<ApiDescriptor> apis = new ArrayList<>();
     private final Set<Finding> findings = new HashSet<>();
+    private List<ClassNode> interfaces;
 
     private BlockerFindings(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls) throws IOException {
         this.model = model;
@@ -77,7 +81,13 @@ public final class BlockerFindings {
 
     private void add(Kind kind, Map<String, String> evidence, List<String> classes, List<String> members,
                      String message, String fix) {
-        findings.add(new Finding(kind, Severity.BLOCKER, evidence, classes.stream().distinct().toList(), members,
+        add(kind, Severity.BLOCKER, evidence, classes, members, message, fix);
+    }
+
+    /** A cost here is evidence of the blocker's kind that Topolith does not enforce, so it cannot block (D-224). */
+    private void add(Kind kind, Severity severity, Map<String, String> evidence, List<String> classes,
+                     List<String> members, String message, String fix) {
+        findings.add(new Finding(kind, severity, evidence, classes.stream().distinct().toList(), members,
                 message, fix));
     }
 
@@ -148,11 +158,14 @@ public final class BlockerFindings {
                 }
             }
         }
+        // R-ARCH-02 checks a listened event only when some descriptor publishes it (D-208)
+        Set<String> published = new HashSet<>();
+        apis.forEach(api -> published.addAll(api.publishes()));
         Set<String> events = new TreeSet<>(moved.publishes());
-        events.addAll(moved.listens());
+        moved.listens().stream().filter(published::contains).forEach(events::add);
         apis.stream().filter(api -> api.id().equals(moved.id())).forEach(api -> {
             events.addAll(api.publishes());
-            events.addAll(api.listens());
+            api.listens().stream().filter(published::contains).forEach(events::add);
         });
         for (String name : events) {
             ClassNode event = type(name);
@@ -231,14 +244,62 @@ public final class BlockerFindings {
         return false;
     }
 
-    private boolean http(MethodNode method) throws IOException {
-        List<String> family = List.of("HttpExchange", "GetExchange", "PostExchange", "PutExchange",
-                "DeleteExchange", "PatchExchange");
-        for (String name : family) {
+    private boolean http(List<AnnotationNode> annotations) throws IOException {
+        for (String name : List.of("HttpExchange", "GetExchange", "PostExchange", "PutExchange", "DeleteExchange",
+                "PatchExchange")) {
             String target = "Lorg/springframework/web/service/annotation/" + name + ";";
-            if (annotated(method.visibleAnnotations, target, new HashSet<>())) return true;
+            if (annotated(annotations, target, new HashSet<>())) return true;
         }
         return false;
+    }
+
+    /** As the runtime's client check (TL0026): {@code @HttpExchange} on the interface or on any of its methods. */
+    private boolean exchange(ClassNode type) throws IOException {
+        if (http(type.visibleAnnotations)) return true;
+        for (ClassNode parent : types.hierarchy(type)) {
+            for (MethodNode method : parent.methods) {
+                if (http(method.visibleAnnotations)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Host-output, module-package and API-package interfaces: where a D-49 HTTP interface can be seen. */
+    private List<ClassNode> interfaces() throws IOException {
+        if (interfaces != null) return interfaces;
+        Set<String> packages = new HashSet<>();
+        apis.forEach(api -> packages.addAll(api.apiPackages()));
+        Map<String, ClassNode> found = new TreeMap<>(types.localClasses());
+        for (var compiled : model.classes()) {
+            if (!found.containsKey(compiled.name()) && packages.contains(BytecodeIndex.pkg(compiled.name()))) {
+                ClassNode node = types.get(compiled.name());
+                if (node != null) found.put(node.name, node);
+            }
+        }
+        interfaces = found.values().stream().filter(node -> (node.access & Opcodes.ACC_INTERFACE) != 0).toList();
+        return interfaces;
+    }
+
+    /** The interfaces extending the contract that carry {@code @HttpExchange}: D-49 HTTP interfaces. */
+    private Set<String> httpInterfaces(ClassNode contract) throws IOException {
+        Set<String> result = new TreeSet<>();
+        for (ClassNode node : interfaces()) {
+            if (!node.name.equals(contract.name) && exchange(node)
+                    && types.hierarchy(node).stream().anyMatch(parent -> parent.name.equals(contract.name))) {
+                result.add(binary(node.name));
+            }
+        }
+        return result;
+    }
+
+    /** The contracts the moved module's {@code @TopolithModule} lists in {@code provides}, read as the runtime does. */
+    private Set<String> listed() throws IOException {
+        ClassNode info = types.get(moved.packageName().replace('.', '/') + "/package-info");
+        AnnotationNode declaration = info == null ? null : BytecodeIndex.annotation(info, BytecodeIndex.MODULE);
+        if (declaration == null || !moved.id().equals(BytecodeIndex.value(declaration, "id"))) return Set.of();
+        Set<String> result = BytecodeIndex.values(declaration, "provides");
+        result.retainAll(provided(moved.id()));
+        return result;
     }
 
     private boolean handler(ClassNode node) throws IOException {
@@ -265,63 +326,145 @@ public final class BlockerFindings {
         return false;
     }
 
+    /**
+     * The moved module runs exposed, so a remote host calls it through a client (D-224). A listed contract method
+     * fails startup only without its own {@code @HttpExchange}, since D-125 registers its route (TL0026). An inferred
+     * one fails without a module handler (TL0044), or when neither the contract nor an interface extending it carries
+     * {@code @HttpExchange} (TL0026's client check); a D-49 HTTP interface or a partly annotated contract is a cost.
+     */
     private void unroutable() throws IOException {
+        Set<String> listed = listed();
         for (String name : provided(moved.id())) {
             ClassNode contract = type(name);
             if (contract == null) continue;
+            boolean carries = listed.contains(name) || exchange(contract);
+            Set<String> mapped = carries ? Set.of() : httpInterfaces(contract);
+            List<String> methods = new ArrayList<>();
+            List<String> unannotated = new ArrayList<>();
             for (var entry : abstractMethods(contract).entrySet()) {
-                List<String> reasons = new ArrayList<>();
-                boolean http = false;
-                for (ClassNode parent : types.hierarchy(contract)) {
-                    for (MethodNode method : parent.methods) {
-                        if (methodKey(method).equals(entry.getKey())) http |= http(method);
-                    }
-                }
-                if (!http) reasons.add("no @HttpExchange-family annotation (TL0026)");
-                if (!served(contract, entry.getKey())) reasons.add("no module controller implementation (TL0044)");
                 String member = name + "#" + entry.getValue().name + entry.getValue().desc;
-                if (!reasons.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, evidence("contract", name, "member", member),
-                        List.of(name), List.of(member),
-                        String.join("; ", reasons) + ".",
-                        "Annotate the contract method with @HttpExchange and implement it in a module controller.");
+                Map<String, String> evidence = evidence("contract", name, "member", member);
+                methods.add(member);
+                if (!http(entry.getValue().visibleAnnotations)) unannotated.add(member);
+                if (listed.contains(name)) {
+                    if (unannotated.contains(member)) add(Kind.UNROUTABLE_CONTRACT, evidence, List.of(name),
+                            List.of(member), "listed contract method has no @HttpExchange-family annotation (TL0026).",
+                            "Annotate the contract method with an @HttpExchange-family annotation.");
+                    continue;
+                }
+                List<String> reasons = new ArrayList<>();
+                List<String> fixes = new ArrayList<>();
+                if (!carries && mapped.isEmpty()) {
+                    reasons.add("no @HttpExchange-family annotation on the contract or an interface extending it "
+                            + "(TL0026)");
+                    fixes.add("annotate the contract method with @HttpExchange, or map an HTTP interface extending "
+                            + "the contract with topolith.modules." + moved.id() + ".remote.http-interface." + name
+                            + " (D-49)");
+                }
+                if (!served(contract, entry.getKey())) {
+                    reasons.add("no module controller implementation (TL0044)");
+                    fixes.add("implement the method in a module controller");
+                }
+                if (!reasons.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, evidence, List.of(name), List.of(member),
+                        String.join("; ", reasons) + ".", capitalized(String.join("; ", fixes)) + ".");
             }
+            if (listed.contains(name)) continue;
+            for (String httpInterface : mapped) {
+                add(Kind.UNROUTABLE_CONTRACT, Severity.COST, evidence("contract", name,
+                                "http-interface", httpInterface), List.of(name, httpInterface), methods,
+                        "contract carries no @HttpExchange; a remote client needs its HTTP interface "
+                                + httpInterface + " (D-49).",
+                        "Set topolith.modules." + moved.id() + ".remote.http-interface." + name + "="
+                                + httpInterface + " on every host that calls the moved module.");
+            }
+            if (carries && !unannotated.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, Severity.COST,
+                    evidence("contract", name), List.of(name), unannotated,
+                    "contract methods without an @HttpExchange-family annotation cannot be called by a remote "
+                            + "client; Topolith does not check this at startup.",
+                    "Annotate each contract method in members with an @HttpExchange-family annotation.");
         }
     }
 
-    private String table(ClassNode node) {
+    private static String capitalized(String text) {
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    private Table table(ClassNode node) {
         var entity = BytecodeIndex.annotation(node, "Ljakarta/persistence/Entity;");
         if (entity == null) return null;
-        for (var annotation : List.of("Ljakarta/persistence/Table;", "Ljakarta/persistence/Entity;")) {
-            String name = BytecodeIndex.value(BytecodeIndex.annotation(node, annotation), "name");
-            if (name != null && !name.isEmpty()) return name;
+        var table = BytecodeIndex.annotation(node, "Ljakarta/persistence/Table;");
+        String catalog = BytecodeIndex.value(table, "catalog");
+        String schema = BytecodeIndex.value(table, "schema");
+        for (var annotation : Arrays.asList(table, entity)) {
+            String name = BytecodeIndex.value(annotation, "name");
+            if (!name.isEmpty()) return new Table(catalog, schema, name);
         }
         for (var inner : node.innerClasses) {
-            if (node.name.equals(inner.name) && inner.innerName != null) return inner.innerName;
+            if (node.name.equals(inner.name) && inner.innerName != null) {
+                return new Table(catalog, schema, inner.innerName);
+            }
         }
-        return node.name.substring(node.name.lastIndexOf('/') + 1);
+        return new Table(catalog, schema, node.name.substring(node.name.lastIndexOf('/') + 1));
+    }
+
+    /**
+     * BLOCKER when the names match exactly, catalog and schema included; COST when they match but one side leaves
+     * out a catalog or schema the other names (the default schema is not visible); null otherwise (D-224).
+     */
+    private static Severity match(Table left, Table right) {
+        if (right == null || !left.name().equals(right.name())) return null;
+        Severity result = Severity.BLOCKER;
+        for (var parts : List.of(List.of(left.catalog(), right.catalog()), List.of(left.schema(), right.schema()))) {
+            String one = parts.get(0);
+            String other = parts.get(1);
+            if (one.isEmpty() != other.isEmpty()) result = Severity.COST;
+            else if (!one.equals(other)) return null;
+        }
+        return result;
+    }
+
+    private static String possibly(Severity severity, Table other) {
+        return severity == Severity.BLOCKER ? "" : " (as '" + other + "'; the default catalog and schema are not "
+                + "visible, so this is a possible match)";
     }
 
     private void tables() {
         for (ClassNode entity : types.localClasses().values()) {
             if (!moved.id().equals(owner(entity.name))) continue;
-            String table = table(entity);
+            Table table = table(entity);
             if (table == null) continue;
+            String name = table.toString();
             for (ClassNode other : types.localClasses().values()) {
                 String otherOwner = owner(other.name);
-                if (otherOwner != null && !otherOwner.equals(moved.id()) && table.equals(table(other))) {
-                    add(Kind.SHARED_TABLE, evidence("table", table, "entity", binary(entity.name),
+                if (otherOwner == null || otherOwner.equals(moved.id())) continue;
+                Table otherTable = table(other);
+                Severity severity = match(table, otherTable);
+                if (severity != null) {
+                    add(Kind.SHARED_TABLE, severity, evidence("table", name, "entity", binary(entity.name),
                                     "other-entity", binary(other.name)),
-                            List.of(binary(entity.name), binary(other.name)), List.of(table),
-                            "Entities in different modules map the exact table '" + table + "'.",
+                            List.of(binary(entity.name), binary(other.name)), List.of(name),
+                            "Entities in different modules map the table '" + name + "'"
+                                    + possibly(severity, otherTable) + ".",
                             "Give one module ownership of the table and access it through a contract.");
                 }
             }
             for (var migration : model.migrations()) {
-                if (!moved.id().equals(migration.moduleId()) && MigrationTables.touched(migration).contains(table)) {
-                    add(Kind.SHARED_TABLE, evidence("table", table, "entity", binary(entity.name),
+                if (moved.id().equals(migration.moduleId())) continue;
+                Severity severity = null;
+                Table touched = null;
+                for (Table candidate : MigrationTables.touched(migration)) {
+                    Severity found = match(table, candidate);
+                    if (found != null && (severity == null || found.compareTo(severity) < 0)) {
+                        severity = found;
+                        touched = candidate;
+                    }
+                }
+                if (severity != null) {
+                    add(Kind.SHARED_TABLE, severity, evidence("table", name, "entity", binary(entity.name),
                                     "migration", migration.path()),
-                            List.of(binary(entity.name)), List.of(table, migration.path()),
-                            "Outside migration " + migration.path() + " touches module table '" + table + "'.",
+                            List.of(binary(entity.name)), List.of(name, migration.path()),
+                            "Outside migration " + migration.path() + " touches module table '" + name + "'"
+                                    + possibly(severity, touched) + ".",
                             "Move the table migration under db/modules/" + moved.id() + "/.");
                 }
             }

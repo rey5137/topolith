@@ -141,7 +141,8 @@ class ExtractionReportWritersTest {
         ExtractionReport report = new ExtractionReport("order",
                 new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of());
         List<String> limits = List.of("Reflection", "SpEL", "Spring Data derived and native queries",
-                "String-built SQL", "Calls through a dependency absent from the host class path",
+                "String-built SQL", "Physical naming strategies",
+                "Calls through a dependency absent from the host class path",
                 "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining"
                         + " and java.util.stream");
         assertEquals(limits, report.notVisible());

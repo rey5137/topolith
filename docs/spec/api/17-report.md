@@ -47,8 +47,8 @@ M13.
 | --- | --- |
 | `FROZEN_NON_API_REFERENCE` | `from` (referencing class), `to` (referenced non-API class) |
 | `PROHIBITED_TYPE` | `contract` or `event` (the subject), `type` (the prohibited type), `member` (where it is used) |
-| `UNROUTABLE_CONTRACT` | `contract`, `member` (the unroutable method) |
-| `SHARED_TABLE` | `table`, `entity` (the moved module's), then `other-entity` (another module's) or `migration` (class-path-relative path of the outside script) |
+| `UNROUTABLE_CONTRACT` | Blocker: `contract`, `member` (the unroutable method). Cost (D-224), with the affected methods in `members` and no `member`: `contract`, `http-interface` (a D-49 HTTP interface extending it) for a contract that carries no `@HttpExchange`, or `contract` alone for a partly annotated contract |
+| `SHARED_TABLE` | `table` (the moved module's entity table, `catalog.schema.name` with absent parts left out), `entity` (the moved module's), then `other-entity` (another module's) or `migration` (class-path-relative path of the outside script) |
 | `REMOTE_CALL_SITE` | `caller` (class), `callee` (contract), `count` (call sites) |
 | `TRANSACTIONAL_BOUNDARY` | `caller` (class), `member` (transactional method), `count` (remote calls) |
 | `CALL_IN_LOOP` | `caller` (class), `callee` (contract), `member` (origin method) |
@@ -71,13 +71,25 @@ evidence available on the host class path.
 
 - **Frozen non-API reference — blocker:** A bytecode reference crosses the module boundary in either
   direction and reaches a non-API type frozen in the baseline.
-- **Prohibited contract or event type — blocker:** A contract the moved module provides or calls, or an event it
-  publishes or listens to, uses a prohibited type, including a type frozen in the baseline.
-- **Unroutable contract — blocker:** A contract method the moved module provides lacks an
-  `@HttpExchange`-family annotation or is implemented only by a non-handler bean.
-- **Shared entity table — blocker:** An entity of the moved module and one of another map the same table, or an
-  outside migration creates or alters a table the module maps. Resolve names from `@Table`, `@Entity`, and the
-  class default.
+- **Prohibited contract or event type — blocker:** A contract the moved module provides, calls or requires, or an
+  event it publishes, uses a prohibited type, including a type frozen in the baseline. So does an event it listens to
+  that some descriptor on the host class path publishes; R-ARCH-02 checks no other listened event (D-208).
+- **Unroutable contract — blocker or cost (D-224):** The moved module runs exposed. A contract its
+  `@TopolithModule(provides)` lists, read from the module package's `package-info` class, is a blocker only for an
+  abstract method whose own declaration lacks an `@HttpExchange`-family annotation (TL0026): D-125 registers a route
+  for every other method. An inferred contract method is a blocker when no module controller implements it (TL0044),
+  or when neither the contract nor an interface extending it carries `@HttpExchange` on the type or a method (TL0026's
+  client check); that fix names both ways out, annotating the contract or mapping an HTTP interface (D-49). An
+  inferred contract that carries no `@HttpExchange` but has an extending HTTP interface that does is one cost per
+  contract and interface, naming the `remote.http-interface` mapping. An inferred contract that carries
+  `@HttpExchange` but has methods without their own annotation is one cost listing those methods; Topolith does not
+  check this at startup. HTTP interfaces are found only in the host output, module packages and API packages.
+- **Shared entity table — blocker or cost (D-224):** An entity of the moved module and one of another map the same
+  table, or an outside migration creates or alters a table the module maps. Resolve names from `@Table` (with its
+  `catalog` and `schema`), `@Entity`, and the class default; a migration names a table by Liquibase `catalogName`,
+  `schemaName` and `tableName`, or by a dotted SQL name. Equal names with the same catalog and schema, or none on
+  both sides, are a blocker; a catalog or schema named on one side only is a cost, since the default schema is not
+  visible; different catalogs or schemas are no finding.
 - **Remote call site — cost:** A potential remote contract call crosses the boundary in either direction;
   count call sites per caller and contract.
 - **Transactional boundary — cost:** The caller method or class is `@Transactional`. The caller cannot roll back
@@ -97,13 +109,16 @@ its lambda or method reference is passed directly to a method that is, overrides
 `Map.forEach` or `Iterator.forEachRemaining`, or to a `java.util.stream` operation. This is always a cost, never a
 blocker. Both outputs name the bytecode visibility limits (D-222): Markdown's "Not visible to bytecode" section and
 JSON's `not-visible` array list reflection, SpEL, Spring Data derived and native queries,
-string-built SQL, calls through a dependency absent from the host class path, and higher-order calls outside those JDK
+string-built SQL, physical naming strategies (a class default such as `OrderLine` never matches `order_line`), calls
+through a dependency absent from the host class path, and higher-order calls outside those JDK
 iteration methods.
 
 - AC-REP-06 (M12.3): The fixture reports a frozen non-API reference crossing each boundary direction as a blocker.
-- AC-REP-07 (M12.3): The fixture reports prohibited contract and event types, including frozen violations, as blockers.
+- AC-REP-07 (M12.3): The fixture reports prohibited contract and event types, including frozen violations, as blockers;
+  a listened event that no descriptor publishes is not checked.
 - AC-REP-08 (M12.3): The fixture reports both unroutable method conditions as blockers.
-- AC-REP-09 (M12.3): The fixture reports shared entity tables and outside migrations touching module tables as blockers.
+- AC-REP-09 (M12.3): The fixture reports shared entity tables and outside migrations touching module tables as blockers
+  when catalog and schema match, as costs when only one side names them, and not at all when they differ.
 - AC-REP-10 (M12.4): The fixture reports and counts remote call sites in both boundary directions as costs.
 - AC-REP-11 (M12.4): The fixture reports calls from transactional methods and classes as costs with compensation
   guidance.
@@ -120,8 +135,13 @@ iteration methods.
 ### R-REP-04 — Precision
 
 A blocker must come only from a rule Topolith already enforces (R-ARCH-02, R-ARCH-03, TL0026 or TL0044) or an exact
-table-name match. Inferred loops, transactions and crossing events are costs, never blockers (D-212).
+table-name match, catalog and schema included. Inferred loops, transactions and crossing events are costs, never
+blockers (D-212).
 
 - AC-REP-19 (M12.3): The fixture reports all seeded blockers and no additional blocker; each blocker has permitted
   evidence. The directory host and its packaged jar give identical reports.
 - AC-REP-20 (M12.4): Inferred loop, transaction and crossing-event findings never become blockers.
+- AC-REP-21 (M12 gate): A listed contract whose methods carry `@HttpExchange`, served by a non-handler bean, has no
+  unroutable finding, and a listed method without its own annotation is a TL0026 blocker only. An inferred contract
+  served through a D-49 HTTP interface is one cost per contract and interface, and its TL0026 blocker without that
+  interface names both fixes. A partly annotated inferred contract is one cost listing its unannotated methods.

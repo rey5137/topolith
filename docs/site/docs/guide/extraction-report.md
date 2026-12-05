@@ -12,7 +12,10 @@ when at least one blocker exists. An unknown or absent module fails with `TL0081
 The goal writes `target/topolith/report/<id>.md` and `target/topolith/report/<id>.json` under the host build directory.
 Both use report version 1. The report groups findings as **blockers** (issues to resolve before extraction), **cost**
 (consequences to plan for), and **info** (context for the new host). Its **not visible** section lists the limits of
-bytecode analysis, such as reflection, dynamic SQL and higher-order calls.
+bytecode analysis, such as reflection, dynamic SQL, physical naming strategies and higher-order calls. A blocker
+comes only from a rule Topolith enforces at startup or an exact table match. A near miss of the same kind is a cost:
+a contract served through a separate HTTP interface, a partly annotated contract, or a table name that only the
+default schema would make shared. Filter on `severity`, not `kind`.
 
 Each JSON finding has a `kind`, a `severity`, an `evidence` object naming each role (for example a frozen reference's
 `from` and `to`, or a remote call's `caller`, `callee` and `count`), the involved `classes` and `members`, a `message`

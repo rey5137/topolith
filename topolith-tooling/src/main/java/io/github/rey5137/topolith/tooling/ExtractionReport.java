@@ -27,6 +27,7 @@ public final class ExtractionReport {
             "SpEL",
             "Spring Data derived and native queries",
             "String-built SQL",
+            "Physical naming strategies",
             "Calls through a dependency absent from the host class path",
             "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining and java.util.stream");
     private final String moduleId;

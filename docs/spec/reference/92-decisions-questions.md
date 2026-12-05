@@ -233,6 +233,33 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-221 | **Structured findings; see below** | Writer equivalence | M12.3, 2026-12-05 |
 | D-222 | **Fixed bytecode visibility limits; see below** | Analysis limits | M12.4, 2026-12-05 |
 | D-223 | **Named finding evidence and report versioning; see below** | CI consumers | M12 gate, 2026-12-05; owner |
+| D-224 | **Unroutable and shared-table findings follow the runtime; near misses are costs; see below** | No false blockers (R-REP-04) | M12 gate, 2026-12-05 |
+
+### D-224 — Listed, inferred and schema-qualified blocker rules
+
+The report models the moved module as exposed. It reads the listed set as `ModuleDeclarations` does: the
+`@TopolithModule` of the module package's `package-info` class, when its `id` matches, intersected with the module's
+`provides`. A listed contract method is unroutable only when its own declaration has no `@HttpExchange`-family
+annotation (TL0026), since D-125 registers a route for it. An inferred contract method is unroutable without a module
+handler implementing it (TL0044), or when neither the contract nor an interface extending it carries `@HttpExchange` on
+the type or a method (TL0026's client check). Then the fix names both annotating the contract and a
+`remote.http-interface` mapping (D-49), because the search covers only the host output, module packages and API
+packages. Two near misses of the same kind are `UNROUTABLE_CONTRACT` costs, one per contract with the affected
+methods in `members` and no `member`. One is an extending HTTP interface carrying `@HttpExchange` for a contract that
+carries none, keyed `contract` and `http-interface`. The other is a contract that carries `@HttpExchange` with methods
+lacking their own annotation, keyed `contract`: Topolith does not check that at startup.
+
+A table is `(catalog, schema, name)` on both sides: `@Table`'s `catalog` and `schema`; Liquibase `catalogName`,
+`schemaName` and `tableName`; the last three parts of a dotted SQL name. Equal names with the same parts, or both
+unqualified, are a `SHARED_TABLE` blocker. A part named on one side only is a cost, since the default schema is not
+visible. Different parts are no finding; a script with both kinds of match reports the stronger. `table` evidence is
+the moved entity's dotted name. Physical naming strategies join the D-222 limits. A listened event is checked for
+prohibited types only when some descriptor on the host class path publishes it (D-208), and contracts of `requires`
+modules stay checked (R-ARCH-02). Severity can now vary within a kind; that is additive under D-223.
+
+Rejected: a Spring-context parity test in `topolith-tooling`. Tooling has no Spring dependency, even test-scoped. Its
+fixtures add Spring annotations by bytecode rewriting, and D-214 keeps it off the runtime modules. Fixture tests cover
+each rule instead (AC-REP-07, AC-REP-09, AC-REP-21).
 
 ### D-223 — Named finding evidence and report versioning
 

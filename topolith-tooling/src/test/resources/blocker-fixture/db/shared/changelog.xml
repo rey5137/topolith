@@ -1,0 +1,4 @@
+<databaseChangeLog>
+  <!-- <createTable tableName="private_orders"/> -->
+  <changeSet id="orders" author="example"><createTable tableName="DefaultEntity"/></changeSet>
+</databaseChangeLog>

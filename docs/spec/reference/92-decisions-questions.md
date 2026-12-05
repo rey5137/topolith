@@ -230,6 +230,16 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-218 | **With `<kubernetes>true</kubernetes>`, `topolith:generate` writes a `Service` (named by the `service-id`, port default 8080, selector `app.kubernetes.io/name`) and a Helm values fragment with the `topolith.modules` map per serving deployable; no chart, `Deployment`, `Ingress` or probes** (RFC 0005 K-1, K-2) | Topolith writes only what the topology decides, so names cannot drift; image, resources and rollout differ per adopter | RFC 0005, 2026-12-05; owner |
 | D-219 | **Loop calls; see below** | Common chatty calls | RFC 0005 spike 1, 2026-12-05; owner |
 | D-220 | **Report input and index shape; see below** | Reusable analysis | M12.2, 2026-12-05 |
+| D-221 | **Structured findings; see below** | Writer equivalence | M12.3, 2026-12-05 |
+
+### D-221 — Structured extraction findings
+
+The incubating report exposes `ExtractionReport.Finding(Kind kind, Severity severity, List<String> classes,
+List<String> members, String message, String fix)`. Severity is `BLOCKER`, `COST` or `INFO`; the initial kinds are
+`FROZEN_NON_API_REFERENCE`, `PROHIBITED_TYPE`, `UNROUTABLE_CONTRACT` and `SHARED_TABLE`. Evidence lists are copied
+and sorted. Findings sort by severity, kind, classes and members, with message and fix breaking ties. Markdown
+groups findings by severity; JSON emits objects with the six record fields. The unreleased report version stays 1.
+This gives both writers the same evidence and fixes (R-REP-02, AC-REP-02).
 
 ### D-219 — Loop call origins and iteration
 

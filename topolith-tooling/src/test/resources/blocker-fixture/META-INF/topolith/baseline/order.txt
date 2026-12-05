@@ -1,0 +1,5 @@
+fixture.reportblockers.order.OrderModule$Outbound -> fixture.reportblockers.payment.PaymentModule$Internal
+fixture.reportblockers.order.api.OrderApi$Frozen -> fixture.reportblockers.order.OrderModule$ValueEntity
+# Removed dependencies and API calls must not be blockers.
+fixture.reportblockers.order.OrderModule$Outbound -> fixture.reportblockers.payment.PaymentModule$SharedEntity
+fixture.reportblockers.order.OrderModule$Outbound -> fixture.reportblockers.payment.api.PaymentApi$Called

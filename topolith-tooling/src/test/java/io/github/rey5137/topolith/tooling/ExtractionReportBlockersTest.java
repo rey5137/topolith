@@ -34,6 +34,7 @@ class ExtractionReportBlockersTest {
     private static final String EVENTS = "fixture.reportblockers.order.api.OrderEvents$";
     private static final String PAYMENT = "fixture.reportblockers.payment.PaymentModule$";
     private static final String PAYMENT_API = "fixture.reportblockers.payment.api.PaymentApi$";
+    private static final String REQUEST_MAPPING = "org.springframework.web.bind.annotation.RequestMapping";
     @TempDir Path temp;
 
     private Path fixture() throws IOException {
@@ -72,6 +73,10 @@ class ExtractionReportBlockersTest {
                 if (name.equals(ORDER + "Controller")) {
                     node.visibleAnnotations = new ArrayList<>(List.of(
                             annotation(ORDER + "ControllerAlias")));
+                    // the controller maps the methods whose contract declarations carry no exchange (TL0044)
+                    node.methods.stream().filter(method -> Set.of("missing", "good").contains(method.name))
+                            .forEach(method -> method.visibleAnnotations = new ArrayList<>(List.of(
+                                    annotation(REQUEST_MAPPING))));
                 }
                 if (name.equals(ORDER + "ControllerAlias")) {
                     node.visibleAnnotations = new ArrayList<>(List.of(
@@ -486,7 +491,7 @@ class ExtractionReportBlockersTest {
         var inferred = unroutable(host, "Listed");
         assertEquals(1, inferred.size());
         assertEquals(Severity.BLOCKER, inferred.get(0).severity());
-        assertEquals("no module controller implementation (TL0044).", inferred.get(0).message());
+        assertEquals("no mapped module controller method (TL0044).", inferred.get(0).message());
     }
 
     @Test
@@ -529,11 +534,22 @@ class ExtractionReportBlockersTest {
         assertEquals(List.of(member), inferred.get(0).members());
     }
 
+    private void map(Path host, String type, String method, String annotation) throws IOException {
+        edit(host, type, node -> node.methods.stream().filter(value -> value.name.equals(method))
+                .forEach(value -> value.visibleAnnotations = new ArrayList<>(List.of(annotation(annotation)))));
+    }
+
+    private List<Finding> of(List<Finding> findings, Severity severity) {
+        return findings.stream().filter(finding -> finding.severity() == severity).toList();
+    }
+
     @Test
     void ac_rep_21_separate_http_interface_is_one_cost_per_contract_and_interface() throws IOException {
         Path host = fixture();
         provide(host, ORDER_API + "Separate");
         handler(host, ORDER + "SeparateController");
+        map(host, ORDER + "SeparateController", "separate", REQUEST_MAPPING);
+        map(host, ORDER + "SeparateController", "other", REQUEST_MAPPING);
         edit(host, ORDER + "HttpSeparate", node -> node.visibleAnnotations = new ArrayList<>(List.of(
                 annotation("org.springframework.web.service.annotation.HttpExchange"))));
         var findings = unroutable(host, "Separate");
@@ -561,17 +577,95 @@ class ExtractionReportBlockersTest {
     }
 
     @Test
-    void ac_rep_21_partly_annotated_inferred_contract_is_one_cost_listing_its_unannotated_methods()
-            throws IOException {
+    void ac_rep_21_a_type_level_only_http_interface_leaves_its_methods_unmapped_tl0044() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Separate");
+        handler(host, ORDER + "SeparateController");
+        edit(host, ORDER + "HttpSeparate", node -> node.visibleAnnotations = new ArrayList<>(List.of(
+                annotation("org.springframework.web.service.annotation.HttpExchange"))));
+        var findings = unroutable(host, "Separate");
+        // the runtime registers no route for a method without its own mapping: one TL0044 blocker per method
+        var blockers = of(findings, Severity.BLOCKER);
+        assertEquals(Set.of(ORDER_API + "Separate#separate" + STRING, ORDER_API + "Separate#other" + STRING),
+                blockers.stream().flatMap(finding -> finding.members().stream()).collect(Collectors.toSet()));
+        assertEquals(2, blockers.size());
+        for (Finding blocker : blockers) {
+            assertEquals("no mapped module controller method (TL0044).", blocker.message());
+        }
+        // the D-49 cost stays beside them
+        assertEquals(1, of(findings, Severity.COST).size());
+        assertEquals(ORDER + "HttpSeparate", of(findings, Severity.COST).get(0).evidence().get("http-interface"));
+        // mapping both methods leaves the cost alone
+        map(host, ORDER + "SeparateController", "separate", REQUEST_MAPPING);
+        map(host, ORDER + "SeparateController", "other", REQUEST_MAPPING);
+        assertEquals(List.of(Severity.COST), unroutable(host, "Separate").stream().map(Finding::severity).toList());
+    }
+
+    @Test
+    void ac_rep_21_an_unmapped_controller_method_is_tl0044_and_a_mapped_one_is_a_cost_only() throws IOException {
         Path host = fixture();
         provide(host, ORDER_API + "Partial");
         exchange(host, ORDER_API + "Partial", "annotated");
         handler(host, ORDER + "PartialController");
         var findings = unroutable(host, "Partial");
+        String member = ORDER_API + "Partial#plain" + STRING;
+        // A: plain() has no mapping anywhere, so the runtime's route coverage fails it
+        assertEquals(List.of(key(Kind.UNROUTABLE_CONTRACT,
+                evidence("contract", ORDER_API + "Partial", "member", member),
+                List.of(ORDER_API + "Partial"), List.of(member))),
+                findings.stream().map(ExtractionReportBlockersTest::key).toList());
+        assertEquals(Severity.BLOCKER, findings.get(0).severity());
+        assertEquals("no mapped module controller method (TL0044).", findings.get(0).message());
+        // D: a @RequestMapping-family annotation on the concrete method leaves the client-side cost only
+        map(host, ORDER + "PartialController", "plain", REQUEST_MAPPING);
+        findings = unroutable(host, "Partial");
         assertEquals(List.of(key(Kind.UNROUTABLE_CONTRACT, evidence("contract", ORDER_API + "Partial"),
-                List.of(ORDER_API + "Partial"), List.of(ORDER_API + "Partial#plain" + STRING))),
+                List.of(ORDER_API + "Partial"), List.of(member))),
                 findings.stream().map(ExtractionReportBlockersTest::key).toList());
         assertEquals(Severity.COST, findings.get(0).severity());
+        assertTrue(findings.get(0).message().contains("when a module controller maps the method itself"));
+    }
+
+    @Test
+    void ac_rep_21_a_mapping_meta_annotation_on_the_concrete_method_counts() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Partial");
+        exchange(host, ORDER_API + "Partial", "annotated");
+        handler(host, ORDER + "PartialController");
+        edit(host, ORDER + "InvisibleExchange", node -> node.visibleAnnotations = new ArrayList<>(List.of(
+                annotation(REQUEST_MAPPING))));
+        map(host, ORDER + "PartialController", "plain", ORDER + "InvisibleExchange");
+        assertEquals(List.of(Severity.COST), unroutable(host, "Partial").stream().map(Finding::severity).toList());
+    }
+
+    @Test
+    void ac_rep_21_an_exchange_on_an_interface_declaration_serves_a_plain_concrete_method() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Partial");
+        exchange(host, ORDER_API + "Partial", "annotated");
+        exchange(host, ORDER_API + "Partial", "plain");
+        handler(host, ORDER + "PartialController");
+        // E: the runtime's handler mapping finds @HttpExchange on the interface method; both are annotated and served
+        assertEquals(List.of(), unroutable(host, "Partial"));
+        // a @RequestMapping on the interface declaration maps the method too; the contract still lacks an exchange
+        edit(host, ORDER_API + "Partial", node -> node.methods.stream().filter(method -> method.name.equals("plain"))
+                .forEach(method -> method.visibleAnnotations = new ArrayList<>(List.of(annotation(REQUEST_MAPPING)))));
+        assertEquals(List.of(Severity.COST), unroutable(host, "Partial").stream().map(Finding::severity).toList());
+    }
+
+    @Test
+    void ac_rep_21_an_unannotated_and_unmapped_method_is_one_blocker_with_both_reasons() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Partial");
+        handler(host, ORDER + "PartialController");
+        var findings = unroutable(host, "Partial");
+        assertEquals(2, findings.size());
+        for (Finding finding : findings) {
+            assertEquals(Severity.BLOCKER, finding.severity());
+            assertEquals("no @HttpExchange-family annotation on the contract or an interface extending it (TL0026); "
+                    + "no mapped module controller method (TL0044).", finding.message());
+            assertTrue(finding.fix().endsWith("implement and map the method in a module controller."));
+        }
     }
 
     private void table(Path host, String entity, String... values) throws IOException {
@@ -638,6 +732,79 @@ class ExtractionReportBlockersTest {
                 shared(findings, ORDER + "PrivateEntity"));
         assertEquals(Map.of("db/shared/V2__qualified.sql own_orders", Severity.COST),
                 shared(findings, ORDER + "OwnEntity"));
+    }
+
+    private Finding sharedFinding(List<Finding> findings, String entity, String other) {
+        return kind(findings, Kind.SHARED_TABLE).stream().filter(finding -> finding.evidence().get("entity")
+                .equals(entity) && other.equals(finding.evidence().getOrDefault("other-entity",
+                finding.evidence().get("migration")))).findFirst().orElse(null);
+    }
+
+    @Test
+    void ac_rep_09_a_placeholder_catalog_or_schema_is_unknown_and_named_in_a_cost() throws IOException {
+        Path host = fixture();
+        // different: a literal schema against a Liquibase placeholder is no longer a clean mismatch
+        table(host, ORDER + "PrivateEntity", "name", "private_orders", "schema", "app");
+        Files.writeString(host.resolve("db/shared/placeholder.xml"), """
+                <databaseChangeLog><changeSet id="p" author="example">
+                  <addColumn schemaName="${app.schema}" tableName="private_orders"/>
+                </changeSet></databaseChangeLog>
+                """);
+        Finding migration = sharedFinding(analyze(host), ORDER + "PrivateEntity", "db/shared/placeholder.xml");
+        assertEquals(Severity.COST, migration.severity());
+        assertTrue(migration.message().contains("the placeholder '${app.schema}' is not resolved"));
+        // a literal schema that differs from another literal one is still no match
+        Files.writeString(host.resolve("db/shared/placeholder.xml"), """
+                <databaseChangeLog><changeSet id="p" author="example">
+                  <addColumn schemaName="other" tableName="private_orders"/>
+                </changeSet></databaseChangeLog>
+                """);
+        assertEquals(null, sharedFinding(analyze(host), ORDER + "PrivateEntity", "db/shared/placeholder.xml"));
+        // same: equal placeholders on both entities are still unknown, so a cost and not a blocker
+        table(host, ORDER + "SharedEntity", "name", "shared_orders", "schema", "${app.schema}");
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders", "schema", "${app.schema}");
+        Finding same = sharedFinding(analyze(host), ORDER + "SharedEntity", PAYMENT + "SharedEntity");
+        assertEquals(Severity.COST, same.severity());
+        assertTrue(same.message().contains("the placeholder '${app.schema}' is not resolved"));
+        // against an empty side: the cost names the placeholder rather than the default schema
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders");
+        Finding empty = sharedFinding(analyze(host), ORDER + "SharedEntity", PAYMENT + "SharedEntity");
+        assertEquals(Severity.COST, empty.severity());
+        assertTrue(empty.message().contains("the placeholder '${app.schema}' is not resolved"));
+        assertFalse(empty.message().contains("default catalog"));
+        // a placeholder catalog is unknown the same way
+        table(host, ORDER + "SharedEntity", "name", "shared_orders", "catalog", "${db}");
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders", "catalog", "main");
+        Finding catalog = sharedFinding(analyze(host), ORDER + "SharedEntity", PAYMENT + "SharedEntity");
+        assertEquals(Severity.COST, catalog.severity());
+        assertTrue(catalog.message().contains("the placeholder '${db}' is not resolved"));
+    }
+
+    @Test
+    void ac_rep_09_split_package_info_declarations_are_unioned_as_the_runtime_lists_them() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Listed");
+        // a second jar carries the declaration that lists the contract; the first lists none
+        Path second = temp.resolve("second");
+        Files.createDirectories(second.resolve("fixture/reportblockers/order"));
+        declare(host, "order");
+        declare(second, "order", ORDER_API + "Listed");
+        Path jar = temp.resolve("split.jar");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new java.util.zip.ZipEntry("fixture/reportblockers/order/package-info.class"));
+            out.write(Files.readAllBytes(second.resolve("fixture/reportblockers/order/package-info.class")));
+            out.closeEntry();
+        }
+        // only the first package-info is seen: inferred, so the missing exchange and controller are TL0026 + TL0044
+        assertEquals(1, unroutable(host, "Listed").size());
+        assertTrue(unroutable(host, "Listed").get(0).message().contains("TL0044"));
+        var listed = ExtractionReport.analyze(List.of(host, jar), "order", ExtractionReport.Options.defaults())
+                .findings().stream().filter(finding -> finding.kind() == Kind.UNROUTABLE_CONTRACT
+                        && ORDER_API.concat("Listed").equals(finding.evidence().get("contract"))).toList();
+        // listed through the second package-info: the route is registered (D-125), so only TL0026 can remain
+        assertEquals(1, listed.size());
+        assertEquals("listed contract method has no @HttpExchange-family annotation (TL0026).",
+                listed.get(0).message());
     }
 
     @Test

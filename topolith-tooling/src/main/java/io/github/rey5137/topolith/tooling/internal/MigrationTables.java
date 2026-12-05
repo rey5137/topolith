@@ -51,6 +51,11 @@ final class MigrationTables {
                     parts.get(size - 1));
         }
 
+        /** The catalog or schema that holds a Liquibase {@code ${...}} placeholder, whose value is not visible. */
+        String placeholder() {
+            return catalog.contains("${") ? catalog : schema.contains("${") ? schema : "";
+        }
+
         @Override
         public int compareTo(Table other) { return ORDER.compare(this, other); }
 
@@ -180,7 +185,9 @@ final class MigrationTables {
 
     private static Optional<Set<Table>> yaml(String text) {
         Set<Table> names = new TreeSet<>();
-        var parser = new Yaml(new SafeConstructor(new LoaderOptions()));
+        var options = new LoaderOptions();
+        options.setCodePointLimit(Integer.MAX_VALUE);
+        var parser = new Yaml(new SafeConstructor(options));
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
             for (Object document : parser.loadAll(text)) collectChanges(document, names, seen);

@@ -75,21 +75,25 @@ evidence available on the host class path.
   event it publishes, uses a prohibited type, including a type frozen in the baseline. So does an event it listens to
   that some descriptor on the host class path publishes; R-ARCH-02 checks no other listened event (D-208).
 - **Unroutable contract — blocker or cost (D-224):** The moved module runs exposed. A contract its
-  `@TopolithModule(provides)` lists, read from the module package's `package-info` class, is a blocker only for an
-  abstract method whose own declaration lacks an `@HttpExchange`-family annotation (TL0026): D-125 registers a route
-  for every other method. An inferred contract method is a blocker when no module controller implements it (TL0044),
-  or when neither the contract nor an interface extending it carries `@HttpExchange` on the type or a method (TL0026's
-  client check); that fix names both ways out, annotating the contract or mapping an HTTP interface (D-49). An
-  inferred contract that carries no `@HttpExchange` but has an extending HTTP interface that does is one cost per
-  contract and interface, naming the `remote.http-interface` mapping. An inferred contract that carries
-  `@HttpExchange` but has methods without their own annotation is one cost listing those methods; Topolith does not
-  check this at startup. HTTP interfaces are found only in the host output, module packages and API packages.
+  `@TopolithModule(provides)` lists, read from every `package-info` class of the module package, is a blocker only for
+  an abstract method whose own declaration lacks an `@HttpExchange`-family annotation (TL0026): D-125 registers a route
+  for every other method. An inferred contract method is a blocker when no module controller implements and maps it
+  (TL0044; the concrete method or an interface declaration of it carries a `@RequestMapping`- or `@HttpExchange`-family
+  annotation, so a method under only a type-level `@HttpExchange` is unmapped), or when neither the contract nor an
+  interface extending it carries `@HttpExchange` on the type or a method (TL0026's client check); that fix names both
+  ways out, annotating the contract or mapping an HTTP interface (D-49). An inferred contract that carries no
+  `@HttpExchange` but has an extending HTTP interface that does is one cost per contract and interface, naming the
+  `remote.http-interface` mapping. An inferred contract that carries `@HttpExchange` but has methods without their own
+  annotation is one cost listing those a module controller maps itself; Topolith does not check at startup that such a
+  method's contract declaration carries `@HttpExchange`. HTTP interfaces are found only in the host output, module
+  packages and API packages.
 - **Shared entity table — blocker or cost (D-224):** An entity of the moved module and one of another map the same
   table, or an outside migration creates or alters a table the module maps. Resolve names from `@Table` (with its
   `catalog` and `schema`), `@Entity`, and the class default; a migration names a table by Liquibase `catalogName`,
-  `schemaName` and `tableName`, or by a dotted SQL name. Equal names with the same catalog and schema, or none on
-  both sides, are a blocker; a catalog or schema named on one side only is a cost, since the default schema is not
-  visible; different catalogs or schemas are no finding.
+  `schemaName` and `tableName`, or by a dotted SQL name. Equal names with the same catalog and schema, or none on both
+  sides, are a blocker; a catalog or schema named on one side only is a cost, since the default schema is not visible;
+  different catalogs or schemas are no finding. A catalog or schema containing a `${...}` placeholder is unknown: a cost
+  naming the placeholder, also when both sides name the same one.
 - **Remote call site — cost:** A potential remote contract call crosses the boundary in either direction;
   count call sites per caller and contract.
 - **Transactional boundary — cost:** The caller method or class is `@Transactional`. The caller cannot roll back
@@ -144,9 +148,13 @@ blockers (D-212).
 - AC-REP-21 (M12 gate): A listed contract whose methods carry `@HttpExchange`, served by a non-handler bean, has no
   unroutable finding, and a listed method without its own annotation is a TL0026 blocker only. An inferred contract
   served through a D-49 HTTP interface is one cost per contract and interface, and its TL0026 blocker without that
-  interface names both fixes. A partly annotated inferred contract is one cost listing its unannotated methods.
-- AC-REP-22 (M12 gate): `inputs.unreadable` names each malformed XML, YAML or JSON migration, each scanned class ASM
-  cannot read and each dependency class the analysis looked up, and no unconsulted dependency class (D-225). Under
-  `fail-on=blocker` the goal fails with TL0083 naming them, alone or with TL0082; under `none` it logs a WARN. The WARN,
-  TL0083 and the TL0081 note name at most ten inputs, then "and N more", while the report lists all. The goal skips
-  `pom` packaging and fails with a compile hint when the classes directory is missing.
+  interface names both fixes. A partly annotated inferred contract is one cost listing its unannotated methods that a
+  controller maps itself; an unannotated and unmapped method is a TL0044 blocker, and an exchange or mapping on an
+  interface declaration serves a plain concrete method. A `package-info` split across jars is read as the union of its
+  declarations. A catalog or schema holding a `${...}` placeholder is a cost naming it.
+- AC-REP-22 (M12 gate): `inputs.unreadable` names each malformed XML, YAML or JSON migration (a valid one over 3 MB is
+  read), each scanned class ASM cannot read, a truncated one included, and each dependency class the analysis looked up,
+  and no unconsulted dependency class (D-225). Under `fail-on=blocker` the goal fails with TL0083 naming them, alone or
+  with TL0082; under `none` it logs a WARN. The WARN, TL0083 and the TL0081 note name at most ten inputs, then "and N
+  more", while the report lists all. The goal skips `pom` packaging and fails with a compile hint when the classes
+  directory is missing.

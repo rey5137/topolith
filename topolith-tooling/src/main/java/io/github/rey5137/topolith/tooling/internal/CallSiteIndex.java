@@ -83,13 +83,16 @@ public final class CallSiteIndex {
 
     private Optional<ClassSites> load(ClassPathModel.CompiledClass compiled) throws IOException {
         if (loaded.containsKey(compiled.name())) return loaded.get(compiled.name());
-        Optional<ClassSites> result;
+        ClassNode type = new ClassNode();
+        byte[] bytes = compiled.bytes();
+        boolean readable = true;
         try {
-            result = Optional.of(scan(compiled));
-        } catch (IllegalArgumentException unsupported) {
+            new ClassReader(bytes).accept(type, 0);
+        } catch (RuntimeException corrupt) {
             markUnreadable(compiled.name());
-            result = Optional.empty();
+            readable = false;
         }
+        Optional<ClassSites> result = readable ? Optional.of(scan(compiled, type)) : Optional.empty();
         loaded.put(compiled.name(), result);
         return result;
     }
@@ -98,9 +101,7 @@ public final class CallSiteIndex {
         return classes;
     }
 
-    private static ClassSites scan(ClassPathModel.CompiledClass compiled) throws IOException {
-        ClassNode type = new ClassNode();
-        new ClassReader(compiled.bytes()).accept(type, 0);
+    private static ClassSites scan(ClassPathModel.CompiledClass compiled, ClassNode type) {
         Map<Method, Creation> creations = new HashMap<>();
         Map<Method, boolean[]> loops = new HashMap<>();
         Set<Method> lambdas = new HashSet<>();

@@ -38,6 +38,14 @@ class ExtractionReportUnreadableTest {
         Files.write(path, bytes);
     }
 
+    /** A class file cut in half: ASM throws an {@code ArrayIndexOutOfBoundsException}, not an unsupported version. */
+    private void truncated(Path root, String name) throws IOException {
+        type(root, name, 65);
+        Path path = root.resolve(name + ".class");
+        byte[] bytes = Files.readAllBytes(path);
+        Files.write(path, java.util.Arrays.copyOf(bytes, bytes.length / 2));
+    }
+
     private Path host() throws IOException {
         Path host = temp.resolve("host");
         file(host, "META-INF/topolith/modules/payment.properties",
@@ -51,7 +59,7 @@ class ExtractionReportUnreadableTest {
     }
 
     @Test
-    void ac_rep_01_a_malformed_xml_yaml_or_json_migration_is_named_unreadable() throws Exception {
+    void ac_rep_22_a_malformed_xml_yaml_or_json_migration_is_named_unreadable() throws Exception {
         Path host = host();
         file(host, "db/shared/broken.xml", "<databaseChangeLog><changeSet>");
         file(host, "db/shared/empty.xml", "");
@@ -69,14 +77,14 @@ class ExtractionReportUnreadableTest {
     }
 
     @Test
-    void ac_rep_01_readable_inputs_leave_the_unreadable_list_empty() throws Exception {
+    void ac_rep_22_readable_inputs_leave_the_unreadable_list_empty() throws Exception {
         Path host = host();
         file(host, "db/shared/fine.yaml", "databaseChangeLog: []\n");
         assertEquals(List.of(), analyze(host).inputs().unreadable());
     }
 
     @Test
-    void ac_rep_01_a_host_class_asm_cannot_read_is_named_and_counted() throws Exception {
+    void ac_rep_22_a_host_class_asm_cannot_read_is_named_and_counted() throws Exception {
         Path host = host();
         type(host, "example/payment/Future", 99);
         var inputs = analyze(host).inputs();
@@ -85,7 +93,7 @@ class ExtractionReportUnreadableTest {
     }
 
     @Test
-    void ac_rep_01_a_dependency_class_the_analysis_consults_is_named_but_an_unconsulted_one_is_not()
+    void ac_rep_22_a_dependency_class_the_analysis_consults_is_named_but_an_unconsulted_one_is_not()
             throws Exception {
         Path host = host();
         file(host, "META-INF/topolith/apis/payment.properties",
@@ -108,7 +116,51 @@ class ExtractionReportUnreadableTest {
     }
 
     @Test
-    void ac_rep_04_tl0081_mentions_skipped_classes_and_caps_the_names_at_ten() throws Exception {
+    void ac_rep_22_a_truncated_host_class_is_named_and_counted_instead_of_aborting_the_analysis() throws Exception {
+        Path host = host();
+        truncated(host, "example/payment/Cut");
+        var inputs = analyze(host).inputs();
+        assertEquals(List.of("example.payment.Cut"), inputs.unreadable());
+        assertEquals(1, inputs.skippedClasses());
+    }
+
+    @Test
+    void ac_rep_22_a_truncated_dependency_class_the_analysis_consults_is_named() throws Exception {
+        Path host = host();
+        file(host, "META-INF/topolith/apis/payment.properties",
+                "format-version=1\nid=payment\napi-packages=example.contract\napi-version=1\n"
+                        + "provides=example.contract.Pay\n");
+        Path classes = temp.resolve("dependency");
+        truncated(classes, "example/contract/Pay");
+        Path dependency = temp.resolve("dependency.jar");
+        try (var jar = new JarOutputStream(Files.newOutputStream(dependency))) {
+            jar.putNextEntry(new JarEntry("example/contract/Pay.class"));
+            jar.write(Files.readAllBytes(classes.resolve("example/contract/Pay.class")));
+            jar.closeEntry();
+        }
+        var inputs = analyze(host, dependency).inputs();
+        assertEquals(List.of("example.contract.Pay"), inputs.unreadable());
+        assertEquals(1, inputs.skippedClasses());
+    }
+
+    @Test
+    void ac_rep_22_a_changelog_over_the_default_yaml_limit_is_read_not_unreadable() throws Exception {
+        Path host = host();
+        // a valid 4 MB JSON changelog with one inline insert: SnakeYAML's default 3 MB code-point limit rejects it
+        String filler = "x".repeat(4 * 1024 * 1024);
+        file(host, "db/shared/data.json", "{\"databaseChangeLog\": [{\"changeSet\": {\"id\": \"1\", "
+                + "\"author\": \"example\", \"changes\": [{\"insert\": {\"tableName\": \"t\", \"columns\": "
+                + "[{\"column\": {\"name\": \"v\", \"value\": \"" + filler + "\"}}]}}]}}]}");
+        file(host, "db/shared/data.yaml", "databaseChangeLog:\n  - changeSet:\n      changes:\n"
+                + "        - insert:\n            tableName: t\n            columns:\n"
+                + "              - column: {name: v, value: \"" + filler + "\"}\n");
+        var inputs = analyze(host).inputs();
+        assertEquals(List.of(), inputs.unreadable());
+        assertEquals(2, inputs.migrations());
+    }
+
+    @Test
+    void ac_rep_22_tl0081_mentions_skipped_classes_and_caps_the_names_at_ten() throws Exception {
         Path host = temp.resolve("host");
         file(host, "META-INF/topolith/modules/payment.properties",
                 "format-version=1\nid=payment\npackage=example.payment\napi-version=1\n");

@@ -223,7 +223,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-211 | **`topolith:report -Dtopolith.module=<id>` runs in a host project, reads its runtime class path without starting a context, models one module moved to another process (or the peers of `-Dtopolith.target=<deployable>`), and writes `target/topolith/report/<id>.md` and `<id>.json` (`report-version: 1`); `-Dtopolith.report.fail-on=blocker` fails the build, default `none`** (RFC 0005 R-1) | A decision tool should not need the module's database or infrastructure; JSON lets CI keep a module extractable | RFC 0005, 2026-12-05; owner |
 | D-212 | **Report findings are blockers (frozen non-API reference, prohibited contract or event type, unroutable contract method, exact shared-table match), costs (call becomes remote, call in a transaction, call in a loop, event starts crossing) and info (required peer, audience route moves). A blocker comes only from a rule Topolith already enforces or an exact table-name match; anything inferred is a cost. The report states what bytecode cannot see** (RFC 0005 R-2, R-5) | A false blocker would teach adopters to ignore the report | RFC 0005, 2026-12-05; owner |
 | D-213 | **The call recorder ships in 0.2.0: an `ObservationHandler` on `topolith.module.call` in `topolith-spring-test`, on with `topolith.test.record-calls=true`, writing `target/topolith/calls/<test class>.jsonl`; the report adds chatty calls (above `topolith.report.chatty-threshold`, default 10, per root call), bounce-back call chains and measured volume, each naming its test** (RFC 0005 R-3) | Chatty calls and call chains are the costs adopters underestimate most, and bytecode cannot rank them | RFC 0005, 2026-12-05; owner |
-| D-214 | **The topology file model and checks and the report analysis live in a new build-time module `topolith-tooling` (JDK, ASM, SnakeYAML) behind an `@Incubating` API; `topolith-maven-plugin` is a thin front end, and an ArchUnit rule keeps `topolith-tooling` off every runtime module** (RFC 0005 R-4) | A Gradle task or a JUnit call can reuse it; `topolith-core` stays JDK-only and the runtime never parses YAML (INV-7) | RFC 0005, 2026-12-05; owner |
+| D-214 | **The topology file model and checks and the report analysis live in a new build-time module `topolith-tooling` (JDK, `topolith-core`, ASM, SnakeYAML) behind an `@Incubating` API; `topolith-maven-plugin` is a thin front end, and an ArchUnit rule keeps `topolith-tooling` off every runtime module** (RFC 0005 R-4) | A Gradle task or a JUnit call can reuse it; `topolith-core` stays JDK-only and the runtime never parses YAML (INV-7) | RFC 0005, 2026-12-05; owner |
 | D-215 | **`topology.yml` (default at the Maven multi-module root, `version: 1`) lists deployables, each with a module map mirroring `topolith.modules.<id>.*` (mode, `expose`, `remote`), an optional `service-id`, `url` and `port`; `service: <deployable>` points an external module at a deployable of the file. Timeouts, resilience and audiences stay in host configuration** (RFC 0005 T-1; replaces RFC 0001 §9's lists) | The keys and docs adopters already use; lists cannot carry exposure or a per-module remote | RFC 0005, 2026-12-05; owner |
 | D-216 | **`topolith:generate` (phase `generate-resources`, deployable `topolith.deployable`, default the artifact id) checks the file against the host's class path and the other deployables and writes `META-INF/topolith/topology.properties`; a missing or unknown module, a `service:` naming no internal exposed deployable, a required module `none` in the deployable, and an invalid file fail the build. No goal reads another host's build; a host without the goal or the resource is unchanged** (RFC 0005 T-2, T-3, T-5) | INV-3 and INV-4 at build time and across processes; the file is in the JAR before AOT, so D-170 covers it unchanged (INV-9) | RFC 0005, 2026-12-05; owner |
 | D-217 | **The generated resource is the lowest-precedence property source. A packaged config file setting a generated key to another value fails startup naming both values and origins; the same value is allowed; outside sources (command line, system properties, environment, test property sources) win and the `topolith` actuator endpoint shows each mode's origin** (RFC 0005 T-4) | No silent winner inside the artifact (INV-4), while operators, the mode matrix and container tests keep Boot's ordering | RFC 0005, 2026-12-05; owner |
@@ -232,6 +232,29 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-220 | **Report input and index shape; see below** | Reusable analysis | M12.2, 2026-12-05 |
 | D-221 | **Structured findings; see below** | Writer equivalence | M12.3, 2026-12-05 |
 | D-222 | **Fixed bytecode visibility limits; see below** | Analysis limits | M12.4, 2026-12-05 |
+| D-223 | **Named finding evidence and report versioning; see below** | CI consumers | M12 gate, 2026-12-05; owner |
+
+### D-223 — Named finding evidence and report versioning
+
+`ExtractionReport.Finding` is `(Kind kind, Severity severity, Map<String, String> evidence, List<String> classes,
+List<String> members, String message, String fix)`. `evidence` names each role in the finding, such as a frozen
+reference's `from` and `to`, with fixed keys per kind (R-REP-01 vocabulary). It keeps insertion order, is copied and
+unmodifiable, and rejects null keys and values. `classes` and `members` stay and list every name involved, in
+analysis order, unsorted. Some kinds involve several call sites, peers or callees, which a string map cannot hold.
+Findings sort by severity, kind, classes, members and evidence, with message and fix breaking ties. JSON writes
+`evidence` as an object between `severity` and `classes`; Markdown writes one `evidence.<key>` row per role after
+`severity`. No report value names a local path: a migration is named by its class-path-relative path, so a
+directory host and the same host packaged as a jar give identical reports. The keys `test` and `call-site` are
+reserved for M13.
+
+`report-version` stays 1 for additive changes: new kinds, new optional keys (including new evidence keys) and new
+`inputs` counts. Consumers must ignore unknown keys and kinds. Removing or
+renaming a key or constant, or changing a key's meaning, bumps the version. `Options` grows only through
+`Options.defaults().withX(…)`. Until 0.2.0 is tagged, M13 may add record components to the `@Incubating` records
+without a version bump.
+
+A CI tool reading the JSON (D-211) can tell an inbound frozen reference from an outbound one without parsing the
+free-text message, and M13 can add test and call-site evidence without packing more meaning into `members`.
 
 ### D-222 — Fixed bytecode visibility limits
 
@@ -243,12 +266,11 @@ findings. The unreleased report version stays 1 (AC-REP-16).
 
 ### D-221 — Structured extraction findings
 
-The incubating report exposes `ExtractionReport.Finding(Kind kind, Severity severity, List<String> classes,
-List<String> members, String message, String fix)`. Severity is `BLOCKER`, `COST` or `INFO`; the initial kinds are
-`FROZEN_NON_API_REFERENCE`, `PROHIBITED_TYPE`, `UNROUTABLE_CONTRACT` and `SHARED_TABLE`. Evidence lists are copied
-and sorted. Findings sort by severity, kind, classes and members, with message and fix breaking ties. Markdown
-groups findings by severity; JSON emits objects with the six record fields. The unreleased report version stays 1.
-This gives both writers the same evidence and fixes (R-REP-02, AC-REP-02).
+The incubating report exposes a structured `ExtractionReport.Finding` with kind, severity, involved classes and
+members, message and fix. Severity is `BLOCKER`, `COST` or `INFO`. D-223 adds named `evidence`, keeps the lists in
+analysis order rather than sorted, and fixes the `Kind` constants, the JSON vocabulary and the versioning rule in
+R-REP-01. Markdown groups findings by severity; JSON emits one object per finding with the record's fields. This gives
+both writers the same evidence and fixes (R-REP-02, AC-REP-02).
 
 ### D-219 — Loop call origins and iteration
 

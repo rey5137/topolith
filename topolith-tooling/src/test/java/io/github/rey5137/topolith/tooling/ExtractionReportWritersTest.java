@@ -17,12 +17,12 @@ class ExtractionReportWritersTest {
     @Test
     void ac_rep_02_markdown_and_json_have_equivalent_content_and_stable_order() {
         for (List<Finding> findings : List.of(List.<Finding>of(), List.of(
-                new Finding(Kind.SHARED_TABLE, Severity.INFO, List.of(), List.of(), "info", "inspect"),
-                new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, List.of("b", "a"), List.of("z", "m"),
-                        "first finding", "replace type"),
-                new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.BLOCKER, List.of("c"), List.of(),
-                        "second finding", "use API"),
-                new Finding(Kind.SHARED_TABLE, Severity.COST, List.of(), List.of(), "cost", "inspect")))) {
+                new Finding(Kind.SHARED_TABLE, Severity.INFO, Map.of(), List.of(), List.of(), "info", "inspect"),
+                new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, evidence("contract", "b", "type", "a",
+                        "member", "z"), List.of("b", "a"), List.of("z", "m"), "first finding", "replace type"),
+                new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.BLOCKER, evidence("from", "c", "to", "d"),
+                        List.of("c"), List.of(), "second finding", "use API"),
+                new Finding(Kind.SHARED_TABLE, Severity.COST, Map.of(), List.of(), List.of(), "cost", "inspect")))) {
             ExtractionReport report = new ExtractionReport("payment",
                     new ExtractionReport.InputsSummary(2, 3, 4, 5, 6, 1), findings);
             String json = ReportWriters.json(report);
@@ -48,8 +48,8 @@ class ExtractionReportWritersTest {
         String value = "\"\\\b\f\n\r\t\u0000\u001f / café \ud83d\ude80 \ud800 &<> |*_`[]()#!-~";
         ExtractionReport report = new ExtractionReport(value,
                 new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of(
-                        new Finding(Kind.SHARED_TABLE, Severity.BLOCKER, List.of(value, ""), List.of(value),
-                                value, "")));
+                        new Finding(Kind.SHARED_TABLE, Severity.BLOCKER, evidence("table", value, "migration", ""),
+                                List.of(value, ""), List.of(value), value, "")));
         Map<String, Object> json = parseJson(ReportWriters.json(report));
         assertEquals(value, json.get("module-id"));
         assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
@@ -60,33 +60,80 @@ class ExtractionReportWritersTest {
     }
 
     @Test
-    void ac_rep_02_findings_sort_by_severity_kind_classes_and_members_and_copy_evidence() {
+    void ac_rep_02_findings_keep_analysis_order_evidence_and_sort_by_severity_kind_lists_and_evidence() {
+        Map<String, String> roles = evidence("to", "z", "from", "a");
         List<String> classes = new ArrayList<>(List.of("b", "a"));
         List<String> members = new ArrayList<>(List.of("z", "m"));
-        Finding first = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, classes, members, "message", "fix");
+        Finding first = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, roles, classes, members, "message",
+                "fix");
+        roles.clear();
         classes.clear();
         members.clear();
-        assertEquals(List.of("a", "b"), first.classes());
-        assertEquals(List.of("m", "z"), first.members());
+        assertEquals(List.of("to", "from"), List.copyOf(first.evidence().keySet()));
+        assertEquals(List.of("b", "a"), first.classes());
+        assertEquals(List.of("z", "m"), first.members());
+        assertThrows(UnsupportedOperationException.class, () -> first.evidence().put("k", "v"));
         assertThrows(UnsupportedOperationException.class, () -> first.classes().add("c"));
         assertThrows(UnsupportedOperationException.class, () -> first.members().add("n"));
-        Finding second = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER,
+        Finding second = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, evidence("type", "b"),
                 List.of("a", "b"), List.of("n"), "message", "fix");
-        Finding third = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER,
+        Finding secondByEvidence = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, evidence("type", "a"),
+                List.of("a", "b"), List.of("n"), "message", "fix");
+        Finding third = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, Map.of(),
                 List.of("c"), List.of(), "message", "fix");
-        Finding fourth = new Finding(Kind.SHARED_TABLE, Severity.BLOCKER,
+        Finding fourth = new Finding(Kind.SHARED_TABLE, Severity.BLOCKER, Map.of(),
                 List.of(), List.of(), "message", "fix");
-        Finding fifth = new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.COST,
+        Finding fifth = new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.COST, Map.of(),
                 List.of(), List.of(), "message", "fix");
-        List<Finding> input = new ArrayList<>(List.of(fifth, fourth, third, second, first));
+        List<Finding> input = new ArrayList<>(List.of(fifth, fourth, third, second, first, secondByEvidence));
         ExtractionReport report = new ExtractionReport("payment",
                 new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), input);
         input.clear();
-        assertEquals(List.of(first, second, third, fourth, fifth), report.findings());
+        assertEquals(List.of(secondByEvidence, second, first, third, fourth, fifth), report.findings());
         assertThrows(UnsupportedOperationException.class, () -> report.findings().clear());
         String markdown = ReportWriters.markdown(report);
         assertEquals(1, markdown.split("### BLOCKER\\n", -1).length - 1);
         assertTrue(markdown.indexOf("### BLOCKER") < markdown.indexOf("### COST"));
+    }
+
+    @Test
+    void ac_rep_02_evidence_rejects_null_roles() {
+        Map<String, String> nullKey = new LinkedHashMap<>();
+        nullKey.put(null, "a");
+        Map<String, String> nullValue = new LinkedHashMap<>();
+        nullValue.put("from", null);
+        for (Map<String, String> evidence : java.util.Arrays.asList(null, nullKey, nullValue)) {
+            assertThrows(NullPointerException.class, () -> new Finding(Kind.FROZEN_NON_API_REFERENCE,
+                    Severity.BLOCKER, evidence, List.of(), List.of(), "message", "fix"));
+        }
+    }
+
+    @Test
+    void ac_rep_02_evidence_keys_keep_insertion_order_in_json_and_markdown() {
+        ExtractionReport report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0),
+                List.of(new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.BLOCKER, evidence("to", "b", "from", "a"),
+                        List.of("a", "b"), List.of(), "message", "fix")));
+        String json = ReportWriters.json(report);
+        assertTrue(json.contains("\"severity\": \"BLOCKER\", \"evidence\": {\"to\": \"b\", \"from\": \"a\"}, "
+                + "\"classes\": [\"a\", \"b\"]"), json);
+        assertTrue(ReportWriters.markdown(report).contains(
+                "| severity | BLOCKER |\n| evidence.to | b |\n| evidence.from | a |\n| class | a |\n"));
+        assertEquals(List.of("to", "from"), List.copyOf(evidence(parseJson(json), 0).keySet()));
+        assertEquals(List.of("to", "from"), List.copyOf(evidence(parseMarkdown(ReportWriters.markdown(report)), 0)
+                .keySet()));
+    }
+
+    /** Evidence roles from alternating key and value arguments, in argument order. */
+    static Map<String, String> evidence(String... keysAndValues) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) result.put(keysAndValues[i], keysAndValues[i + 1]);
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> evidence(Map<String, Object> parsedReport, int finding) {
+        var findings = (List<Map<String, Object>>) parsedReport.get("findings");
+        return (Map<String, Object>) findings.get(finding).get("evidence");
     }
 
     @Test
@@ -110,13 +157,13 @@ class ExtractionReportWritersTest {
         assertEquals(1, parseJson(ReportWriters.json(report)).get("report-version"));
     }
 
-    private static Map<String, Object> fields(Finding finding) {
+    static Map<String, Object> fields(Finding finding) {
         return Map.of("kind", finding.kind().name(), "severity", finding.severity().name(),
-                "classes", finding.classes(), "members", finding.members(),
+                "evidence", finding.evidence(), "classes", finding.classes(), "members", finding.members(),
                 "message", finding.message(), "fix", finding.fix());
     }
 
-    private static Map<String, Object> parseMarkdown(String text) {
+    static Map<String, Object> parseMarkdown(String text) {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> inputs = new LinkedHashMap<>();
         List<Map<String, Object>> findings = new ArrayList<>();
@@ -132,14 +179,19 @@ class ExtractionReportWritersTest {
             } else if (line.startsWith("#### ")) {
                 finding = new LinkedHashMap<>();
                 finding.put("kind", line.substring(5));
+                finding.put("evidence", new LinkedHashMap<String, Object>());
                 finding.put("classes", new ArrayList<String>());
                 finding.put("members", new ArrayList<String>());
                 findings.add(finding);
-            } else if (line.matches("\\| (severity|class|member|message|fix) \\| .*")) {
+            } else if (line.matches("\\| (severity|evidence\\..*|class|member|message|fix) \\| .*")) {
                 int separator = line.indexOf(" | ");
                 String key = line.substring(2, separator);
                 String value = decodeMarkdown(line.substring(separator + 3, line.length() - 2));
-                if (key.equals("class") || key.equals("member")) {
+                if (key.startsWith("evidence.")) {
+                    @SuppressWarnings("unchecked")
+                    var roles = (Map<String, Object>) finding.get("evidence");
+                    roles.put(key.substring("evidence.".length()), value);
+                } else if (key.equals("class") || key.equals("member")) {
                     @SuppressWarnings("unchecked")
                     List<String> names = (List<String>) finding.get(key.equals("class") ? "classes" : "members");
                     names.add(value);
@@ -177,7 +229,7 @@ class ExtractionReportWritersTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> parseJson(String text) {
+    static Map<String, Object> parseJson(String text) {
         JsonReader reader = new JsonReader(text);
         Map<String, Object> result = (Map<String, Object>) reader.value();
         assertEquals(text.length(), reader.offset);

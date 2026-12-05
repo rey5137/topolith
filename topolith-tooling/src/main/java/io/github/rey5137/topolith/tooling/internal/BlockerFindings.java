@@ -68,8 +68,17 @@ public final class BlockerFindings {
     private static String binary(String name) { return name.replace('/', '.'); }
     private ClassNode type(String name) throws IOException { return types.get(name.replace('.', '/')); }
 
-    private void add(Kind kind, List<String> classes, List<String> members, String message, String fix) {
-        findings.add(new Finding(kind, Severity.BLOCKER, classes.stream().distinct().toList(), members, message, fix));
+    /** Evidence roles from alternating key and value arguments, in argument order (D-223). */
+    static Map<String, String> evidence(String... keysAndValues) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) result.put(keysAndValues[i], keysAndValues[i + 1]);
+        return result;
+    }
+
+    private void add(Kind kind, Map<String, String> evidence, List<String> classes, List<String> members,
+                     String message, String fix) {
+        findings.add(new Finding(kind, Severity.BLOCKER, evidence, classes.stream().distinct().toList(), members,
+                message, fix));
     }
 
     private void frozen() throws IOException {
@@ -83,7 +92,8 @@ public final class BlockerFindings {
                         || !moved.id().equals(fromOwner) && !moved.id().equals(toOwner)
                         || type(from) == null || type(to) == null
                         || !types.referencedTypes(from).contains(to)) continue;
-                add(Kind.FROZEN_NON_API_REFERENCE, List.of(binary(from), binary(to)), List.of(),
+                add(Kind.FROZEN_NON_API_REFERENCE, evidence("from", binary(from), "to", binary(to)),
+                        List.of(binary(from), binary(to)), List.of(),
                         violation + " is a frozen non-API dependency across the moved module boundary.",
                         "Replace the dependency with a contract in the target module's API package.");
             }
@@ -128,13 +138,13 @@ public final class BlockerFindings {
                 if (parent.name.equals("java/lang/Object")) continue;
                 Set<String> interfaces = TypeSignatures.superTypes(parent.signature);
                 interfaces.addAll(parent.interfaces);
-                checkTypes(name, "super-interface", interfaces);
+                checkTypes("contract", name, "super-interface", interfaces);
                 for (MethodNode method : parent.methods) {
                     if (method.name.startsWith("<") || !methods.add(method.name + method.desc)) continue;
                     Set<String> used = TypeSignatures.methodTypes(method.signature, context.variables());
                     addType(used, Type.getReturnType(method.desc));
                     for (Type parameter : Type.getArgumentTypes(method.desc)) addType(used, parameter);
-                    checkTypes(name, binary(parent.name) + "#" + method.name + method.desc, used);
+                    checkTypes("contract", name, binary(parent.name) + "#" + method.name + method.desc, used);
                 }
             }
         }
@@ -147,7 +157,7 @@ public final class BlockerFindings {
         for (String name : events) {
             ClassNode event = type(name);
             if (event == null) continue;
-            checkTypes(name, "event type", Set.of(event.name));
+            checkTypes("event", name, "event type", Set.of(event.name));
             for (var context : TypeSignatures.hierarchy(types, event)) {
                 ClassNode parent = context.type();
                 if (parent.name.equals("java/lang/Object")) continue;
@@ -155,13 +165,13 @@ public final class BlockerFindings {
                     if ((field.access & Opcodes.ACC_STATIC) != 0) continue;
                     Set<String> used = TypeSignatures.types(field.signature, context.variables());
                     addType(used, Type.getType(field.desc));
-                    checkTypes(name, binary(parent.name) + "#" + field.name, used);
+                    checkTypes("event", name, binary(parent.name) + "#" + field.name, used);
                 }
             }
         }
     }
 
-    private void checkTypes(String subject, String member, Set<String> used) throws IOException {
+    private void checkTypes(String role, String subject, String member, Set<String> used) throws IOException {
         for (String name : used) {
             ClassNode node = type(name);
             boolean prohibited = ProhibitedTypes.SUPERTYPES.contains(binary(name));
@@ -177,7 +187,8 @@ public final class BlockerFindings {
                             && ProhibitedTypes.SUPERTYPES.contains(binary(parent.superName));
                 }
             }
-            if (prohibited) add(Kind.PROHIBITED_TYPE, List.of(subject, binary(name)), List.of(member),
+            if (prohibited) add(Kind.PROHIBITED_TYPE, evidence(role, subject, "type", binary(name), "member", member),
+                    List.of(subject, binary(name)), List.of(member),
                     subject + " exposes prohibited type " + binary(name) + " in " + member + ".",
                     "Replace the prohibited type with an eager value DTO.");
         }
@@ -268,8 +279,9 @@ public final class BlockerFindings {
                 }
                 if (!http) reasons.add("no @HttpExchange-family annotation (TL0026)");
                 if (!served(contract, entry.getKey())) reasons.add("no module controller implementation (TL0044)");
-                if (!reasons.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, List.of(name),
-                        List.of(name + "#" + entry.getValue().name + entry.getValue().desc),
+                String member = name + "#" + entry.getValue().name + entry.getValue().desc;
+                if (!reasons.isEmpty()) add(Kind.UNROUTABLE_CONTRACT, evidence("contract", name, "member", member),
+                        List.of(name), List.of(member),
                         String.join("; ", reasons) + ".",
                         "Annotate the contract method with @HttpExchange and implement it in a module controller.");
             }
@@ -297,14 +309,18 @@ public final class BlockerFindings {
             for (ClassNode other : types.localClasses().values()) {
                 String otherOwner = owner(other.name);
                 if (otherOwner != null && !otherOwner.equals(moved.id()) && table.equals(table(other))) {
-                    add(Kind.SHARED_TABLE, List.of(binary(entity.name), binary(other.name)), List.of(table),
+                    add(Kind.SHARED_TABLE, evidence("table", table, "entity", binary(entity.name),
+                                    "other-entity", binary(other.name)),
+                            List.of(binary(entity.name), binary(other.name)), List.of(table),
                             "Entities in different modules map the exact table '" + table + "'.",
                             "Give one module ownership of the table and access it through a contract.");
                 }
             }
             for (var migration : model.migrations()) {
                 if (!moved.id().equals(migration.moduleId()) && MigrationTables.touched(migration).contains(table)) {
-                    add(Kind.SHARED_TABLE, List.of(binary(entity.name)), List.of(table, migration.source()),
+                    add(Kind.SHARED_TABLE, evidence("table", table, "entity", binary(entity.name),
+                                    "migration", migration.path()),
+                            List.of(binary(entity.name)), List.of(table, migration.path()),
                             "Outside migration " + migration.path() + " touches module table '" + table + "'.",
                             "Move the table migration under db/modules/" + moved.id() + "/.");
                 }

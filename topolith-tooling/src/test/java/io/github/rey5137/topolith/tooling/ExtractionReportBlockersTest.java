@@ -23,6 +23,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
+import static io.github.rey5137.topolith.tooling.ExtractionReportWritersTest.evidence;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExtractionReportBlockersTest {
@@ -113,21 +114,25 @@ class ExtractionReportBlockersTest {
         return findings.stream().filter(finding -> finding.kind() == kind).toList();
     }
 
-    private static String key(Kind kind, List<String> classes, List<String> members) {
-        return kind + " " + classes.stream().sorted().toList() + " " + members.stream().sorted().toList();
+    /** Evidence roles in their order, then the class and member lists in analysis order (D-223). */
+    private static String key(Kind kind, Map<String, String> evidence, List<String> classes, List<String> members) {
+        return kind + " " + List.copyOf(evidence.entrySet()) + " " + classes + " " + members;
     }
 
     private static String key(Finding finding) {
-        return key(finding.kind(), finding.classes(), finding.members());
+        return key(finding.kind(), finding.evidence(), finding.classes(), finding.members());
+    }
+
+    private static String frozen(String from, String to) {
+        return key(Kind.FROZEN_NON_API_REFERENCE, evidence("from", from, "to", to), List.of(from, to), List.of());
     }
 
     @Test
     void ac_rep_06_frozen_non_api_dependencies_cross_both_directions_but_removed_and_api_entries_do_not()
             throws IOException {
         var findings = kind(analyze(fixture()), Kind.FROZEN_NON_API_REFERENCE);
-        assertEquals(Set.of(
-                key(Kind.FROZEN_NON_API_REFERENCE, List.of(ORDER + "Outbound", PAYMENT + "Internal"), List.of()),
-                key(Kind.FROZEN_NON_API_REFERENCE, List.of(PAYMENT + "Inbound", ORDER + "Internal"), List.of())),
+        assertEquals(Set.of(frozen(ORDER + "Outbound", PAYMENT + "Internal"),
+                        frozen(PAYMENT + "Inbound", ORDER + "Internal")),
                 findings.stream().map(ExtractionReportBlockersTest::key).collect(Collectors.toSet()));
         assertEquals(2, findings.size());
     }
@@ -156,7 +161,10 @@ class ExtractionReportBlockersTest {
     }
 
     private static String prohibited(String subject, String type, String member) {
-        return key(Kind.PROHIBITED_TYPE, List.of(subject, type), List.of(member));
+        // Every seeded event type's name ends in Event; every other subject is a contract.
+        String role = subject.endsWith("Event") ? "event" : "contract";
+        return key(Kind.PROHIBITED_TYPE, evidence(role, subject, "type", type, "member", member),
+                List.of(subject, type), List.of(member));
     }
 
     @Test
@@ -309,12 +317,13 @@ class ExtractionReportBlockersTest {
         assertFalse(finding.message().contains("TL0026"));
     }
 
-    private static Set<String> sharedKeys(Path host) {
+    private static Set<String> sharedKeys() {
         Set<String> expected = new HashSet<>();
         for (var entry : Map.of("SharedEntity", "shared_orders", "NamedEntity", "named_orders",
                 "DefaultEntity", "DefaultEntity").entrySet()) {
-            expected.add(key(Kind.SHARED_TABLE, List.of(ORDER + entry.getKey(), PAYMENT + entry.getKey()),
-                    List.of(entry.getValue())));
+            expected.add(key(Kind.SHARED_TABLE, evidence("table", entry.getValue(), "entity",
+                    ORDER + entry.getKey(), "other-entity", PAYMENT + entry.getKey()),
+                    List.of(ORDER + entry.getKey(), PAYMENT + entry.getKey()), List.of(entry.getValue())));
         }
         for (var entry : Map.of("V1__shared.sql", List.of("SharedEntity", "NamedEntity"),
                 "changelog.xml", List.of("DefaultEntity"), "changelog.yaml", List.of("NamedEntity"),
@@ -322,8 +331,9 @@ class ExtractionReportBlockersTest {
             for (String entity : entry.getValue()) {
                 String table = Map.of("SharedEntity", "shared_orders", "NamedEntity", "named_orders",
                         "DefaultEntity", "DefaultEntity").get(entity);
-                expected.add(key(Kind.SHARED_TABLE, List.of(ORDER + entity),
-                        List.of(table, host + "!/db/shared/" + entry.getKey())));
+                String migration = "db/shared/" + entry.getKey();
+                expected.add(key(Kind.SHARED_TABLE, evidence("table", table, "entity", ORDER + entity,
+                        "migration", migration), List.of(ORDER + entity), List.of(table, migration)));
             }
         }
         return expected;
@@ -334,22 +344,24 @@ class ExtractionReportBlockersTest {
             throws IOException {
         Path host = fixture();
         var findings = kind(analyze(host), Kind.SHARED_TABLE);
-        assertEquals(sharedKeys(host), findings.stream().map(ExtractionReportBlockersTest::key)
+        assertEquals(sharedKeys(), findings.stream().map(ExtractionReportBlockersTest::key)
                 .collect(Collectors.toSet()));
-        assertEquals(sharedKeys(host).size(), findings.size());
+        assertEquals(sharedKeys().size(), findings.size());
     }
 
     @Test
     void ac_rep_19_full_blocker_set_equals_seeded_evidence_in_directory_and_jar() throws IOException {
         Path host = fixture();
         Set<String> expected = new HashSet<>(prohibitedKeys());
-        expected.addAll(sharedKeys(host));
-        expected.add(key(Kind.FROZEN_NON_API_REFERENCE, List.of(ORDER + "Outbound", PAYMENT + "Internal"), List.of()));
-        expected.add(key(Kind.FROZEN_NON_API_REFERENCE, List.of(PAYMENT + "Inbound", ORDER + "Internal"), List.of()));
+        expected.addAll(sharedKeys());
+        expected.add(frozen(ORDER + "Outbound", PAYMENT + "Internal"));
+        expected.add(frozen(PAYMENT + "Inbound", ORDER + "Internal"));
         for (var entry : Map.of("MissingExchange", "missing", "NonHandler", "unserved", "Both", "missingBoth")
                 .entrySet()) {
-            expected.add(key(Kind.UNROUTABLE_CONTRACT, List.of(ORDER_API + entry.getKey()),
-                    List.of(ORDER_API + entry.getKey() + "#" + entry.getValue() + "()Ljava/lang/String;")));
+            String contract = ORDER_API + entry.getKey();
+            String member = contract + "#" + entry.getValue() + "()Ljava/lang/String;";
+            expected.add(key(Kind.UNROUTABLE_CONTRACT, evidence("contract", contract, "member", member),
+                    List.of(contract), List.of(member)));
         }
         List<Finding> all = analyze(host);
         List<Finding> findings = all.stream().filter(finding -> finding.severity() == Severity.BLOCKER).toList();
@@ -382,14 +394,41 @@ class ExtractionReportBlockersTest {
                 out.closeEntry();
             }
         }
-        List<Finding> packagedAll = analyze(jar);
-        List<Finding> packaged = packagedAll.stream()
-                .filter(finding -> finding.severity() == Severity.BLOCKER).toList();
-        assertEquals(all.size(), packagedAll.size());
-        assertEquals(kind(all, Kind.REMOTE_CALL_SITE), kind(packagedAll, Kind.REMOTE_CALL_SITE));
-        assertEquals(findings.size(), packaged.size());
-        assertEquals(expected.stream().map(value -> value.replace(host + "!/", jar + "!/"))
-                        .collect(Collectors.toSet()),
-                packaged.stream().map(ExtractionReportBlockersTest::key).collect(Collectors.toSet()));
+        // No host path reaches a finding, so a packaged host yields the identical report.
+        assertEquals(all, analyze(jar));
+        String json = ReportWriters.json(ExtractionReport.analyze(List.of(host), "order",
+                ExtractionReport.Options.defaults()));
+        assertEquals(json, ReportWriters.json(ExtractionReport.analyze(List.of(jar), "order",
+                ExtractionReport.Options.defaults())));
+        assertFalse(json.contains(temp.toString()), "report output names a local path");
+    }
+
+    @Test
+    void ac_rep_17_blocker_evidence_roles_and_frozen_direction_survive_into_json_and_markdown() throws IOException {
+        ExtractionReport report = ExtractionReport.analyze(List.of(fixture()), "order",
+                ExtractionReport.Options.defaults());
+        Map<String, Object> json = ExtractionReportWritersTest.parseJson(ReportWriters.json(report));
+        assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
+                json.get("findings"));
+        assertEquals(json, ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
+        Map<Kind, Set<List<String>>> keys = new java.util.EnumMap<>(Kind.class);
+        for (int i = 0; i < report.findings().size(); i++) {
+            keys.computeIfAbsent(report.findings().get(i).kind(), kind -> new HashSet<>())
+                    .add(List.copyOf(ExtractionReportWritersTest.evidence(json, i).keySet()));
+        }
+        assertEquals(Set.of(List.of("from", "to")), keys.get(Kind.FROZEN_NON_API_REFERENCE));
+        assertEquals(Set.of(List.of("contract", "type", "member"), List.of("event", "type", "member")),
+                keys.get(Kind.PROHIBITED_TYPE));
+        assertEquals(Set.of(List.of("contract", "member")), keys.get(Kind.UNROUTABLE_CONTRACT));
+        assertEquals(Set.of(List.of("table", "entity", "other-entity"), List.of("table", "entity", "migration")),
+                keys.get(Kind.SHARED_TABLE));
+        Set<Map<String, Object>> frozen = new HashSet<>();
+        for (int i = 0; i < report.findings().size(); i++) {
+            if (report.findings().get(i).kind() == Kind.FROZEN_NON_API_REFERENCE) {
+                frozen.add(ExtractionReportWritersTest.evidence(json, i));
+            }
+        }
+        assertEquals(Set.of(Map.of("from", ORDER + "Outbound", "to", PAYMENT + "Internal"),
+                Map.of("from", PAYMENT + "Inbound", "to", ORDER + "Internal")), frozen);
     }
 }

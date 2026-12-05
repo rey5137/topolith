@@ -31,6 +31,10 @@ class ToolingLayeringTest {
             BASE + ".core..", BASE + ".annotation..", BASE + ".contract..", BASE + ".spring..",
             BASE + ".events..", BASE + ".processor..")
             .should().dependOnClassesThat().resideInAPackage(BASE + ".tooling..");
+    // D-220: tooling.internal is shared only between the tooling and Maven plugin artifacts.
+    private static final ArchRule TOOLING_INTERNAL_ONLY_FROM_TOOLING_AND_PLUGIN = noClasses().that()
+            .resideOutsideOfPackages(BASE + ".tooling..", BASE + ".maven..")
+            .should().dependOnClassesThat().resideInAPackage(BASE + ".tooling.internal..");
 
     @TempDir Path temp;
 
@@ -100,12 +104,38 @@ class ToolingLayeringTest {
         assertTrue(imported.isEmpty(), "Runtime scan must exclude test bytecode");
     }
 
+    @Test
+    void tooling_internal_is_used_only_from_tooling_and_maven_plugin() throws Exception {
+        var importer = new ClassFileImporter().withImportOption(new ImportOption.DoNotIncludeTests());
+        for (String module : List.of("core", "spring-boot", "events", "spring-cloud", "processor", "spring-test",
+                "tooling")) {
+            Path classes = root().resolve("topolith-" + module + "/target/classes");
+            assertTrue(Files.isDirectory(classes), "Missing compiled module: " + module);
+            TOOLING_INTERNAL_ONLY_FROM_TOOLING_AND_PLUGIN.allowEmptyShould(true).check(importer.importPath(classes));
+        }
+        for (String pkg : List.of("core", "spring.boot", "spring.test", "toolingx", "example")) {
+            Path fixture = fixture(pkg, "BadInternalUse", "tooling/internal/BytecodeIndex");
+            var result = TOOLING_INTERNAL_ONLY_FROM_TOOLING_AND_PLUGIN.evaluate(
+                    new ClassFileImporter().importPath(fixture));
+            assertTrue(result.hasViolation(), "Rule failed to reject " + pkg);
+            assertTrue(result.getFailureReport().toString().contains("tooling.internal.BytecodeIndex"));
+        }
+        for (String pkg : List.of("maven", "tooling", "tooling.internal")) {
+            TOOLING_INTERNAL_ONLY_FROM_TOOLING_AND_PLUGIN.allowEmptyShould(true).check(new ClassFileImporter()
+                    .importPath(fixture(pkg, "AllowedInternalUse", "tooling/internal/BytecodeIndex")));
+        }
+    }
+
     private Path fixture(String pkg, String name) throws Exception {
+        return fixture(pkg, name, "tooling/ExtractionReport");
+    }
+
+    private Path fixture(String pkg, String name, String toolingType) throws Exception {
         ClassWriter writer = new ClassWriter(0);
         String internal = (BASE + "." + pkg + "." + name).replace('.', '/');
         writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, internal, null, "java/lang/Object", null);
         writer.visitField(Opcodes.ACC_PRIVATE, "report", "L" + BASE.replace('.', '/')
-                + "/tooling/ExtractionReport;", null, null).visitEnd();
+                + "/" + toolingType + ";", null, null).visitEnd();
         writer.visitEnd();
         Path path = temp.resolve(name + pkg + ".class");
         Files.write(path, writer.toByteArray());

@@ -2,7 +2,7 @@ package io.github.rey5137.topolith.tooling;
 
 import io.github.rey5137.topolith.core.Incubating;
 
-/** Deterministic report-version 1 renderings; the caller chooses where to write them. */
+/** Deterministic report-version 1 renderings (R-REP-01, D-223); the caller chooses where to write them. */
 @Incubating
 public final class ReportWriters {
     private ReportWriters() { }
@@ -28,6 +28,7 @@ public final class ReportWriters {
             }
             out.append("#### ").append(finding.kind()).append("\n\n| Field | Value |\n| --- | --- |\n");
             row(out, "severity", finding.severity().name());
+            finding.evidence().forEach((key, value) -> row(out, "evidence." + key, value));
             for (String name : finding.classes()) row(out, "class", name);
             for (String member : finding.members()) row(out, "member", member);
             row(out, "message", finding.message());
@@ -76,6 +77,13 @@ public final class ReportWriters {
             var finding = report.findings().get(i);
             out.append("{\"kind\": ").append(jsonString(finding.kind().name()));
             out.append(", \"severity\": ").append(jsonString(finding.severity().name()));
+            out.append(", \"evidence\": {");
+            int entry = 0;
+            for (var role : finding.evidence().entrySet()) {
+                if (entry++ > 0) out.append(", ");
+                out.append(jsonString(role.getKey())).append(": ").append(jsonString(role.getValue()));
+            }
+            out.append('}');
             out.append(", \"classes\": ").append(jsonStrings(finding.classes()));
             out.append(", \"members\": ").append(jsonStrings(finding.members()));
             out.append(", \"message\": ").append(jsonString(finding.message()));

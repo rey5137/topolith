@@ -236,90 +236,290 @@ asserts on TL0015 or TL0023 calls it before asserting (D-118). Implements INV-4 
 
 ### R-TEST-07 — Call recorder
 
-`topolith-spring-test` supplies an `ObservationHandler` for `topolith.module.call` (R-EXT-11), enabled by
-`topolith.test.record-calls=true` in the test context's `Environment`. The property defaults to `false`: off registers
-no recorder handler, retains no recording state and creates, changes or deletes no file or directory. Recording is
-test-only and requires an `ObservationRegistry` and enabled module-call observations; it does not override a host's
-observation predicate. With no observations there are no call rows. Implements INV-2, D-213 and D-226 through D-227.
+`topolith-spring-test` supplies a context-wide `ObservationHandler` for `topolith.module.call` (R-EXT-11), enabled
+by `topolith.test.record-calls=true` in the test context's `Environment`, default `false`. Off registers no recorder,
+accessor, executor adapter, HTTP filter/customizer, reactive bridge or audit state and touches no recording files or
+directories, including old evidence. Implements INV-2, INV-4, INV-6, INV-7 and D-226 through D-235; RFC 0005 Amendment 1
+is accepted (2026-12-06, owner).
 
-**Modes (D-226).** Record internal calls only. Skip a call when its callee or its caller module runs `loopback`,
-`external` or `none`; `_host` is an eligible caller. Also skip a call with such a module-call ancestor. A skipped call
-contributes no row, count, root maximum or nested chain, with or without Micrometer Tracing. Do not join separate
-HTTP-thread chains or infer a missing parent. An eligible internal chain with no module-call ancestor is a root of
-its own; it is not evidence about calls beyond that chain. To measure the complete monolith graph, run the test with
-its participating modules internal. A `none` module has no recorder entry as either caller or callee (INV-2).
+**Activation (D-232, D-235).** Recording requires a usable, non-no-op `ObservationRegistry`, enabled module-call
+observations and the recording/session infrastructure. Missing requirements or explicitly disabling these
+observations fails setup with TL0084. Host observation predicates remain authoritative: the coverage is of enabled
+eligible observation starts, not calls suppressed upstream. Without `spring-tx`, transaction counts are zero without
+loading its classes. Use `io.micrometer:context-propagation` as a direct dependency of `topolith-spring-test` when its
+adapters require it. Servlet, reactive, Boot-client and broker adapters each have a class-presence guard; an unused
+optional integration's absence is safe and appears in capabilities. Do not scan module implementations, instantiate
+dormant beans or create scheduler/listener infrastructure to install recording. Non-internal implementations remain
+inactive; their existing external clients are unchanged (INV-2, INV-7).
 
-**Definitions.** At observation start, follow `Observation.Context#getParentObservation` through all ancestors,
-including intervening observations with other names. The root call is the outermost `topolith.module.call` in that
-chain, or the starting observation itself when it has no module-call ancestor. Each separate outermost call is a
-separate root, even within the same test. A nested bounce-back call is one whose callee equals a module-call
-ancestor's caller. Its chain starts with that ancestor's caller, follows the ancestor and intervening module-call
-callees and ends with the starting call's callee. Record one chain for each matching ancestor, aggregating identical
-chains by count; an unrelated sibling or a later root never supplies an ancestor. In-transaction means
-`TransactionSynchronizationManager.isActualTransactionActive()` at observation start, before R-EXT-07 suspends the
-caller transaction: exactly the condition of D-2's `topolith.contract.calls.in.transaction` counter. Read it directly;
-`ModuleCallContext` has no transaction key (spike 2). Without `spring-tx` on the context's class path the count is 0
-(AC-TEST-35). Count starts, including calls that later throw.
+**Eligibility and definitions (D-226, D-230).** Record every enabled eligible start in the owning context, whatever
+thread starts it, including calls that later throw. Skip a call whose caller or callee runs `loopback`, `external` or
+`none` (`_host` may call an internal module), and its observable module-call descendants. Such calls contribute no
+recorded row, audit eligible-start count, root maximum or nested chain, with or without tracing. A test invocation
+header does not restore loopback ancestry; D-226's exclusion remains.
 
-**File and identity (D-227).** Write UTF-8 JSONL to `target/topolith/calls/<test class>.jsonl`, where `<test class>`
-is the concrete test class's binary name, including its package. A test identity is `<test class>#<method name>`;
-parameterized and repeated invocations of that method aggregate under that identity for this class run. Observe
-only the per-test lifecycle, including its per-method setup and teardown, never context startup or class fixtures.
-Each line is one object per test and `(caller, callee, contract, method)` tuple, with these keys in this order:
+At start, follow `Observation.Context#getParentObservation` through all ancestors, skipping other observation names,
+and combine it with explicitly captured immutable recorder ancestry without duplicating ancestors. The root is the
+outermost module call in that proven chain, or this eligible start if no module-call ancestor exists. A propagated
+continuation keeps that root even after its production observation stops; do not reopen it. A claimed ancestor that
+cannot be recovered is a linkage gap, not permission to invent a root. Invocation identity alone establishes no
+parent and separate HTTP chains remain independent. A bounce-back's callee equals a proven ancestor's caller; its
+chain starts at that caller, follows intervening module-call callees and ends at the current callee. Record each
+matching ancestor, aggregating identical chains; siblings and later independent roots never supply ancestry.
 
-| Key | Value |
+In-transaction means `TransactionSynchronizationManager.isActualTransactionActive()` at observation start before
+R-EXT-07 suspends the caller transaction, matching D-2's counter. `ModuleCallContext` has no transaction key. Count
+starts exactly once even when the handler is discovered twice.
+
+**Invocation ownership (D-230).** Each invocation gets a unique opaque identity, including repeated/parameterized
+executions of one public name. Resolve its owner only from an explicit context-bound invocation token, a captured
+recorder ancestor or a declared exclusive-context session. Conflicting sources are an audit failure; never select
+one silently. Zero, one or many active tests establishes no owner. Public identity remains the concrete binary test
+class plus `#` and method name; repeated invocations aggregate only under that public name in the current run.
+Internal identities isolate concurrent invocations and are never persisted as transport tokens.
+
+An opt-in exclusive-context session binds a fresh context permanently to one invocation, rejects reuse or a second
+owner, and labels attribution `exclusive-context` rather than `causal`. Late calls retain that original owner.
+External inputs must be isolated by the test. Ownership of opaque context activity neither proves causality nor
+invents a root or parent. Independent owned contexts may run concurrently.
+
+**Propagation (D-235).** A private context registry/snapshot factory captures only recorder identity and immutable
+ancestry, never the global accessor registry, transaction, security, tenant or MDC state. Restore within bounded
+execution scopes and clear them on completion, error and cancellation. Do not enable global automatic propagation
+or change production observation parents, results, exceptions, delivery, rollback or transaction suspension (INV-6).
+
+- Managed `TestRestTemplate`, `WebTestClient` and `MockMvc` capture identity per request, not at cached-client
+  construction. Send `X-Topolith-Test-Recording` only to the test host; MockMvc may use a request attribute. The
+  test-server filter validates context-bound short-lived opaque tokens, consumes the header before application
+  handling, supports asynchronous servlet dispatch and clears scope on completion/error. Topolith's own outbound
+  clients strip it and never forward it, including redirects to another destination. Unmanaged clients require an
+  explicit adapter. The header contains no credentials, payload, trace id or parent link.
+- Decorate supported Spring executors at submission, composing existing decorators, including the executor actually
+  selected by `@Async`. A privately constructed `AsyncConfigurer` executor needs the explicit adapter. Offer captured
+  task/function wrappers or an explicit executor for `CompletableFuture`; raw common-pool work is still captured and
+  audited when it starts an eligible observation, never silently assumed autonomous.
+- Supported in-process asynchronous and after-commit listeners capture at submission, preserving their delivery,
+  rollback and listener-transaction behavior. Broker delivery needs an explicit test correlation adapter or consumer
+  scope. Autonomous scheduled ticks carry no test from task registration; test-controlled scheduled work may use an
+  explicit scope. Positively identified autonomous work remains visible without a guessed owner.
+- WebFlux carries identity and ancestry in Reactor Context through deferred subscription and scheduler hops, restoring
+  only recorder state around execution, including cleanup on cancellation and error. A servlet ThreadLocal alone is
+  insufficient; unrelated accessors and global propagation settings remain unchanged.
+
+**Audit and failure partition (D-231, D-232).** Every eligible start belongs exactly once to `attributed`,
+`unattributed`, `late` or `fixture`. `autonomous` is a subset of `unattributed`, never an additional start.
+`eligible-starts = attributed + unattributed + late + fixture`; `linkage-gaps` counts starts lacking claimed ancestry
+and `outstanding` counts tracked work, separately. `unlinked-attributed` is the subset of attributed starts with
+missing claimed ancestry; these remain audit-only and never emit a call row. Identified startup/class-fixture work
+is `fixture`; zero active methods alone is not identification. Autonomous scheduler ticks and broker deliveries without
+test correlation are
+counted without failing only when positively identified. A token for a finished invocation produces `late` against
+its original public name, excluded from per-test findings; it does not by itself fail. Record tuple counts and
+category/reason codes for all gaps, with the original public test name when known. Unassigned starts lacking a class
+owner live in the manifest's context audit, never in an arbitrary active class's file; known-owner starts, including
+late starts, live in that class's audit. Aggregate these disjoint audits exactly once at run level.
+
+TL0084 fails verification for an unknown/invalid token, conflicting ownership, an unattributed start not positively
+identified as autonomous/fixture work, a missing parent claimed as linked, missing required infrastructure, or
+tracked work outstanding at the deadline. Known late work fails only if it also exposes such a failure, including
+outstanding tracked work or conflicting/invalid ownership. Persist the diagnostics before failing the test lifecycle;
+never throw a recording-verification failure into the observed business call. Malformed/unreadable evidence is
+TL0083 at report ingestion; valid but incomplete evidence is TL0084 under both report fail-on settings.
+
+**Output and run coordination (D-234).** `topolith.test.record-calls.directory` names the root. Maven's per-project
+`topolith:prepare-recording` goal, bound to `initialize`, generates a fresh opaque run id, creates the run claim and
+sets project properties `topolith.test.record-calls.run-id` and `topolith.test.record-calls.directory`. It never
+requires an adopter-supplied id and rejects a Maven run-id override. The directory is normalized and absolute,
+defaulting to `${project.build.directory}/topolith/calls`; an explicit Maven directory override must be absolute
+or setup fails TL0084, avoiding Surefire/Failsafe user-property precedence changing the resolved location. A repeated
+prepare in that project/session reuses its claim; a new Maven session gets a fresh id. Project
+properties isolate reactor projects. Surefire/Failsafe must pass these properties in `systemPropertyVariables`, as
+shown by RFC 0005 Amendment 1's fixed configuration. With those executions/wiring installed,
+`-Dtopolith.test.record-calls=true` is the only adopter setting; custom build and test working directories cannot
+split writer and reader locations. The report in the same Maven session reads those project properties.
+
+Non-Maven/IDE launchers accept explicit run-id/directory properties. If no id is supplied the launcher coordinator
+generates one per launcher session, creates the claim before tests and announces the id and directory. Its default
+root is `target/topolith/calls` relative to that launcher's JVM working directory. Multiple JVMs share one
+coordinator's id and absolute root. A later report must explicitly name both; it never guesses from disk. A standalone
+Maven report can read such a finalized run using those explicit properties without invoking prepare.
+
+**V2 files (D-231, amending D-227).** Write UTF-8 JSONL with a final newline under
+`<root>/runs/<run-id>/<concrete binary test class>.jsonl`. Each class file has one first `header`, zero or more sorted
+`call` objects and exactly one last `audit` object; an enabled zero-call class still writes header and audit. The
+mandatory header is deliberately invalid as a v1 row so older strict readers reject v2 visibly.
+
+| Object | Required keys in order and values |
 | --- | --- |
-| `test` | Test identity above. |
+| `header` | `type: "header"`, `format-version: 2`, `run-id` (opaque string), `test-class` (binary filename stem). |
+| `call` | `type: "call"`, v1 keys below in order; only attributed starts with proven roots. |
+| `audit` | `type: "audit"`, `run-id`, `status`, `policy`, `capabilities`, the counters below, `reasons`. |
+
+Audit `status` is `open`, `complete` or `failed`. `policy` is `causal`, `exclusive-context` or `mixed` for an aggregate;
+the manifest retains each context's constituent policy. `capabilities` is an object of integration names to booleans:
+`http-servlet`, `http-reactive`, `test-rest-template`, `web-test-client`, `mock-mvc`, `spring-executor`,
+`completable-future`, `scheduled`, `in-process-listener`, `broker`, `reactor`, `exclusive-context`. False means that
+adapter is unavailable, not that an observed start may be discarded. Counters are non-negative integers:
+`eligible-starts`, `attributed`, `unattributed`, `late`, `fixture`, `autonomous`, `linkage-gaps`, `outstanding`,
+`unlinked-attributed` (at most both `attributed` and `linkage-gaps`).
+`reasons` is a sorted array of objects with `category`, `code`, positive `count`, optional `tuple` (caller, callee,
+contract, method strings) and optional `test` (original public name); no unknown test is fabricated. Categories are
+`unattributed`, `late`, `fixture`, `linkage-gap`, `outstanding`, `infrastructure`. Codes are `missing-token`,
+`invalid-token`, `conflicting-owner`, `finished-invocation`, `startup`, `class-fixture`, `autonomous-scheduled`,
+`autonomous-broker`, `missing-parent`, `deadline`, `missing-infrastructure`, `invalid-configuration`,
+`participant-incomplete`, `publication-failed`, `run-mismatch`. Sort by category, code, tuple, test; combine identical
+entries. Reasons may describe overlapping failures; only the partition counters reconcile eligible starts.
+
+| Call key | Value |
+| --- | --- |
+| `test` | Public identity above; the class matches the header and filename. |
 | `caller` | `caller.module` module id, or `_host`. |
 | `callee` | `module.id` module id. |
-| `contract` | `contract`, the fully qualified contract name. |
-| `method` | `method`, the simple method name; overloads aggregate together, as in D-87. |
-| `count` | Positive integer: observation starts for this test and tuple. |
-| `largest-per-root` | Positive integer: maximum starts for this tuple in any one root. |
-| `in-transaction` | Integer from zero through `count`: starts meeting the condition above. |
-| `roots` | Array of objects with `root` (test-local non-negative integer) and `count` (positive integer). |
-| `nested` | Array of objects with `chain` (ordered module-id string array) and `count` (positive integer). |
+| `contract` | Fully qualified `contract` name. |
+| `method` | Simple `method` name, matching D-87; overloads share counts. |
+| `count` | Positive integer: starts for this test and tuple. |
+| `largest-per-root` | Positive integer: maximum starts for this tuple in one root. |
+| `in-transaction` | Integer from zero through `count`, as defined above. |
+| `roots` | Array of objects: `root` (test-local non-negative integer), `count` (positive integer). |
+| `nested` | Array of objects: `chain` (ordered module-id string array), `count` (positive integer). |
 
-Allocate each root a distinct ordinal within the test identity, shared by all its descendant rows and never reused
-by another invocation of that test in this class run. `roots` gives this tuple's starts in each root: one entry per
-root, sorted by ordinal; their sum equals `count` and their maximum equals `largest-per-root`. These counts let
-R-REP-03 sum the same contract method across callers within a root, after selecting boundary-crossing tuples,
-without adding independent roots or attributing another caller's maximum to this caller. Root ordinals are local
-references, not tracing identifiers. A `nested` entry's chain has at least three module ids, begins and ends with the
-row's callee, and its penultimate module is the row's caller; its count is at most the row's count. No bounce-back
-means `nested: []`. Sort rows by
-`(test, caller, callee, contract, method)` and nested entries lexicographically by chain. Do not record arguments,
-results, exception messages, tenant or authentication values, trace ids or timestamps.
+Allocate distinct root ordinals within each public name, never reused by another invocation of that name in the run;
+all proven descendants share the ordinal. Sort `roots` by ordinal, one entry per root; their sum is `count` and their
+maximum is `largest-per-root`. This lets R-REP-03 combine callers within one root without summing independent roots.
+A `nested` chain has at least three ids, begins and ends with the row's callee and has its caller penultimate; each
+chain's count is at most `count`. No bounce-back means `nested: []`. Sort calls by
+`(test, caller, callee, contract, method)` and chains lexicographically. No arguments, results, exception messages,
+tenant/authentication values, transport tokens, trace ids or timestamps appear in evidence.
 
-**Lifecycle (D-227).** An enabled class run invalidates its previous file before collecting calls, including when
-Spring reuses a cached context. After each test invocation, publish the class run's accumulated rows by replacing
-the file atomically; a repeated class run replaces evidence rather than doubling counts. Publish calls from a
-failed test too. Release per-invocation state after publishing and all class state at class completion; distinct
-classes and concurrently running tests must not receive each other's calls. Remove temporary files on success and
-failure, and remove an interrupted earlier write's temporary file when the same class next starts. An output I/O
-failure fails the test with `IllegalStateException` naming the file; it must not leave a partially written JSONL file
-as current evidence. With no eligible calls the enabled class file is empty. A recording describes only tests that
-ran and observations that were enabled, never proof that unrecorded code makes no calls.
+The run directory also contains immutable `claim.json` (`format-version: 2`, `run-id`) and atomic `manifest.json`:
+`format-version: 2`, `run-id`, `status`, `coverage-scope` (`maven-executions` or `launcher-session`),
+`expected-classes` (sorted unique concrete binary class names for Maven, otherwise `null`),
+`files` (sorted unique class filenames), `participants` (sorted objects with opaque `id`, `status`, `files`) and
+`contexts` (sorted objects with opaque `id`, `policy`, `capabilities`, `audit`).
+The coordinator alone owns the claim and registers participants before their first test. Context `audit` objects use
+the audit vocabulary above for starts without a known class; even zero-count contexts retain policy/capabilities.
+Participant `files` lists its class outputs; their union is the manifest's `files`. Status values are `open`,
+`complete`, `failed`. Class audits' `attributed` equals their call-count sum plus `unlinked-attributed`. Run totals
+sum the disjoint class and context audits. No registered participants is missing infrastructure, never successful empty
+coverage. Registration alone is not Maven's expected inventory: finalization independently reconciles the execution
+reports below. Control/lock files are not call inputs; unexpected class JSONL files, incomplete participants,
+foreign ids or absent listed files
+prevent finalization/ingestion. Never combine legacy flat files or another run with a v2 manifest.
+
+**Lifecycle and publication (D-233).** The Spring listener opens/closes each invocation around per-method setup,
+execution and teardown; retain failed tests' starts. Positively identified startup/class fixtures are audit-only.
+Publish the class's accumulated rows and audit atomically after each invocation, keeping status open until
+verification; cached contexts never exchange identities or retain previous-run counts. `afterTestClass` verifies
+its tracked work with a default five-second deadline. `topolith.test.record-calls.verification-timeout-ms` is a
+positive integer, default `5000`; invalid values fail setup with TL0084. On timeout persist outstanding counts and
+fail with TL0084. Never turn unfinished work into complete coverage by increasing or expiring the deadline.
+
+A JUnit Platform launcher-session integration starts before participating classes, registers the participant and
+performs final verification/completion at session close; late starts after class close still update the original
+class audit through this boundary. A Maven build-level coordinator's `topolith:finalize-recording` goal, bound to
+`verify`, seals registration after all participating test JVMs exit. Its independent expected inventory is the set
+of test classes actually run by this build's recording Surefire/Failsafe executions, read from those executions'
+own `TEST-*.xml` files in their configured reports directories, written by each fork independently of Topolith.
+Use current-execution reports only; stale reports are not an inventory. If a reports directory is unavailable,
+its reports cannot be read or current-build ownership
+cannot be established, fail TL0084 rather than sealing from self-registration alone.
+
+Publish `complete` only when every inventory class has this run's v2 class file with a verified audit, every
+registered participant completed and the executions' results show no fork crash or timeout, even if failures are
+ignored. A missing class file, a file outside the inventory, an incomplete participant, a fork crash/timeout or
+unavailable execution results leaves the manifest `failed` with TL0084. This detects fork B never registering even
+when fork A registers and completes: B's independent execution report still requires B's class file. Missing
+launcher integration, interruption or failed class/session verification cannot yield complete evidence either.
+
+Non-Maven/IDE launchers finalize at launcher-session close without an independent execution inventory; their manifest
+uses `coverage-scope: "launcher-session"` and `expected-classes: null`. Both report formats show that scope alongside
+`coverage: "verified"` for a completed window, explicitly limited to that launcher session's participating tests,
+without claiming Maven execution-inventory reconciliation. Maven uses `coverage-scope: "maven-executions"`.
+Report ingestion validates completion, scope and inventory/file membership; it cannot substitute for test-time
+verification. A `test`-only Maven lifecycle must invoke finalize explicitly after
+tests and before the report; `mvn verify topolith:report` runs it through the fixed lifecycle wiring. Repeating
+finalize returns the established result without republishing/count inflation; no participant may join a sealed run.
+
+Keep minimal closed-invocation ownership until session finalization to diagnose late work, then release recorder
+state; detach adapters/clear scopes without modifying unrelated host state. Publication failure fails the test with
+`IllegalStateException` naming the file and leaves the run incomplete. Duplicate class writers coordinate through
+the coordinator or fail; never overwrite another writer's rows. Atomic replacement leaves no partially written file
+as current evidence. Clean temporaries on success/failure; after a crash scavenge abandoned temporary writes only
+once their owner has stopped, never bless the interrupted run. Old completed runs remain until explicit cleanup.
+Recording promises coverage through finalization, not arbitrary later work; tests must join required work within
+that window. Reruns use fresh ids, so deleted, renamed or unselected classes and recording-off leftovers cannot be
+mistaken for current evidence. Legacy v1 coverage is unknown (R-REP-03).
 
 - AC-TEST-31 (M13.2): With the property absent or `false`, a contract call registers no recorder, retains no state
-  and creates no output; an existing calls file remains unchanged.
-- AC-TEST-32 (M13.2): An enabled test writes the exact path, keys, types and ordering above, one row per tuple;
-  overloads and repeated or parameterized invocations aggregate as specified, separate concrete classes do not, and
-  recorded content contains none of the excluded values. Disabled observations or no registry produce no call rows.
-- AC-TEST-33 (M13.2): Eleven calls to one tuple in a root give maximum eleven; another root with ten does not raise
-  it to twenty-one. Calls split across caller modules share a root ordinal, including through intervening non-module
-  observations, with per-tuple counts whose root sum is eleven. Root ordinals remain distinct across invocations.
-- AC-TEST-34 (M13.2): Direct and multi-hop bounce-backs produce the specified chains and occurrence counts for
-  every matching ancestor; an ordinary nested call, sibling and later independent root produce no bounce-back.
-- AC-TEST-35 (M13.2): An outer call started in a transaction increments `in-transaction`, one outside does not,
-  and a provider's callback outside its own transaction does not inherit the suspended caller transaction. A call
-  that throws still increments its counts.
-- AC-TEST-36 (M13.2): A `none` module contributes no recorder row as caller or callee while an internal peer records.
-- AC-TEST-37 (M13.2): Calls involving loopback or external modules and their observable descendants are skipped,
-  with and without tracing; an independent eligible internal chain still records. No HTTP-server root is joined to
-  the client root and no skipped call contributes to a maximum or nested chain.
-- AC-TEST-38 (M13.2): Context startup and class fixtures are excluded; per-method setup and teardown are included.
-  Cached contexts, concurrent tests and distinct classes do not share counts; rerunning the same class replaces its
-  old evidence, and a failed test's starts are published. Per-invocation and class state is released as specified.
-- AC-TEST-39 (M13.2): Output failure fails the test naming its file, leaves no partial current file or temporary
-  file, and a later class run removes an interrupted write's temporary file before publishing fresh evidence.
+  and creates no output; existing recording files remain unchanged. All new integrations obey AC-TEST-47.
+- AC-TEST-32 (M13.2, amended M13.5): An enabled test writes the exact v2 path, header/call/audit keys, types and
+  ordering; repeated/parameterized invocations and overloads aggregate as specified, concrete classes do not, and
+  excluded private values are absent. A missing/no-op registry or explicitly disabled module observations fails
+  setup with TL0084; host predicates remain authoritative and their scope is declared.
+- AC-TEST-33 (M13.2, amended M13.5): Eleven starts in one root have maximum eleven, another root with ten does not
+  make twenty-one. Cross-caller and intervening non-module observations retain one ordinal; explicit recorder
+  continuations retain it after the production parent stops. Repeated invocations never reuse roots.
+- AC-TEST-34 (M13.2, amended M13.5): Direct/multi-hop bounce-backs record every proven ancestor chain, including
+  explicit continuations; ordinary nested calls, siblings and later roots do not. Identity without ancestry never
+  invents linkage; missing claimed parents are audited and fail TL0084.
+- AC-TEST-35 (M13.2): A call started in a transaction increments `in-transaction`, one outside does not; a provider
+  callback does not inherit its suspended caller transaction. Throwing calls still count; without `spring-tx` the
+  count is zero and no transaction classes load.
+- AC-TEST-36 (M13.2): A `none` module contributes no row as caller or callee while an internal peer records.
+- AC-TEST-37 (M13.2): Loopback/external calls and observable descendants are skipped with/without tracing; an
+  independent eligible internal chain still records. No HTTP root is joined to a client root without proven
+  ancestry; skipped calls contribute no maximum or nested chain. D-226's exclusion remains.
+- AC-TEST-38 (M13.2, amended M13.5): Identified startup/class fixtures are audit-only; method setup/teardown and
+  failed-test starts are included. Cached contexts, concurrent classes and fresh reruns isolate state and counts.
+  Late work remains with its original owner through launcher finalization; state is released at that boundary.
+- AC-TEST-39 (M13.2, amended M13.5): I/O failure names the file, fails the test and leaves no successful partial run
+  or temporary write. Interrupted output is incomplete; abandoned temporaries are cleaned only after their owner
+  stops. Concurrent class writers coordinate or fail, never overwrite, and reruns cannot ingest stale files.
+- AC-TEST-40 (M13.6): RANDOM_PORT requests through each managed client and the unmanaged-client adapter record the
+  exact originating invocation, including simultaneous requests, cached clients and async servlet dispatch.
+  Missing/invalid/conflicting tokens retain audited starts and fail as specified. Only the test host receives the
+  header; application handlers and Topolith outbound clients never receive/forward it, including redirects.
+- AC-TEST-41 (M13.7): `@Async`, executor `execute`/`submit` and wrapped CompletableFuture work capture at submission,
+  preserve ownership/ancestry and a root's eleven descendant starts after its parent stops. Existing decorators run;
+  private executors use the explicit adapter. Raw common-pool starts are retained as gaps and fail verification.
+- AC-TEST-42 (M13.7): Autonomous scheduled/broker starts are retained without a guessed owner and counted without
+  failure only when identified. Explicit scheduled/consumer scopes and correlation adapters attribute correctly;
+  in-process async/after-commit delivery, rollback and listener transactions match recording off.
+- AC-TEST-43 (M13.8): Deferred WebFlux subscription and scheduler hops preserve recorder state in Reactor Context;
+  completion/cancellation/error clears it. Unrelated accessors/global propagation settings remain unchanged.
+- AC-TEST-44 (M13.5): Overlapping methods, repeated invocations, classes and cached contexts never exchange identities
+  or roots. Two active tests cause neither loss nor guessed ownership; exactly one active test is no fallback.
+- AC-TEST-45 (M13.5): Delayed A starts during B remain late A, counted but excluded from findings. Unknown/invalid,
+  conflicting and between-method starts persist exact counts/reasons and fail TL0084 unless positively identified
+  fixture/autonomous activity; known late starts alone do not fail. Outstanding tracked work fails at the deadline.
+- AC-TEST-46 (M13.8): Independent fresh exclusive contexts capture HTTP, executor/common-pool, scheduled/listener and
+  reactive activity under declared ownership, label it non-causal, reject reuse/second ownership and preserve late
+  ownership. No opaque source acquires invented parents; tests isolate external inputs.
+- AC-TEST-47 (M13.5): Off registers no integration/state and touches no files. Missing required infrastructure fails
+  setup with exact TL0084 in `ApplicationContextRunner`; absent optional libraries load safely with capabilities
+  false. Installing adapters never activates dormant `none`/`external` beans, routes, listeners or scheduled tasks.
+  Register the TL0084 `TopolithCode` constant and catalog-count test in this slice.
+- AC-TEST-48 (M13.8): Recorder on/off preserves results, exceptions, transaction suspension, auth/MDC/tenant state and
+  production observation parents across modes; no global accessor propagation or synchronous event substitution.
+  Reuse AC-EXT-42/44/45 and AC-TEST-35 assertions, with/without tracing and optional libraries.
+- AC-TEST-49 (M13.5): Zero-call classes still publish audit; class/context totals reconcile without double counting.
+  Concurrent publication, interrupted writes, fresh reruns, foreign/reused ids, missing participants and early/failed
+  finalization cannot produce successful partial evidence. Verify at class and launcher boundaries, default 5000 ms,
+  positive configurable deadline, invalid configuration failure and timeout diagnostics persisted before TL0084.
+- AC-TEST-50 (M13.5): With the fixed plugin executions and Surefire/Failsafe property wiring, recording=true alone
+  generates a fresh Maven run id/claim and supplies the same id/absolute directory to every test JVM and the report,
+  including forks, reactor projects and custom build/test working directories. Reject Maven id overrides. Duplicate
+  prepare reuses the current session claim; a later session creates a new one; off touches nothing. Non-Maven/IDE
+  defaults generate one launcher-session id, preserve explicit properties and announce the location/id for a later
+  report, which must name them and never discover a run from disk.
+- AC-TEST-51 (M13.5): The finalize-recording goal seals only after JVM exit and successful class/launcher verification;
+  independently inventory the classes actually run from this build's recording Surefire/Failsafe `TEST-*.xml`
+  reports, including custom reports directories. Require an exact match to this run's verified v2 class files,
+  completed registered participants and execution results without fork crashes/timeouts, including ignored failures.
+  Test fork A registers/completes while fork B never registers: B's XML inventory entry without a class file fails
+  TL0084. Missing/extra class files, unavailable reports/results, missing integrations/completions, crashed/timed-out
+  forks and zero participants cannot finalize; persist a failed manifest. Stale reports cannot satisfy the current
+  execution inventory. Non-Maven/IDE completion
+  has no independent inventory and both outputs label verified coverage launcher-session only. Duplicate finalize
+  preserves its result/counts; no late participant joins. A test-only lifecycle requires explicit finalize; a
+  later/standalone report uses the named finalized run without preparing a new one. Off leaves old runs untouched.

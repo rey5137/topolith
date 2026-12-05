@@ -135,6 +135,9 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0083` | Unreadable report input | failure | Fix the named input; see [report](guide/extraction-report.md). |
+| `TL0084` | Recording coverage unavailable | failure | Fix setup or named calls; see [report][report]. |
+
+[report]: guide/extraction-report.md
 
 TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. An unreadable or malformed
 recorded file fails under either fail-on setting; fix the named `target/topolith/calls/*.jsonl` file or rerun its tests

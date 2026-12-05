@@ -43,9 +43,16 @@ The 0.2.0 milestone exits are (D-210):
   the sample's `payment` reports zero blockers, `topolith-tooling` is on no runtime module's class path, and every M12
   TL code is raised by a test.
 - M13: a fixture with a call in a loop and a bounce-back chain shows both as recorded costs naming their tests, the
-  recorder off writes nothing, and a `none` module has no recorder entry (AC-REP-24, AC-REP-25, AC-TEST-31,
-  AC-TEST-36). Recording covers internal calls only (D-226); the mode matrix and CI report consume that evidence
-  under AC-REP-30.
+  recorder off writes nothing, and a `none` module has no recorder entry (AC-REP-24, AC-REP-25, AC-TEST-31/36).
+  Every enabled eligible internal start is attributed explicitly or retained in a reconciled audit, across HTTP,
+  executors/common-pool, schedules/listeners and reactive hops; no ownership comes from active-test cardinality.
+  Missing/conflicting linkage or ownership and unfinished tracked work fail TL0084; identified fixture/autonomous
+  activity and known late starts remain visible without invented findings. Maven generates the run id and shares
+  an absolute root with test JVMs/report; launcher/coordinator finalization prevents stale or partial v2 evidence.
+  Recording-only propagation preserves host semantics, exclusive-context ownership is labelled non-causal and
+  loopback/external exclusions remain (D-226, D-230 through D-235; AC-TEST-40..51). Both outputs show audit/coverage,
+  legacy v1 says unknown, and the sample's inherited HTTP route proves its exact row/report attribution; the mode
+  matrix and CI consume the named finalized run (AC-REP-30, AC-REP-32..35).
 - M14: every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
   conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
   the file passes the drift check, and a host without the file is unchanged.

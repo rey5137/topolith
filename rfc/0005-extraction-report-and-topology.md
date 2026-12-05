@@ -1,6 +1,6 @@
 # RFC 0005 — Extraction report and topology as configuration in 0.2.0
 
-- **Status:** accepted
+- **Status:** accepted; Amendment 1 accepted (2026-12-06, owner)
 - **Affects:** R-ROAD-01, R-ROAD-02, R-BUILD-01, R-BUILD-02, R-MODE-01, R-VAL-* (the actuator's property origin);
   RFC 0001 §4.1, §9, §10; INV-2, INV-3, INV-4, INV-7, INV-9 (applied, not changed)
 - **Decisions:** the release scope and order as D-210, R-1 to R-6 as D-211 to D-214, T-1 to T-6 as D-215 to D-217
@@ -104,6 +104,220 @@ transactions, crossing events) is a cost, never a blocker.
 **R-6. Exit criterion (RFC 0001 §10).** A fixture product seeds one case of every finding kind, and the report lists
 each of them, with no other blocker. The sample's `payment`, which `hybrid` and `payment-service` already run split,
 reports zero blockers.
+
+### Amendment 1 — Recording every eligible call (M13)
+
+**Status: accepted (2026-12-06, owner).** This amends R-3, D-226 and D-227; the rest of RFC 0005 remains accepted.
+M13.4 specifies D-230 through D-235; M13.5–M13.9 implement and test the amendment. This section supersedes R-3
+where its file location, capture or lifecycle rules differ.
+
+**Motivation.** The current recorder drops eligible roots when a server or worker thread lacks the listener's
+thread-local test identity. In the sample, the inherited `POST /user/orders` test exercises a user-to-payment call
+but records no row for it; other recorded tests can make a nonempty-file check pass. Stale files from earlier runs
+also look current, and the test JVM's working directory can differ from Maven's build directory. The result must
+identify what was recorded, what was not attributable and which run owns it.
+
+**Capture and ownership.** An enabled context recorder observes every enabled eligible internal module-call start,
+including starts on threads without a test scope. It counts starts even when a call later throws. Each test invocation
+gets an opaque unique identity, including repeated invocations of the same public class and method name. A call's
+owner comes only from an explicit invocation token, an explicitly captured recorder ancestor, or a declared
+exclusive-context session. Never infer an owner from the number of active tests. Resolve and preserve invocation
+identity and immutable recorder ancestry independently; an identity does not establish a parent. Preserve a
+captured root across a thread hop without reopening a stopped production observation. Continue aggregating public
+rows by test and tuple with distinct root ordinals, transaction counts and proven bounce-back chains.
+
+Install only when recording is enabled. A private Micrometer context registry and snapshot factory carry recorder
+state alone; never capture the global registry or propagate transaction, security, tenant, MDC or other host state.
+Use `io.micrometer:context-propagation` as a direct dependency of `topolith-spring-test` if these adapters need it.
+Optional servlet, reactive, Boot client and broker integrations each have a class-presence guard. A missing optional
+integration is safe and appears in capability metadata. A missing or no-op observation registry, explicitly disabled
+module observations, or missing required recording infrastructure fails setup with TL0084. Host observation
+predicates remain authoritative: coverage is of enabled eligible observations, not calls suppressed upstream. Without
+`spring-tx`, transaction counts are zero. Do not instantiate dormant module beans or create scheduler or listener
+infrastructure: `none` and `external` implementations remain inactive (INV-2, INV-7).
+
+**Execution boundaries.** Capture identity and recorder ancestry at submission, not executor construction; compose
+existing task decorators and cover the executor selected for `@Async`. Supply explicit task/function wrappers or an
+explicit executor for `CompletableFuture`; an unwrapped common-pool call is retained and audited. Propagate supported
+in-process async and after-commit listeners at submission without changing delivery, rollback or listener transaction
+semantics. Broker delivery requires a test correlation adapter or explicit consumer scope. Autonomous scheduled ticks
+are not assigned to the test active at registration. Test-controlled scheduled work can use an explicit scope.
+WebFlux uses Reactor Context across subscription and scheduler hops, restores recorder state only around execution,
+and clears it on completion, cancellation and error. Do not enable global automatic context propagation. Results,
+exceptions, transaction suspension and production observation parentage must match recording off (INV-6).
+
+For managed `TestRestTemplate`, `WebTestClient` and `MockMvc`, install test-only adapters that capture the token per
+request, never when constructing a cached client. HTTP uses `X-Topolith-Test-Recording`; MockMvc may use a request
+attribute. A test-server filter validates the token against its context, consumes the header before application
+handling, restores recorder scope across asynchronous servlet dispatch and clears it on completion and error.
+The adapter sends it only to the test host. Topolith's own outbound clients strip it and never forward it. Tokens are
+opaque, short-lived and context-bound; invalid or conflicting tokens are audited, never accepted as an identity.
+Unmanaged clients require the explicit adapter. The header carries no credentials, payload, trace id or parent link.
+
+An opt-in **exclusive-context session** binds one fresh context permanently to one invocation, rejects a second owner
+or reuse, and labels its attribution `exclusive-context`, not causal. It can assign otherwise opaque context activity
+to that owner; it does not invent an ancestor or prove causality. Late calls retain the original owner. External inputs
+must be isolated by the test. The ordinary shared-context policy is `causal`.
+
+**Audit and failure boundary.** Partition every eligible start exactly once into attributed, unattributed, late or
+positively identified startup/class-fixture activity; separately count linkage gaps and outstanding tracked work.
+Keep tuple counts and reason codes for unassigned and late starts, plus an original public test name when known.
+Zero active tests alone does not establish fixture work or autonomous scheduling. Only positively identified
+startup/class-fixture work and autonomous scheduler ticks or broker deliveries without a test correlation are counted
+without failing. A late start whose token identifies a finished invocation is counted as late against that invocation
+and does not by itself fail; it is excluded from per-test findings. These categories remain visible in the audit.
+
+TL0084 fails recording verification for an unknown or invalid token, conflicting owners, an unattributed start not
+positively identified as autonomous or fixture activity, a missing parent for a call claimed as linked, or tracked
+work still outstanding at the verification deadline. Known late work is reported but fails when it exposes an
+outstanding tracked task or conflicting/invalid ownership. Persist diagnostics before reporting failure; never throw
+into the observed business call. In particular, an unwrapped common-pool call is not assumed autonomous merely
+because its source is unknown. Malformed or unreadable evidence remains TL0083; valid but incomplete evidence is
+TL0084 under either report `fail-on` setting.
+
+The Spring test listener opens and closes each invocation around per-method setup, execution and teardown, publishes
+diagnostics even for a failed test, and verifies the class in `afterTestClass`. It waits at most five seconds for
+tracked work by default (`topolith.test.record-calls.verification-timeout-ms=5000`, a positive integer), then records
+outstanding counts and fails the test lifecycle with TL0084. Invalid timeout configuration fails setup with TL0084;
+increasing the bound never permits unfinished work to be marked complete. The recording session's
+JUnit Platform launcher-session integration starts before test execution and finalizes after all participating test
+classes finish and publishes its participant completion; a build-level session coordinator supplies the shared run
+id and verifies all registered test-JVM participants. Maven's `finalize-recording` goal seals registration and
+uses an independent expected inventory: the classes actually run by this build's recording Surefire/Failsafe
+executions, read from their own `TEST-*.xml` files in their configured reports directories. Self-registration alone
+is insufficient. Use current-execution reports only, never stale files; unavailable reports directories,
+unreadable reports/results or unprovable current-build ownership fail TL0084. Publish `complete` only after test-JVM
+exit when every inventory class has this run's v2 file with a verified audit, all registered participants completed
+and execution results show no fork crash or timeout, including ignored failures. Missing/extra class files,
+incomplete participants and fork crashes/timeouts leave the manifest `failed` (TL0084). Fork B never registering
+is detected by B's independent class inventory even when fork A registers and completes.
+
+A non-Maven/IDE launcher coordinator seals at launcher-session close without an independent execution inventory.
+The manifest records `coverage-scope: "maven-executions"` with sorted `expected-classes` for Maven, or
+`coverage-scope: "launcher-session"` with `expected-classes: null` otherwise. Both report outputs show this scope;
+verified IDE/non-Maven coverage covers only that launcher session's participating tests, without Maven's inventory
+guarantee. Each participant registers before its first test; missing launcher integration or completion prevents
+successful sealing. A second goal execution within that Maven session returns the same result without double counts.
+Crashes, missing participants, unfinished work, failed verification and interrupted publication leave an unfinalized
+or failed manifest;
+report ingestion rejects it with TL0084. A report never substitutes for test-time verification. The boundary promises
+coverage only through finalization, not arbitrary future work; tests must join work they require within that window.
+
+**Format, run ownership and location.** Format v2 is UTF-8 JSONL. A class file retains its concrete binary class
+filename and contains a mandatory first object `{"type":"header","format-version":2,"run-id":"...",
+"test-class":"..."}`, followed by sorted `type: "call"` objects with the v1 `test`, `caller`, `callee`,
+`contract`, `method`, `count`, `largest-per-root`, `in-transaction`, `roots` and `nested` fields, followed by exactly
+one `type: "audit"` object. Call rows require an attributed start and a proven root; owned starts with missing
+claimed ancestry are audit-only. The audit contains `run-id`, `status` (`open`, `complete` or `failed`), `policy`,
+`capabilities`, `eligible-starts`, `attributed`, `unattributed`, `late`, `fixture`, `autonomous`, `linkage-gaps`,
+`outstanding`, `unlinked-attributed` and `reasons`; `autonomous` is a subset of `unattributed`, and
+attributed + unattributed + late +
+fixture equals eligible-starts. Attributed equals call-row count sum plus audit-only `unlinked-attributed`.
+Reasons carry category, reason code, count, tuple when known and original test when
+known. The audit exists even when there are no calls. V1 row ordering, count and privacy rules still apply. Tokens,
+payloads, authentication values, trace ids and timestamps never appear in evidence.
+
+`topolith.test.record-calls.directory` names the output root. In Maven, the Topolith plugin's per-project
+`prepare-recording` goal is bound to `initialize`: when recording is enabled it generates a fresh opaque run id,
+creates a create-new claim under `runs/<run-id>/`, and sets the project's `topolith.test.record-calls.run-id` and
+`topolith.test.record-calls.directory` properties. The latter is the normalized absolute
+`${project.build.directory}/topolith/calls`, or an explicitly configured absolute directory. A relative Maven
+directory override fails TL0084, avoiding Surefire/Failsafe user-property precedence reintroducing a relative path.
+Maven adopters never supply a run id; a supplied Maven run-id override fails setup rather than replacing
+the generated identity. Project properties, rather than session-wide user properties, isolate reactor projects.
+Surefire and Failsafe must reference these properties explicitly in `systemPropertyVariables`; the guide will show
+this fixed configuration (using the host's Topolith version as `topolith.version` and a project property
+`<topolith.test.record-calls>false</topolith.test.record-calls>` as the disabled default):
+
+```xml
+<plugin>
+  <groupId>io.github.rey5137</groupId>
+  <artifactId>topolith-maven-plugin</artifactId>
+  <version>${topolith.version}</version>
+  <executions>
+    <execution>
+      <id>prepare-recording</id>
+      <phase>initialize</phase>
+      <goals><goal>prepare-recording</goal></goals>
+    </execution>
+    <execution>
+      <id>finalize-recording</id>
+      <phase>verify</phase>
+      <goals><goal>finalize-recording</goal></goals>
+    </execution>
+  </executions>
+</plugin>
+```
+
+Add this configuration to both the `maven-surefire-plugin` and, when used, `maven-failsafe-plugin` declarations:
+
+```xml
+<configuration>
+  <systemPropertyVariables>
+    <topolith.test.record-calls>${topolith.test.record-calls}</topolith.test.record-calls>
+    <topolith.test.record-calls.run-id>${topolith.test.record-calls.run-id}</topolith.test.record-calls.run-id>
+    <topolith.test.record-calls.directory>${topolith.test.record-calls.directory}</topolith.test.record-calls.directory>
+  </systemPropertyVariables>
+</configuration>
+```
+
+With that wiring, `-Dtopolith.test.record-calls=true` is the only adopter setting. Run
+`mvn verify topolith:report -Dtopolith.test.record-calls=true -Dtopolith.module=payment`; the unbound report reads the
+same project properties and the already finalized run. A `test`-only lifecycle must explicitly execute
+`topolith:finalize-recording` after the tests and before the report. Preparing twice in the same project/session
+reuses its claim; a new Maven session always creates a new id. A failed or crashed process, even with test failures
+ignored, cannot be sealed as successful evidence. No launcher participants is a missing-infrastructure failure,
+not proof of a zero-call run. Off, both goals and the launcher integrations touch no recording state or files.
+
+For non-Maven and IDE execution the explicit run-id and directory properties remain available. Without an id the
+launcher coordinator generates one per launcher session and announces its id and directory; without a directory the
+root defaults to `target/topolith/calls` relative to that launcher's JVM working directory. It creates the claim
+before any participant starts. Multiple JVMs sharing a non-Maven run must obtain the same id and absolute directory
+from one coordinator. A later report invocation must name that run id and directory explicitly; a standalone Maven
+report may use the properties to read a non-Maven or earlier finalized run without executing `prepare-recording`.
+Never choose an id from files on disk or silently use the most recent run.
+
+The coordinator alone registers participants and creates the immutable `claim.json`; a reused id from another
+session fails TL0084. `manifest.json` records `format-version`, `run-id`, `status`, the exact class-file names,
+registered participant completion states and context audits for starts lacking a known owning class. Class audits
+hold starts with a known class, including late starts; context audits hold all other starts exactly once, never
+charged to an arbitrary active class. Capabilities and policy are retained per context; a class or run combining
+policies says `mixed` and retains the constituent policies. Class files and the manifest are atomically replaced
+under coordinator ownership; duplicate class writers coordinate or fail, never overwrite. Clean temporary files on
+success/failure and scavenge abandoned temporary writes only after establishing that their owner has stopped;
+an interrupted run stays incomplete. Completed older runs are left intact until the caller cleans the output root.
+The report reads only the requested run's finalized manifest and its listed files, validates all run ids and
+completion states, and rejects missing, extra or foreign class files. Old runs, old flat files and unselected tests
+cannot look current. A requested missing run fails TL0084; no requested run implies no v2 evidence. These rules
+resolve both stale evidence and the writer/reader working-directory mismatch without disk-based discovery.
+
+**Compatibility and scope.** V2's mandatory header is deliberately not a v1 row, so an old strict reader fails
+visibly instead of silently ignoring audit data. A new reader may explicitly ingest legacy v1 files, but must label
+their coverage `unknown` and never merge them as a verified v2 run. Explicit legacy selection uses
+`topolith.report.recorded-format=v1` plus the directory property; the default is v2, with no automatic fallback.
+R-TEST-07 gives the exact envelope/manifest schema, counters and bounded reason vocabulary.
+Both report outputs add equivalent audit counts,
+policy and capability information while keeping `report-version: 1` and static findings. Unattributed, late and
+unlinked activity never supplies invented test-specific chatty or bounce-back findings. As before, skipped modes,
+disabled observations and unexecuted code are unmeasured. D-226's loopback and external exclusions remain: a test
+invocation header does not recover the missing module-call parent. Tracing presence must not change the result.
+
+**Rejected alternatives.** A singleton-active-test fallback silently assigns unrelated or late work to a test;
+tracing-dependent linkage changes coverage with the classpath; HTTP adapters alone miss other execution boundaries;
+documentation alone leaves real route calls unmeasured; exclusive context ownership alone is costly and cannot prove
+parent links. Explicit propagation plus audit and an optional exclusive session addresses these limits.
+
+**Owner decisions (2026-12-06).** All four recommendations accepted, with automatic Maven run ownership:
+
+1. Accept the capture and TL0084 partition above: identified autonomous, fixture and late activity is counted without
+   failing unless it also meets an explicit failure condition.
+2. Accept shared absolute output and the launcher/coordinator boundary. Maven generates the id and claim through
+   `prepare-recording`, supplies both properties to tests and the report, and seals through `finalize-recording`;
+   no adopter-generated id is required. Non-Maven/IDE launchers generate a session id when omitted; reports name it.
+3. Accept the five-second deadline, configurable through `topolith.test.record-calls.verification-timeout-ms`;
+   incomplete work never becomes complete merely because the deadline expires.
+4. Retain D-226's loopback exclusion for M13. Reopening it needs a separate parity and recorder-parent validation;
+   the invocation header alone does not recover parent links. There are no remaining owner questions here.
 
 ### Part T — Topology as configuration
 

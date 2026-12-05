@@ -47,7 +47,7 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
         }
     }
 
-    /** moduleId is null for scripts outside db/modules/<id>/. */
+    /** moduleId is null for scripts outside {@code db/modules/<id>/}. */
     public record Migration(String source, String path, String moduleId, String text) { }
 
     public record CompiledClass(Resource resource, String name, boolean hostOutput) {

@@ -88,7 +88,7 @@ class ExtractionReportTest {
                     ExtractionReport.Options.defaults());
             assertEquals("payment", report.moduleId());
             assertEquals(1, report.reportVersion());
-            assertEquals(new ExtractionReport.InputsSummary(1, 1, 1, 4, 1, 0), report.inputs());
+            assertEquals(new ExtractionReport.InputsSummary(1, 1, 1, 4, 1, 0, List.of()), report.inputs());
             assertTrue(report.findings().isEmpty());
             assertEquals(report, ExtractionReport.analyze(List.of(entry), "payment", new ExtractionReport.Options()));
         }

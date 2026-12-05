@@ -7,7 +7,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.ExtractionReport;
 import io.github.rey5137.topolith.tooling.ReportWriters;
@@ -28,6 +30,9 @@ public final class ReportMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project.runtimeClasspathElements}", readonly = true, required = true)
     List<String> runtimeClasspathElements;
 
+    @Parameter(defaultValue = "${project.packaging}", readonly = true, required = true)
+    String packaging = "jar";
+
     @Parameter(defaultValue = "${project.build.directory}", readonly = true, required = true)
     File buildDirectory;
 
@@ -45,6 +50,14 @@ public final class ReportMojo extends AbstractMojo {
         if (!"none".equals(failOn) && !"blocker".equals(failOn)) {
             throw new MojoFailureException("topolith.report.fail-on must be none or blocker.");
         }
+        if ("pom".equals(packaging)) {
+            getLog().info("Skipping extraction report: pom packaging has no classes; run with -pl <host>.");
+            return;
+        }
+        if (!Files.isDirectory(classesDirectory.toPath())) {
+            throw new MojoFailureException("Host classes directory " + classesDirectory
+                    + " does not exist; compile the host first (for example mvn compile topolith:report).");
+        }
         List<Path> classpath = new ArrayList<>();
         classpath.add(classesDirectory.toPath());
         runtimeClasspathElements.stream().map(Path::of).filter(path -> !classpath.contains(path))
@@ -60,11 +73,25 @@ public final class ReportMojo extends AbstractMojo {
             getLog().info("Extraction reports: " + markdown + ", " + json);
             long blockers = report.findings().stream()
                     .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
+            List<String> unreadable = report.inputs().unreadable();
+            List<Diagnostic> failures = new ArrayList<>();
+            if (!unreadable.isEmpty()) {
+                String names = String.join(", ", unreadable.subList(0, Math.min(10, unreadable.size())))
+                        + (unreadable.size() > 10 ? " and " + (unreadable.size() - 10)
+                        + " more; see inputs.unreadable in " + json : "");
+                getLog().warn("Unreadable inputs were skipped, so the report may miss blockers: " + names);
+                failures.add(new Diagnostic(TopolithCode.TL0083,
+                        "The report could not read " + unreadable.size() + " input(s): " + names + ".",
+                        "Fix or remove the malformed migrations and compile with a Java release ASM can read; "
+                                + "report: " + markdown));
+            }
             if (blockers > 0) {
-                if ("blocker".equals(failOn)) {
-                    throw new MojoFailureException("TL0082: " + blockers + " blocker(s); report: " + markdown);
-                }
                 getLog().warn(blockers + " blocker(s); report: " + markdown);
+                failures.add(new Diagnostic(TopolithCode.TL0082, blockers + " blocker(s) under fail-on=blocker.",
+                        "Resolve the blockers in the report: " + markdown));
+            }
+            if ("blocker".equals(failOn) && !failures.isEmpty()) {
+                throw new MojoFailureException(new TopolithException(failures).getMessage());
             }
         } catch (TopolithException e) {
             throw new MojoFailureException(e.getMessage(), e);

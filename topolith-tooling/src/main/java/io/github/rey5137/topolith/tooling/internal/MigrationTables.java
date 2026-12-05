@@ -8,6 +8,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -60,10 +61,14 @@ final class MigrationTables {
     }
 
     static Set<Table> touched(ClassPathModel.Migration migration) {
+        return read(migration).orElse(Set.of());
+    }
+
+    /** The literal tables a script touches, or empty when the script cannot be parsed. */
+    static Optional<Set<Table>> read(ClassPathModel.Migration migration) {
         String path = migration.path().toLowerCase(Locale.ROOT);
-        if (path.endsWith(".sql")) return sql(migration.text());
+        if (path.endsWith(".sql")) return Optional.of(sql(migration.text()));
         if (path.endsWith(".xml")) return xml(migration.text());
-        if (path.endsWith(".json")) return yaml(migration.text());
         return yaml(migration.text());
     }
 
@@ -147,7 +152,7 @@ final class MigrationTables {
         return code.toString();
     }
 
-    private static Set<Table> xml(String text) {
+    private static Optional<Set<Table>> xml(String text) {
         Set<Table> names = new TreeSet<>();
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
@@ -168,21 +173,21 @@ final class MigrationTables {
                 reader.close();
             }
         } catch (XMLStreamException invalid) {
-            return Set.of();
+            return Optional.empty();
         }
-        return names;
+        return Optional.of(names);
     }
 
-    private static Set<Table> yaml(String text) {
+    private static Optional<Set<Table>> yaml(String text) {
         Set<Table> names = new TreeSet<>();
         var parser = new Yaml(new SafeConstructor(new LoaderOptions()));
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
             for (Object document : parser.loadAll(text)) collectChanges(document, names, seen);
         } catch (YAMLException invalid) {
-            return Set.of();
+            return Optional.empty();
         }
-        return names;
+        return Optional.of(names);
     }
 
     private static void collectChanges(Object value, Set<Table> names, Set<Object> seen) {

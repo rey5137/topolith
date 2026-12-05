@@ -19,7 +19,7 @@ The `@Incubating` `ExtractionReport.analyze(classPath, moduleId, options)` API l
 `topolith-tooling` (D-214). It writes, through its report writers, Markdown at `target/topolith/report/<id>.md` and
 JSON at `target/topolith/report/<id>.json`; both carry `report-version: 1`. An unknown module or a module whose
 implementation is absent from the host class path fails with TL0081. `topolith.report.fail-on` defaults to `none`;
-`blocker` fails with TL0082 when the report contains any blocker.
+`blocker` fails with TL0082 when the report contains any blocker and with TL0083 when an input was unreadable (D-225).
 
 **Versioning (D-223).** `report-version` stays 1 for additive changes: new kinds, new optional keys (including new
 evidence keys) and new `inputs` counts. Consumers must ignore unknown keys and kinds. Removing or renaming a key or
@@ -34,7 +34,7 @@ and `fix`, and a "Not visible to bytecode" list.
 | Location | Keys or constants |
 | --- | --- |
 | Top level | `report-version`, `module-id`, `inputs`, `findings`, `not-visible` |
-| `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers) |
+| `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers), `unreadable` (string array: dotted class names ASM cannot read and migration paths that do not parse, sorted; D-225) |
 | `findings[]` | `kind`, `severity`, `evidence` (object of strings, keys in the order below), `classes`, `members` (string arrays in analysis order), `message`, `fix` |
 | `severity` | `BLOCKER`, `COST`, `INFO` |
 | `kind` | `FROZEN_NON_API_REFERENCE`, `PROHIBITED_TYPE`, `UNROUTABLE_CONTRACT`, `SHARED_TABLE`, `REMOTE_CALL_SITE`, `TRANSACTIONAL_BOUNDARY`, `CALL_IN_LOOP`, `EVENT_BOUNDARY`, `REQUIRED_PEER`, `AUDIENCE_ROUTE` |
@@ -145,3 +145,8 @@ blockers (D-212).
   unroutable finding, and a listed method without its own annotation is a TL0026 blocker only. An inferred contract
   served through a D-49 HTTP interface is one cost per contract and interface, and its TL0026 blocker without that
   interface names both fixes. A partly annotated inferred contract is one cost listing its unannotated methods.
+- AC-REP-22 (M12 gate): `inputs.unreadable` names each malformed XML, YAML or JSON migration, each scanned class ASM
+  cannot read and each dependency class the analysis looked up, and no unconsulted dependency class (D-225). Under
+  `fail-on=blocker` the goal fails with TL0083 naming them, alone or with TL0082; under `none` it logs a WARN. The WARN,
+  TL0083 and the TL0081 note name at most ten inputs, then "and N more", while the report lists all. The goal skips
+  `pom` packaging and fails with a compile hint when the classes directory is missing.

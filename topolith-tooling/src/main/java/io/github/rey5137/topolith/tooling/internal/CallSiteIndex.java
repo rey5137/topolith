@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -50,7 +51,7 @@ public final class CallSiteIndex {
 
     private final ClassPathModel model;
     private final Map<String, Optional<ClassSites>> loaded = new HashMap<>();
-    private int skippedClasses;
+    private final Set<String> unreadable = new TreeSet<>();
 
     public CallSiteIndex(ClassPathModel model) throws IOException {
         this.model = model;
@@ -73,7 +74,12 @@ public final class CallSiteIndex {
         return Optional.empty();
     }
 
-    public int skippedClasses() { return skippedClasses; }
+    public int skippedClasses() { return unreadable.size(); }
+
+    /** Binary names (dotted) of the classes ASM could not read, sorted. */
+    public List<String> unreadableClasses() { return List.copyOf(unreadable); }
+
+    void markUnreadable(String internalName) { unreadable.add(internalName.replace('/', '.')); }
 
     private Optional<ClassSites> load(ClassPathModel.CompiledClass compiled) throws IOException {
         if (loaded.containsKey(compiled.name())) return loaded.get(compiled.name());
@@ -81,7 +87,7 @@ public final class CallSiteIndex {
         try {
             result = Optional.of(scan(compiled));
         } catch (IllegalArgumentException unsupported) {
-            skippedClasses++;
+            markUnreadable(compiled.name());
             result = Optional.empty();
         }
         loaded.put(compiled.name(), result);

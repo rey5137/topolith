@@ -101,4 +101,83 @@ class ReportMojoTest {
         String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
         assertTrue(message.contains("none") && message.contains("blocker"));
     }
+
+    private List<String> warnings(ReportMojo mojo) {
+        List<String> warnings = new java.util.ArrayList<>();
+        mojo.setLog(new org.apache.maven.plugin.logging.SystemStreamLog() {
+            @Override
+            public void warn(CharSequence content) { warnings.add(content.toString()); }
+
+            @Override
+            public void info(CharSequence content) { warnings.add("info: " + content); }
+        });
+        return warnings;
+    }
+
+    @Test
+    void ac_rep_03_pom_packaging_is_skipped_and_a_missing_classes_directory_says_to_compile() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.packaging = "pom";
+        mojo.classesDirectory = temp.resolve("absent").toFile();
+        List<String> log = warnings(mojo);
+        mojo.execute();
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("info: Skipping extraction report")), log.toString());
+        assertFalse(Files.exists(temp.resolve("target")));
+        mojo.packaging = "jar";
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.contains("compile the host first"), message);
+        assertTrue(message.contains("absent"), message);
+    }
+
+    @Test
+    void ac_rep_05_unreadable_inputs_warn_under_none_and_fail_with_tl0083_under_blocker() throws Exception {
+        ReportMojo mojo = fixture(false);
+        write("db/shared/broken.xml", "<changelog>");
+        write("db/shared/fine.yaml", "databaseChangeLog: []\n");
+        type("example/payment/Future", null);
+        Path future = temp.resolve("classes/example/payment/Future.class");
+        byte[] bytes = Files.readAllBytes(future);
+        bytes[7] = 99;
+        Files.write(future, bytes);
+        List<String> log = warnings(mojo);
+        mojo.execute();
+        assertTrue(log.stream().anyMatch(line -> line.contains("db/shared/broken.xml")
+                && line.contains("example.payment.Future")), log.toString());
+        assertFalse(log.stream().anyMatch(line -> line.contains("fine.yaml")), log.toString());
+        Files.delete(temp.resolve("target/topolith/report/payment.json"));
+        mojo.failOn = "blocker";
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0083: The report could not read 2 input(s): db/shared/broken.xml, "
+                + "example.payment.Future."), message);
+        assertFalse(message.contains("TL0082"), message);
+        String json = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+        assertTrue(json.contains("\"unreadable\": [\"db/shared/broken.xml\", \"example.payment.Future\"]"), json);
+    }
+
+    @Test
+    void ac_rep_05_blockers_and_unreadable_inputs_fail_with_both_codes() throws Exception {
+        ReportMojo mojo = fixture(true);
+        write("db/shared/broken.xml", "<changelog>");
+        mojo.failOn = "blocker";
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0083: "), message);
+        assertTrue(message.indexOf("\nTL0082: 1 blocker(s) under fail-on=blocker. ") > 0, message);
+        assertTrue(message.contains("payment.md"), message);
+    }
+
+    @Test
+    void ac_rep_05_a_long_unreadable_list_is_capped_in_the_log_and_the_failure_but_not_the_report() throws Exception {
+        ReportMojo mojo = fixture(false);
+        for (int i = 10; i < 22; i++) write("db/shared/broken" + i + ".xml", "<changelog>");
+        mojo.failOn = "blocker";
+        List<String> log = warnings(mojo);
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        String json = temp.resolve("target/topolith/report/payment.json").toString();
+        String tail = "broken19.xml and 2 more; see inputs.unreadable in " + json;
+        assertTrue(message.contains("12 input(s): ") && message.contains(tail), message);
+        assertFalse(message.contains("broken20"), message);
+        assertTrue(log.stream().anyMatch(line -> line.contains(tail)), log.toString());
+        String report = Files.readString(Path.of(json));
+        assertTrue(report.contains("broken20.xml") && report.contains("broken21.xml"), report);
+    }
 }

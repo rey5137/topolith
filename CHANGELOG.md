@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 - Added `topolith-tooling` with the incubating extraction report API and Markdown and JSON writers, plus the
   `topolith:report` Maven goal. Reports identify extraction blockers, costs and informational findings; TL0081 and
-  TL0082 diagnose an absent module and blocker-gated failure respectively.
+  TL0082 diagnose an absent module and blocker-gated failure respectively; TL0083 fails `fail-on=blocker` when an input
+  was unreadable.
 
 ## [0.1.0] - 2026-12-03
 

@@ -134,3 +134,4 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0080` | Event transport cannot prepare its outbound destination | failure | Check broker connectivity and destination configuration. |
 | `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |
+| `TL0083` | Report could not read a class or migration with `fail-on=blocker` | failure | Fix the named migrations or compile with a Java release the analyzer reads; see the [extraction report guide](guide/extraction-report.md). |

@@ -38,11 +38,13 @@ public final class BytecodeIndex {
     private final Map<Path, Map<String, ClassNode>> jars = new HashMap<>();
 
     private boolean modelInput;
+    private CallSiteIndex unreadable;
     private final Map<String, ClassPathModel.CompiledClass> compiled = new HashMap<>();
 
     public BytecodeIndex(ClassPathModel model, CallSiteIndex calls) throws IOException {
         classpath = List.of();
         modelInput = true;
+        unreadable = calls;
         for (var type : model.classes()) compiled.putIfAbsent(type.name(), type);
         for (var type : calls.classes()) {
             ClassNode node = get(type.name());
@@ -106,6 +108,7 @@ public final class BytecodeIndex {
                 node = read(compiled.get(name).bytes());
             } catch (IllegalArgumentException unsupported) {
                 node = null;
+                if (unreadable != null) unreadable.markUnreadable(name);
             }
             cache.put(name, node);
             return node;

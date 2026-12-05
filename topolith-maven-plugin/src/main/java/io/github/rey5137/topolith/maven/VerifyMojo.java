@@ -19,6 +19,7 @@ import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.tooling.internal.BytecodeIndex;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
@@ -68,10 +69,11 @@ public final class VerifyMojo extends AbstractMojo {
     private void check(ModuleDescriptor module, BytecodeIndex index, Map<String, Set<String>> owners,
             List<String> problems) throws IOException {
         String root = module.packageName();
-        var info = index.local.get(root.replace('.', '/') + "/package-info");
+        var info = index.localClasses().get(root.replace('.', '/') + "/package-info");
         var declaration = info == null ? null : BytecodeIndex.annotation(info, BytecodeIndex.MODULE);
-        boolean packageExists = index.local.values().stream().anyMatch(node -> BytecodeIndex.inside(node, root));
-        for (var node : index.local.values()) {
+        boolean packageExists = index.localClasses().values().stream()
+                .anyMatch(node -> BytecodeIndex.inside(node, root));
+        for (var node : index.localClasses().values()) {
             var annotation = BytecodeIndex.annotation(node, BytecodeIndex.MODULE);
             if (node.name.endsWith("/package-info") && module.id().equals(BytecodeIndex.value(annotation, "id"))
                     && !BytecodeIndex.values(annotation, "api").contains(BytecodeIndex.pkg(node.name))

@@ -1,4 +1,4 @@
-package io.github.rey5137.topolith.maven;
+package io.github.rey5137.topolith.tooling.internal;
 
 class LoopCallSiteFixture {
     void examples(int n, int[] array, Iterable<String> iterable) {

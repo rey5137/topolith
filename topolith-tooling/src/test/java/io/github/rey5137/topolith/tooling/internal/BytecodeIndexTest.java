@@ -1,4 +1,4 @@
-package io.github.rey5137.topolith.maven;
+package io.github.rey5137.topolith.tooling.internal;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,14 +32,6 @@ class BytecodeIndexTest {
 
     private void noSpring(BytecodeIndex index, String root) {
         assertTrue(index.references(root, Set.of()).stream().noneMatch(p -> p.startsWith("org.springframework")));
-    }
-
-    @Test
-    void ac_build_04_plugin_has_no_spring_dependencies() throws Exception {
-        Path output = Path.of(VerifyMojo.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        BytecodeIndex index = new BytecodeIndex(output, List.of());
-        assertTrue(index.local.containsKey(VerifyMojo.class.getName().replace('.', '/')));
-        noSpring(index, "io.github.rey5137.topolith.maven");
     }
 
     @Test

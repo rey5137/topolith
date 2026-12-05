@@ -10,4 +10,5 @@ public final class PaymentApi {
     public interface Required { InputStream required(); }
     public interface Referenced { InputStream referenced(); }
     public record ListenedEvent(List<InputStream> streams) { }
+    public record UnpublishedEvent(InputStream stream) { }
 }

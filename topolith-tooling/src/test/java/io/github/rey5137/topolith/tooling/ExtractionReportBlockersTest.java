@@ -18,8 +18,10 @@ import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
@@ -430,5 +432,227 @@ class ExtractionReportBlockersTest {
         }
         assertEquals(Set.of(Map.of("from", ORDER + "Outbound", "to", PAYMENT + "Internal"),
                 Map.of("from", PAYMENT + "Inbound", "to", ORDER + "Internal")), frozen);
+    }
+
+    private static final String GET = "org.springframework.web.service.annotation.GetExchange";
+    private static final String STRING = "()Ljava/lang/String;";
+
+    private static void provide(Path host, String... contracts) throws IOException {
+        Path descriptor = host.resolve("META-INF/topolith/modules/order.properties");
+        Files.writeString(descriptor, Files.readString(descriptor).replace("provides=",
+                "provides=" + String.join(",", contracts) + ","));
+    }
+
+    /** A {@code package-info.class} of the order package carrying a class-retained {@code @TopolithModule}. */
+    private static void declare(Path host, String id, String... listed) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE | Opcodes.ACC_SYNTHETIC,
+                "fixture/reportblockers/order/package-info", null, "java/lang/Object", null);
+        AnnotationVisitor module = writer.visitAnnotation(
+                "Lio/github/rey5137/topolith/annotation/TopolithModule;", false);
+        module.visit("id", id);
+        AnnotationVisitor provides = module.visitArray("provides");
+        for (String name : listed) provides.visit(null, name);
+        provides.visitEnd();
+        module.visitEnd();
+        writer.visitEnd();
+        Files.write(host.resolve("fixture/reportblockers/order/package-info.class"), writer.toByteArray());
+    }
+
+    private void exchange(Path host, String type, String method) throws IOException {
+        edit(host, type, node -> node.methods.stream().filter(value -> value.name.equals(method))
+                .forEach(value -> value.visibleAnnotations = new ArrayList<>(List.of(annotation(GET)))));
+    }
+
+    private void handler(Path host, String type) throws IOException {
+        edit(host, type, node -> node.visibleAnnotations = new ArrayList<>(List.of(
+                annotation("org.springframework.web.bind.annotation.RestController"))));
+    }
+
+    private List<Finding> unroutable(Path host, String contract) throws IOException {
+        return kind(analyze(host), Kind.UNROUTABLE_CONTRACT).stream()
+                .filter(finding -> finding.evidence().get("contract").equals(ORDER_API + contract)).toList();
+    }
+
+    @Test
+    void ac_rep_21_listed_contract_served_by_a_non_handler_bean_is_routable() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Listed");
+        exchange(host, ORDER_API + "Listed", "listedGet");
+        declare(host, "order", ORDER_API + "Listed");
+        assertEquals(List.of(), unroutable(host, "Listed"));
+        // as the runtime reads it, a declaration with another id lists nothing: the contract is inferred again
+        declare(host, "payment", ORDER_API + "Listed");
+        var inferred = unroutable(host, "Listed");
+        assertEquals(1, inferred.size());
+        assertEquals(Severity.BLOCKER, inferred.get(0).severity());
+        assertEquals("no module controller implementation (TL0044).", inferred.get(0).message());
+    }
+
+    @Test
+    void ac_rep_21_listed_contract_method_without_its_own_exchange_is_tl0026_only() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Listed");
+        declare(host, "order", ORDER_API + "Listed");
+        // a type-level @HttpExchange does not map a listed method (D-125)
+        edit(host, ORDER_API + "Listed", node -> node.visibleAnnotations = new ArrayList<>(List.of(
+                annotation("org.springframework.web.service.annotation.HttpExchange"))));
+        var findings = unroutable(host, "Listed");
+        String member = ORDER_API + "Listed#listedGet" + STRING;
+        assertEquals(List.of(key(Kind.UNROUTABLE_CONTRACT, evidence("contract", ORDER_API + "Listed",
+                "member", member), List.of(ORDER_API + "Listed"), List.of(member))),
+                findings.stream().map(ExtractionReportBlockersTest::key).toList());
+        assertEquals(Severity.BLOCKER, findings.get(0).severity());
+        assertTrue(findings.get(0).message().contains("TL0026"));
+        assertFalse(findings.get(0).message().contains("TL0044"));
+    }
+
+    @Test
+    void ac_rep_21_a_redeclared_method_needs_its_own_exchange() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Redeclared");
+        edit(host, ORDER_API + "Redeclared", node -> node.methods.forEach(method -> method.visibleAnnotations = null));
+        handler(host, ORDER + "RedeclaredController");
+        String member = ORDER_API + "Redeclared#good" + STRING;
+        declare(host, "order", ORDER_API + "Redeclared");
+        var listed = unroutable(host, "Redeclared");
+        assertEquals(1, listed.size());
+        assertEquals(Severity.BLOCKER, listed.get(0).severity());
+        assertEquals(List.of(member), listed.get(0).members());
+        assertTrue(listed.get(0).message().contains("TL0026"));
+        // inferred, Parent's annotated declaration makes the contract carry @HttpExchange: a partial-cover cost
+        Files.delete(host.resolve("fixture/reportblockers/order/package-info.class"));
+        var inferred = unroutable(host, "Redeclared");
+        assertEquals(1, inferred.size());
+        assertEquals(Severity.COST, inferred.get(0).severity());
+        assertEquals(evidence("contract", ORDER_API + "Redeclared"), inferred.get(0).evidence());
+        assertEquals(List.of(member), inferred.get(0).members());
+    }
+
+    @Test
+    void ac_rep_21_separate_http_interface_is_one_cost_per_contract_and_interface() throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Separate");
+        handler(host, ORDER + "SeparateController");
+        edit(host, ORDER + "HttpSeparate", node -> node.visibleAnnotations = new ArrayList<>(List.of(
+                annotation("org.springframework.web.service.annotation.HttpExchange"))));
+        var findings = unroutable(host, "Separate");
+        assertEquals(1, findings.size());
+        Finding cost = findings.get(0);
+        assertEquals(Severity.COST, cost.severity());
+        assertEquals(evidence("contract", ORDER_API + "Separate", "http-interface", ORDER + "HttpSeparate"),
+                cost.evidence());
+        assertEquals(List.of(ORDER_API + "Separate", ORDER + "HttpSeparate"), cost.classes());
+        assertEquals(List.of(ORDER_API + "Separate#separate" + STRING, ORDER_API + "Separate#other" + STRING),
+                cost.members());
+        assertTrue(cost.fix().contains("topolith.modules.order.remote.http-interface." + ORDER_API + "Separate="
+                + ORDER + "HttpSeparate"));
+        // without @HttpExchange on the HTTP interface, the TL0026 client check fails; its fix names both ways out
+        edit(host, ORDER + "HttpSeparate", node -> node.visibleAnnotations = null);
+        var blockers = unroutable(host, "Separate");
+        assertEquals(2, blockers.size());
+        for (Finding blocker : blockers) {
+            assertEquals(Severity.BLOCKER, blocker.severity());
+            assertTrue(blocker.message().contains("TL0026") && !blocker.message().contains("TL0044"));
+            assertTrue(blocker.fix().contains("@HttpExchange")
+                    && blocker.fix().contains("topolith.modules.order.remote.http-interface." + ORDER_API
+                            + "Separate (D-49)"));
+        }
+    }
+
+    @Test
+    void ac_rep_21_partly_annotated_inferred_contract_is_one_cost_listing_its_unannotated_methods()
+            throws IOException {
+        Path host = fixture();
+        provide(host, ORDER_API + "Partial");
+        exchange(host, ORDER_API + "Partial", "annotated");
+        handler(host, ORDER + "PartialController");
+        var findings = unroutable(host, "Partial");
+        assertEquals(List.of(key(Kind.UNROUTABLE_CONTRACT, evidence("contract", ORDER_API + "Partial"),
+                List.of(ORDER_API + "Partial"), List.of(ORDER_API + "Partial#plain" + STRING))),
+                findings.stream().map(ExtractionReportBlockersTest::key).toList());
+        assertEquals(Severity.COST, findings.get(0).severity());
+    }
+
+    private void table(Path host, String entity, String... values) throws IOException {
+        edit(host, entity, node -> node.visibleAnnotations.stream()
+                .filter(annotation -> annotation.desc.equals("Ljakarta/persistence/Table;"))
+                .forEach(annotation -> annotation.values = new ArrayList<>(List.of(values))));
+    }
+
+    private Map<String, Severity> shared(List<Finding> findings, String entity) {
+        Map<String, Severity> result = new java.util.TreeMap<>();
+        kind(findings, Kind.SHARED_TABLE).stream().filter(finding -> finding.evidence().get("entity").equals(entity))
+                .forEach(finding -> result.put(finding.evidence().getOrDefault("other-entity",
+                        finding.evidence().get("migration")) + " " + finding.evidence().get("table"),
+                        finding.severity()));
+        return result;
+    }
+
+    @Test
+    void ac_rep_09_entity_tables_compare_catalog_and_schema() throws IOException {
+        Path host = fixture();
+        table(host, ORDER + "SharedEntity", "name", "shared_orders", "schema", "ord");
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders", "schema", "pay");
+        // different schemas: no entity match; unqualified outside migrations become possible matches
+        assertEquals(Map.of("db/shared/V1__shared.sql ord.shared_orders", Severity.COST,
+                        "db/shared/changelog.json ord.shared_orders", Severity.COST),
+                shared(analyze(host), ORDER + "SharedEntity"));
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders", "schema", "ord");
+        assertEquals(Severity.BLOCKER, shared(analyze(host), ORDER + "SharedEntity")
+                .get(PAYMENT + "SharedEntity ord.shared_orders"));
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders");
+        assertEquals(Severity.COST, shared(analyze(host), ORDER + "SharedEntity")
+                .get(PAYMENT + "SharedEntity ord.shared_orders"));
+        table(host, ORDER + "SharedEntity", "name", "shared_orders", "catalog", "one", "schema", "ord");
+        table(host, PAYMENT + "SharedEntity", "name", "shared_orders", "catalog", "two", "schema", "ord");
+        assertTrue(shared(analyze(host), ORDER + "SharedEntity").keySet().stream()
+                .noneMatch(key -> key.startsWith(PAYMENT)));
+    }
+
+    @Test
+    void ac_rep_09_migration_tables_compare_catalog_and_schema() throws IOException {
+        Path host = fixture();
+        table(host, ORDER + "PrivateEntity", "name", "private_orders", "schema", "ord");
+        Files.writeString(host.resolve("db/shared/V2__qualified.sql"), """
+                ALTER TABLE private_orders ADD COLUMN state integer;
+                CREATE TABLE ord.private_orders (id bigint);
+                CREATE TABLE ord.own_orders (id bigint);
+                """);
+        Files.writeString(host.resolve("db/shared/qualified.xml"), """
+                <databaseChangeLog><changeSet id="q" author="example">
+                  <createTable schemaName="pay" tableName="private_orders"/>
+                </changeSet></databaseChangeLog>
+                """);
+        Files.writeString(host.resolve("db/shared/qualified.yaml"), """
+                databaseChangeLog:
+                  - changeSet:
+                      changes:
+                        - createTable:
+                            tableName: private_orders
+                """);
+        List<Finding> findings = analyze(host);
+        // an exact qualified match wins over the same script's unqualified one; another schema is no match
+        assertEquals(Map.of("db/shared/V2__qualified.sql ord.private_orders", Severity.BLOCKER,
+                        "db/shared/qualified.yaml ord.private_orders", Severity.COST),
+                shared(findings, ORDER + "PrivateEntity"));
+        assertEquals(Map.of("db/shared/V2__qualified.sql own_orders", Severity.COST),
+                shared(findings, ORDER + "OwnEntity"));
+    }
+
+    @Test
+    void ac_rep_07_a_listened_event_no_descriptor_publishes_is_not_checked() throws IOException {
+        Path host = fixture();
+        Path order = host.resolve("META-INF/topolith/modules/order.properties");
+        Files.writeString(order, Files.readString(order).replace("listens=", "listens=" + PAYMENT_API
+                + "UnpublishedEvent,"));
+        assertTrue(kind(analyze(host), Kind.PROHIBITED_TYPE).stream()
+                .noneMatch(finding -> finding.classes().contains(PAYMENT_API + "UnpublishedEvent")));
+        Path payment = host.resolve("META-INF/topolith/modules/payment.properties");
+        Files.writeString(payment, Files.readString(payment).replace("publishes=", "publishes=" + PAYMENT_API
+                + "UnpublishedEvent,"));
+        assertTrue(kind(analyze(host), Kind.PROHIBITED_TYPE).stream().map(ExtractionReportBlockersTest::key)
+                .anyMatch(prohibited(PAYMENT_API + "UnpublishedEvent", "java.io.InputStream",
+                        PAYMENT_API + "UnpublishedEvent#stream")::equals));
     }
 }

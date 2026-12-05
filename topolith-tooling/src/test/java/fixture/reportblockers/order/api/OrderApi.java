@@ -28,4 +28,9 @@ public final class OrderApi {
         int hashCode();
         default String helper() { return "value"; }
     }
+    // D-224 seeds: off the descriptor's provides unless a test adds them.
+    public interface Listed { String listedGet(); }
+    public interface Separate { String separate(); String other(); }
+    public interface Partial { String annotated(); String plain(); }
+    public interface Redeclared extends Parent { String good(); }
 }

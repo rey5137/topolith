@@ -1,6 +1,10 @@
 package io.github.rey5137.topolith.tooling;
 
 import java.util.ArrayList;
+
+import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
+import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
+import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +16,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class ExtractionReportWritersTest {
     @Test
     void ac_rep_02_markdown_and_json_have_equivalent_content_and_stable_order() {
-        for (List<String> findings : List.of(List.<String>of(), List.of("first finding", "second finding"))) {
+        for (List<Finding> findings : List.of(List.<Finding>of(), List.of(
+                new Finding(Kind.SHARED_TABLE, Severity.INFO, List.of(), List.of(), "info", "inspect"),
+                new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, List.of("b", "a"), List.of("z", "m"),
+                        "first finding", "replace type"),
+                new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.BLOCKER, List.of("c"), List.of(),
+                        "second finding", "use API"),
+                new Finding(Kind.SHARED_TABLE, Severity.COST, List.of(), List.of(), "cost", "inspect")))) {
             ExtractionReport report = new ExtractionReport("payment",
                     new ExtractionReport.InputsSummary(2, 3, 4, 5, 6, 1), findings);
             String json = ReportWriters.json(report);
@@ -22,7 +32,8 @@ class ExtractionReportWritersTest {
             assertEquals(Map.of("report-version", 1, "module-id", "payment",
                     "inputs", Map.of("modules", 2, "apis", 3, "baselines", 4, "migrations", 5,
                             "classes", 6, "skipped-classes", 1),
-                    "findings", findings), parsedJson);
+                    "findings", report.findings().stream()
+                            .map(ExtractionReportWritersTest::fields).toList()), parsedJson);
             assertEquals(parsedJson, parsedMarkdown);
             assertEquals(json, ReportWriters.json(report));
             assertEquals(markdown, ReportWriters.markdown(report));
@@ -35,19 +46,59 @@ class ExtractionReportWritersTest {
     void ac_rep_02_strings_round_trip_quotes_controls_unicode_and_markdown_syntax() {
         String value = "\"\\\b\f\n\r\t\u0000\u001f / café \ud83d\ude80 \ud800 &<> |*_`[]()#!-~";
         ExtractionReport report = new ExtractionReport(value,
-                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of(value, ""));
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of(
+                        new Finding(Kind.SHARED_TABLE, Severity.BLOCKER, List.of(value, ""), List.of(value),
+                                value, "")));
         Map<String, Object> json = parseJson(ReportWriters.json(report));
         assertEquals(value, json.get("module-id"));
-        assertEquals(List.of(value, ""), json.get("findings"));
+        assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
+                json.get("findings"));
         assertEquals(json, parseMarkdown(ReportWriters.markdown(report)));
         assertTrue(ReportWriters.json(report).contains("\\u0000\\u001f"));
         assertTrue(ReportWriters.markdown(report).contains("&amp;&lt;&gt;"));
     }
 
+    @Test
+    void ac_rep_02_findings_sort_by_severity_kind_classes_and_members_and_copy_evidence() {
+        List<String> classes = new ArrayList<>(List.of("b", "a"));
+        List<String> members = new ArrayList<>(List.of("z", "m"));
+        Finding first = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER, classes, members, "message", "fix");
+        classes.clear();
+        members.clear();
+        assertEquals(List.of("a", "b"), first.classes());
+        assertEquals(List.of("m", "z"), first.members());
+        assertThrows(UnsupportedOperationException.class, () -> first.classes().add("c"));
+        assertThrows(UnsupportedOperationException.class, () -> first.members().add("n"));
+        Finding second = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER,
+                List.of("a", "b"), List.of("n"), "message", "fix");
+        Finding third = new Finding(Kind.PROHIBITED_TYPE, Severity.BLOCKER,
+                List.of("c"), List.of(), "message", "fix");
+        Finding fourth = new Finding(Kind.SHARED_TABLE, Severity.BLOCKER,
+                List.of(), List.of(), "message", "fix");
+        Finding fifth = new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.COST,
+                List.of(), List.of(), "message", "fix");
+        List<Finding> input = new ArrayList<>(List.of(fifth, fourth, third, second, first));
+        ExtractionReport report = new ExtractionReport("payment",
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), input);
+        input.clear();
+        assertEquals(List.of(first, second, third, fourth, fifth), report.findings());
+        assertThrows(UnsupportedOperationException.class, () -> report.findings().clear());
+        String markdown = ReportWriters.markdown(report);
+        assertEquals(1, markdown.split("### BLOCKER\\n", -1).length - 1);
+        assertTrue(markdown.indexOf("### BLOCKER") < markdown.indexOf("### COST"));
+    }
+
+    private static Map<String, Object> fields(Finding finding) {
+        return Map.of("kind", finding.kind().name(), "severity", finding.severity().name(),
+                "classes", finding.classes(), "members", finding.members(),
+                "message", finding.message(), "fix", finding.fix());
+    }
+
     private static Map<String, Object> parseMarkdown(String text) {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> inputs = new LinkedHashMap<>();
-        List<String> findings = new ArrayList<>();
+        List<Map<String, Object>> findings = new ArrayList<>();
+        Map<String, Object> finding = null;
         for (String line : text.split("\n")) {
             if (line.startsWith("report-version: ")) {
                 report.put("report-version", Integer.parseInt(line.substring("report-version: ".length())));
@@ -56,7 +107,22 @@ class ExtractionReportWritersTest {
             } else if (line.matches("\\| (modules|apis|baselines|migrations|classes|skipped-classes) \\| [0-9]+ \\|")) {
                 String[] cells = line.split("\\|");
                 inputs.put(cells[1].strip(), Integer.parseInt(cells[2].strip()));
-            } else if (line.startsWith("- ")) findings.add(decodeMarkdown(line.substring(2)));
+            } else if (line.startsWith("#### ")) {
+                finding = new LinkedHashMap<>();
+                finding.put("kind", line.substring(5));
+                finding.put("classes", new ArrayList<String>());
+                finding.put("members", new ArrayList<String>());
+                findings.add(finding);
+            } else if (line.matches("\\| (severity|class|member|message|fix) \\| .*")) {
+                int separator = line.indexOf(" | ");
+                String key = line.substring(2, separator);
+                String value = decodeMarkdown(line.substring(separator + 3, line.length() - 2));
+                if (key.equals("class") || key.equals("member")) {
+                    @SuppressWarnings("unchecked")
+                    List<String> names = (List<String>) finding.get(key.equals("class") ? "classes" : "members");
+                    names.add(value);
+                } else finding.put(key, value);
+            }
         }
         report.put("inputs", inputs);
         report.put("findings", findings);

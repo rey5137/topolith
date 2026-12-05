@@ -13,6 +13,10 @@
     <description>Build-time bytecode analysis and reports</description>
     <dependencies>
         <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-core</artifactId>
             <version>${project.version}</version>

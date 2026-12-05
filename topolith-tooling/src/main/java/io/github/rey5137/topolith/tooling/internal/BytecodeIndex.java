@@ -37,6 +37,38 @@ public final class BytecodeIndex {
     private final List<Path> classpath;
     private final Map<Path, Map<String, ClassNode>> jars = new HashMap<>();
 
+    private boolean modelInput;
+    private final Map<String, ClassPathModel.CompiledClass> compiled = new HashMap<>();
+
+    public BytecodeIndex(ClassPathModel model, CallSiteIndex calls) throws IOException {
+        classpath = List.of();
+        modelInput = true;
+        for (var type : model.classes()) compiled.putIfAbsent(type.name(), type);
+        for (var type : calls.classes()) {
+            ClassNode node = get(type.name());
+            if (node != null) local.put(node.name, node);
+        }
+    }
+
+    /** Exact class references, including signatures and instruction operands, without loading application classes. */
+    public Set<String> referencedTypes(String name) throws IOException {
+        var type = compiled.get(name);
+        return type == null ? Set.of()
+                : referencedTypes(type.bytes(), ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    }
+
+    private static Set<String> referencedTypes(byte[] bytes, int flags) {
+        Set<String> names = new TreeSet<>();
+        new ClassReader(bytes).accept(new ClassRemapper(new ClassNode(), new Remapper(Opcodes.ASM9) {
+            @Override
+            public String map(String name) {
+                names.add(name);
+                return name;
+            }
+        }), flags);
+        return names;
+    }
+
     public BytecodeIndex(Path output, List<Path> classpath) throws IOException {
         this.classpath = classpath;
         if (Files.isDirectory(output)) {
@@ -47,13 +79,7 @@ public final class BytecodeIndex {
                     local.put(node.name, node);
                     Set<String> packages = new TreeSet<>();
                     references.put(node.name, packages);
-                    new ClassReader(bytes).accept(new ClassRemapper(new ClassNode(), new Remapper(Opcodes.ASM9) {
-                        @Override
-                        public String map(String name) {
-                            packages.add(pkg(name));
-                            return name;
-                        }
-                    }), 0);
+                    referencedTypes(bytes, 0).forEach(name -> packages.add(pkg(name)));
                 }
             }
         }
@@ -73,6 +99,16 @@ public final class BytecodeIndex {
     public ClassNode get(String name) throws IOException {
         if (cache.containsKey(name)) {
             return cache.get(name);
+        }
+        if (compiled.containsKey(name)) {
+            ClassNode node;
+            try {
+                node = read(compiled.get(name).bytes());
+            } catch (IllegalArgumentException unsupported) {
+                node = null;
+            }
+            cache.put(name, node);
+            return node;
         }
         for (Path entry : classpath) {
             if (Files.isDirectory(entry)) {
@@ -97,6 +133,15 @@ public final class BytecodeIndex {
                 }
                 ClassNode node = classes.get(name + ".class");
                 if (node != null) {
+                    cache.put(name, node);
+                    return node;
+                }
+            }
+        }
+        if (modelInput && name.startsWith("java/")) {
+            try (var input = ClassLoader.getPlatformClassLoader().getResourceAsStream(name + ".class")) {
+                if (input != null) {
+                    ClassNode node = read(input.readAllBytes());
                     cache.put(name, node);
                     return node;
                 }

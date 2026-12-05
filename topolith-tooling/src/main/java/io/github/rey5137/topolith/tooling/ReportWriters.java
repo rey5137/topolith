@@ -20,7 +20,20 @@ public final class ReportWriters {
         row(out, "skipped-classes", Integer.toString(inputs.skippedClasses()));
         out.append("\n## Findings\n\n");
         if (report.findings().isEmpty()) out.append("No findings.\n");
-        for (String finding : report.findings()) out.append("- ").append(markdownText(finding)).append('\n');
+        ExtractionReport.Severity severity = null;
+        for (var finding : report.findings()) {
+            if (severity != finding.severity()) {
+                severity = finding.severity();
+                out.append("\n### ").append(severity).append("\n\n");
+            }
+            out.append("#### ").append(finding.kind()).append("\n\n| Field | Value |\n| --- | --- |\n");
+            row(out, "severity", finding.severity().name());
+            for (String name : finding.classes()) row(out, "class", name);
+            for (String member : finding.members()) row(out, "member", member);
+            row(out, "message", finding.message());
+            row(out, "fix", finding.fix());
+            out.append('\n');
+        }
         return out.toString();
     }
 
@@ -58,9 +71,20 @@ public final class ReportWriters {
         out.append("\n  },\n  \"findings\": [");
         for (int i = 0; i < report.findings().size(); i++) {
             if (i > 0) out.append(", ");
-            out.append(jsonString(report.findings().get(i)));
+            var finding = report.findings().get(i);
+            out.append("{\"kind\": ").append(jsonString(finding.kind().name()));
+            out.append(", \"severity\": ").append(jsonString(finding.severity().name()));
+            out.append(", \"classes\": ").append(jsonStrings(finding.classes()));
+            out.append(", \"members\": ").append(jsonStrings(finding.members()));
+            out.append(", \"message\": ").append(jsonString(finding.message()));
+            out.append(", \"fix\": ").append(jsonString(finding.fix())).append('}');
         }
         return out.append("]\n}\n").toString();
+    }
+
+    private static String jsonStrings(java.util.List<String> values) {
+        return values.stream().map(ReportWriters::jsonString)
+                .collect(java.util.stream.Collectors.joining(", ", "[", "]"));
     }
 
     private static String jsonString(String value) {

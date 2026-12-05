@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ToolingDependenciesTest {
     private static final ArchRule BUILD_TIME_ONLY = classes().should().onlyDependOnClassesThat()
-            .resideInAnyPackage("java..", "jdk..", "io.github.rey5137.topolith.tooling..",
+            .resideInAnyPackage("java..", "jdk..", "javax.xml.stream..", "io.github.rey5137.topolith.tooling..",
                     "io.github.rey5137.topolith.core..", "io.github.rey5137.topolith.annotation..",
                     "io.github.rey5137.topolith.contract..", "org.objectweb.asm..", "org.yaml.snakeyaml..");
 
@@ -27,6 +27,18 @@ class ToolingDependenciesTest {
                 .importPackages("io.github.rey5137.topolith.tooling");
         assertFalse(types.isEmpty(), "Tooling bytecode must be checked");
         BUILD_TIME_ONLY.check(types);
+    }
+
+    @Test
+    void ac_build_29_boundary_accepts_the_jdk_streaming_xml_api(@TempDir Path temp) throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/XmlTooling", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PRIVATE, "xml", "Ljavax/xml/stream/XMLInputFactory;", null, null).visitEnd();
+        writer.visitEnd();
+        Path path = temp.resolve("XmlTooling.class");
+        Files.write(path, writer.toByteArray());
+        var result = BUILD_TIME_ONLY.evaluate(new ClassFileImporter().importPath(path));
+        assertFalse(result.hasViolation(), result.getFailureReport().toString());
     }
 
     @Test

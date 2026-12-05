@@ -1,0 +1,3 @@
+{"databaseChangeLog":[{"changeSet":{"id":"orders","author":"example","changes":[
+  {"createTable":{"tableName":"shared_orders"}}
+]}}]}

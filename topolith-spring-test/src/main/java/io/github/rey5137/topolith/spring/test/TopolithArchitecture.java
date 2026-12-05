@@ -21,6 +21,7 @@ import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.ModuleGraph;
+import io.github.rey5137.topolith.core.ProhibitedTypes;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import org.springframework.core.io.Resource;
@@ -60,12 +61,8 @@ public final class TopolithArchitecture {
     private static final String APIS = "META-INF/topolith/apis/";
     private static final String CONTRACT = "io.github.rey5137.topolith.contract";
     private static final String ANNOTATION = "io.github.rey5137.topolith.annotation";
-    private static final List<String> PROHIBITED_SUPERTYPES = List.of("org.springframework.data.domain.Slice",
-            "java.util.stream.BaseStream", "java.io.InputStream", "org.hibernate.proxy.HibernateProxy",
-            "org.hibernate.collection.spi.PersistentCollection", "java.lang.reflect.Proxy");
     /** Separates the two class names that start a non-API access message; the baseline tooling parses them. */
     static final String BASELINE_SEPARATOR = " -> ";
-    private static final String ENTITY = "jakarta.persistence.Entity";
 
     private TopolithArchitecture() {
     }
@@ -430,10 +427,10 @@ public final class TopolithArchitecture {
     }
 
     private static String prohibited(JavaClass type) {
-        if (type.isAnnotatedWith(ENTITY)) {
+        if (type.isAnnotatedWith(ProhibitedTypes.ENTITY_ANNOTATION)) {
             return "the entity";
         }
-        for (String name : PROHIBITED_SUPERTYPES) {
+        for (String name : ProhibitedTypes.SUPERTYPES) {
             if (type.isAssignableTo(name)) {
                 return "the prohibited type";
             }

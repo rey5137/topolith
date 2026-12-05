@@ -1,0 +1,8 @@
+databaseChangeLog:
+  - changeSet:
+      id: orders
+      author: example
+      changes:
+        - addColumn:
+            tableName: named_orders
+# tableName: private_orders

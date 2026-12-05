@@ -64,6 +64,7 @@ class LayeringTest {
             SPRING_BOOT + "ModuleCallObserver", SPRING_BOOT + "observation.ModuleCallContext",
             SPRING_BOOT + "observation.ModuleCallObservationConvention",
             SPRING_BOOT + "observation.DefaultModuleCallObservationConvention",
+            BASE + ".spring.test.ModuleCallRecorder",
             BASE + ".spring.test.RestClientSerializer", BASE + ".spring.cloud.gateway.InternalGatewayTarget",
             BASE + ".spring.cloud.gateway.TopolithGatewayAutoConfiguration");
     private static final ArchRule SERVLET_CONFINED = confined("jakarta.servlet..",

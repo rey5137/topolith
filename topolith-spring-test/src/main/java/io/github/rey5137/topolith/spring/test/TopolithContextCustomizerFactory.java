@@ -127,7 +127,8 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
         private List<PropertySource<?>> read(PropertySourceDescriptor descriptor) {
             var loader = new DefaultResourceLoader();
             PropertySourceFactory factory = descriptor.propertySourceFactory() == null
-                    ? new DefaultPropertySourceFactory() : BeanUtils.instantiateClass(descriptor.propertySourceFactory());
+                    ? new DefaultPropertySourceFactory()
+                    : BeanUtils.instantiateClass(descriptor.propertySourceFactory());
             List<PropertySource<?>> sources = new ArrayList<>();
             for (String location : descriptor.locations()) {
                 Resource resource = loader.getResource(environment.resolveRequiredPlaceholders(location));
@@ -146,6 +147,13 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
     private record Customizer(Map<String, Mode> modes, Set<String> byValue) implements ContextCustomizer {
         @Override
         public void customizeContext(ConfigurableApplicationContext context, MergedContextConfiguration configuration) {
+            context.addBeanFactoryPostProcessor(factory -> {
+                if (context.getEnvironment().getProperty("topolith.test.record-calls", Boolean.class, false)
+                        && org.springframework.util.ClassUtils.isPresent(
+                                "io.micrometer.observation.ObservationHandler", context.getClassLoader())) {
+                    ModuleCallRecorder.install(context);
+                }
+            });
             ByValue.install(context, byValue);
             if (modes.isEmpty()) { return; }
             Map<String, Object> properties = new LinkedHashMap<>();

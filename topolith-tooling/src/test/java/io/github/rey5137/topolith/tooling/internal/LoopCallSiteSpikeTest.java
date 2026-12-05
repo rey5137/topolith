@@ -1,4 +1,4 @@
-package io.github.rey5137.topolith.maven;
+package io.github.rey5137.topolith.tooling.internal;
 
 import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -89,9 +89,9 @@ class LoopCallSiteSpikeTest {
     @Test
     void compiled_main_corpus_parity() throws Exception {
         Path core = Path.of(TopolithCode.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        Path plugin = Path.of(BytecodeIndex.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path tooling = Path.of(BytecodeIndex.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         compareCorpusRoot(core);
-        compareCorpusRoot(plugin);
+        compareCorpusRoot(tooling);
     }
 
     @Test

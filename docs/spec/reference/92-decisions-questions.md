@@ -229,6 +229,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-217 | **The generated resource is the lowest-precedence property source. A packaged config file setting a generated key to another value fails startup naming both values and origins; the same value is allowed; outside sources (command line, system properties, environment, test property sources) win and the `topolith` actuator endpoint shows each mode's origin** (RFC 0005 T-4) | No silent winner inside the artifact (INV-4), while operators, the mode matrix and container tests keep Boot's ordering | RFC 0005, 2026-12-05; owner |
 | D-218 | **With `<kubernetes>true</kubernetes>`, `topolith:generate` writes a `Service` (named by the `service-id`, port default 8080, selector `app.kubernetes.io/name`) and a Helm values fragment with the `topolith.modules` map per serving deployable; no chart, `Deployment`, `Ingress` or probes** (RFC 0005 K-1, K-2) | Topolith writes only what the topology decides, so names cannot drift; image, resources and rollout differ per adopter | RFC 0005, 2026-12-05; owner |
 | D-219 | **Loop calls; see below** | Common chatty calls | RFC 0005 spike 1, 2026-12-05; owner |
+| D-220 | **Report input and index shape; see below** | Reusable analysis | M12.2, 2026-12-05 |
 
 ### D-219 — Loop call origins and iteration
 
@@ -242,6 +243,22 @@ method that is, overrides or inherits `Iterable.forEach`, `Map.forEach` or `Iter
 
 `forEach` and stream pipelines are common forms of chatty calls. Spike 1 found zero parity differences after lambda
 origin normalization across 32 classes and 141 invokedynamic sites.
+
+### D-220 — Report input and index shape
+
+The incubating report API returns the selected module id, version 1, input counts and findings. Its class-path model
+retains source-qualified inputs in host class-path order, sorting resources within each entry. Migrations are only
+resources under `db/` with extensions `.sql`, `.xml`, `.yaml`, `.yml` or `.json`; `db/modules/<id>/**` belongs to
+`<id>` and all other `db/**` migrations are unattributed, without content sniffing. Class and resource bytes are
+read on demand; multi-release entries and `module-info.class` are excluded. The index initially parses host output
+directories and declared module packages (including subpackages), resolving other classes lazily and skipping
+unsupported ASM class versions per class. Identical module/API descriptors are deduplicated; conflicting content
+for the same id fails with TL0006.
+The public incubating tooling surface consists of `ExtractionReport.analyze(List<Path>, String, Options)`, its
+returned report accessors, `Options`, `InputsSummary` and `ReportWriters`; the class-path model and index are internal.
+The internal call-site index retains both bytecode and enclosing source origins, instruction indices, physical
+backward-branch flags and transitive lambda-creation loop context. Method references remain single dynamic sites
+(D-219). Serializable lambda reconstruction emits no call or dynamic sites.
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 

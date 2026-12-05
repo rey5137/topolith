@@ -121,8 +121,9 @@ class ClassPresenceRuntimeHintsTest {
         }
         assertEquals(Set.of("topolith-core", "topolith-processor", "topolith-maven-plugin", "topolith-events",
                 "topolith-spring-boot", "topolith-spring-cloud", "topolith-spring-cloud-gateway",
-                "topolith-spring-test"), modules, "Audit any new main-source root");
+                "topolith-spring-test", "topolith-tooling"), modules, "Audit any new main-source root");
         // The processor runs at compile time; the Maven plugin runs only in Maven, outside native images.
+        // Tooling is build-time only and never on a runtime class path (D-214, AC-BUILD-30).
         // There is no separate contract module: its runtime types live in core.
         for (String module : Set.of("topolith-core", "topolith-processor", "topolith-events")) {
             sources(Path.of("..", module, "src/main/java")).forEach((file, source) ->

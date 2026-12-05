@@ -1,9 +1,12 @@
-package io.github.rey5137.topolith.maven;
+package io.github.rey5137.topolith.tooling.internal;
+
+import io.github.rey5137.topolith.core.Incubating;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,8 +24,9 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /** Reads metadata and symbolic references without loading application classes. */
-final class BytecodeIndex {
-    static final String MODULE = "Lio/github/rey5137/topolith/annotation/TopolithModule;";
+@Incubating
+public final class BytecodeIndex {
+    public static final String MODULE = "Lio/github/rey5137/topolith/annotation/TopolithModule;";
     static final String AUDIENCE = "Lio/github/rey5137/topolith/contract/Audience;";
     private static final String CONSUMER = "Lio/github/rey5137/topolith/contract/ConsumerImplemented;";
     private static final String CONTROLLER = "Lorg/springframework/stereotype/Controller;";
@@ -33,7 +37,7 @@ final class BytecodeIndex {
     private final List<Path> classpath;
     private final Map<Path, Map<String, ClassNode>> jars = new HashMap<>();
 
-    BytecodeIndex(Path output, List<Path> classpath) throws IOException {
+    public BytecodeIndex(Path output, List<Path> classpath) throws IOException {
         this.classpath = classpath;
         if (Files.isDirectory(output)) {
             try (var paths = Files.walk(output)) {
@@ -56,13 +60,17 @@ final class BytecodeIndex {
         cache.putAll(local);
     }
 
+    public Map<String, ClassNode> localClasses() {
+        return Collections.unmodifiableMap(local);
+    }
+
     private static ClassNode read(byte[] bytes) {
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
         return node;
     }
 
-    ClassNode get(String name) throws IOException {
+    public ClassNode get(String name) throws IOException {
         if (cache.containsKey(name)) {
             return cache.get(name);
         }
@@ -98,7 +106,7 @@ final class BytecodeIndex {
         return null;
     }
 
-    Set<String> references(String root, Set<String> apiPackages) {
+    public Set<String> references(String root, Set<String> apiPackages) {
         Set<String> result = new TreeSet<>();
         for (ClassNode node : local.values()) {
             if (inside(node, root) || apiPackages.contains(pkg(node.name))) {
@@ -108,12 +116,12 @@ final class BytecodeIndex {
         return result;
     }
 
-    static String pkg(String name) {
+    public static String pkg(String name) {
         int slash = name.lastIndexOf('/');
         return slash < 0 ? "" : name.substring(0, slash).replace('/', '.');
     }
 
-    static boolean inside(ClassNode node, String root) {
+    public static boolean inside(ClassNode node, String root) {
         String owner = pkg(node.name);
         return owner.equals(root) || owner.startsWith(root + ".");
     }
@@ -142,7 +150,7 @@ final class BytecodeIndex {
     }
 
     /** Why a published class cannot be routed by exact class (D-204), or null for a record or final, concrete class. */
-    static String disallowedKind(ClassNode node) {
+    public static String disallowedKind(ClassNode node) {
         if ((node.access & Opcodes.ACC_ANNOTATION) != 0) { return "an annotation"; }
         if ((node.access & Opcodes.ACC_INTERFACE) != 0) { return "an interface"; }
         if ((node.access & Opcodes.ACC_ENUM) != 0) { return "an enum"; }
@@ -160,7 +168,7 @@ final class BytecodeIndex {
         return node.outerMethod != null ? "a local or anonymous class" : null;
     }
 
-    Set<String> publishes(String root, Set<String> apiPackages) throws IOException {
+    public Set<String> publishes(String root, Set<String> apiPackages) throws IOException {
         String marker = "Lio/github/rey5137/topolith/annotation/TopolithEvent;";
         Map<String, ClassNode> candidates = new HashMap<>(local);
         for (Path entry : classpath) {
@@ -196,7 +204,7 @@ final class BytecodeIndex {
         return result;
     }
 
-    Set<String> provides(String root, Set<String> apiPackages, Set<String> listed) throws IOException {
+    public Set<String> provides(String root, Set<String> apiPackages, Set<String> listed) throws IOException {
         Set<String> found = new TreeSet<>(listed);
         for (ClassNode node : local.values()) {
             if (node.outerClass == null && inside(node, root) && concrete(node)
@@ -224,7 +232,7 @@ final class BytecodeIndex {
         return found;
     }
 
-    boolean contract(ClassNode node, Set<String> apiPackages) throws IOException {
+    public boolean contract(ClassNode node, Set<String> apiPackages) throws IOException {
         if (node == null || (node.access & Opcodes.ACC_INTERFACE) == 0
                 || (node.access & Opcodes.ACC_ANNOTATION) != 0 || node.permittedSubclasses != null
                 || !apiPackages.contains(pkg(node.name)) || annotation(node, CONSUMER) != null) {
@@ -245,7 +253,7 @@ final class BytecodeIndex {
         return (node.access & Opcodes.ACC_PUBLIC) != 0;
     }
 
-    Set<String> audiences(String root) throws IOException {
+    public Set<String> audiences(String root) throws IOException {
         Set<String> result = new TreeSet<>();
         for (ClassNode node : local.values()) {
             if (node.outerClass != null || !inside(node, root) || !concrete(node)) {
@@ -317,7 +325,7 @@ final class BytecodeIndex {
         return false;
     }
 
-    static AnnotationNode annotation(ClassNode node, String descriptor) {
+    public static AnnotationNode annotation(ClassNode node, String descriptor) {
         return find(annotationList(node), descriptor);
     }
 
@@ -340,7 +348,7 @@ final class BytecodeIndex {
         return annotations.stream().filter(a -> a.desc.equals(descriptor)).findFirst().orElse(null);
     }
 
-    static String value(AnnotationNode annotation, String key) {
+    public static String value(AnnotationNode annotation, String key) {
         if (annotation != null && annotation.values != null) {
             for (int i = 0; i < annotation.values.size(); i += 2) {
                 if (annotation.values.get(i).equals(key)) {
@@ -351,7 +359,7 @@ final class BytecodeIndex {
         return "";
     }
 
-    static Set<String> values(AnnotationNode annotation, String key) {
+    public static Set<String> values(AnnotationNode annotation, String key) {
         Set<String> result = new TreeSet<>();
         if (annotation != null && annotation.values != null) {
             for (int i = 0; i < annotation.values.size(); i += 2) {

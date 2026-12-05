@@ -55,6 +55,7 @@
         <module>topolith-spring-cloud-gateway</module>
         <module>topolith-processor</module>
         <module>topolith-spring-test</module>
+        <module>topolith-tooling</module>
         <module>topolith-maven-plugin</module>
         <module>samples</module>
     </modules>

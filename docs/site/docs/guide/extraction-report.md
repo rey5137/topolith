@@ -9,6 +9,18 @@ Set `topolith.module` to the id of a module whose implementation is on the host 
 when at least one blocker exists. An unknown or absent module fails with `TL0081`; blockers under `blocker` fail with
 `TL0082` after the files are written.
 
+Run the goal on the host project only: from a multi-module checkout pass `-pl <host>` (with `-am` if its modules are not
+installed) or `-f <host>/pom.xml`. The goal skips `pom` packaging with an info message. It reads the host's compiled
+classes, so run `compile` first (`./mvnw compile topolith:report ...`); a missing `target/classes` fails with a hint to
+compile, but a stale one is read as it is.
+
+An input the report cannot read, such as a class file newer than the analyzer supports or a Liquibase XML, YAML or JSON
+changelog that does not parse, may hide a blocker. Such inputs are listed in `inputs.unreadable` and logged as a warning.
+Under `blocker` they fail the goal with `TL0083`, with or without blockers, after the files are written. The goal reads
+every migration, and each class in the host output and the module packages, plus any other class an analysis step looks
+up; a dependency class nothing looks up is not listed. Messages name at most ten inputs, and the report has the full
+list.
+
 The goal writes `target/topolith/report/<id>.md` and `target/topolith/report/<id>.json` under the host build directory.
 Both use report version 1. The report groups findings as **blockers** (issues to resolve before extraction), **cost**
 (consequences to plan for), and **info** (context for the new host). Its **not visible** section lists the limits of
@@ -20,7 +32,7 @@ default schema would make shared. Filter on `severity`, not `kind`.
 Each JSON finding has a `kind`, a `severity`, an `evidence` object naming each role (for example a frozen reference's
 `from` and `to`, or a remote call's `caller`, `callee` and `count`), the involved `classes` and `members`, a `message`
 and a `fix`. Report version 1 changes only by adding kinds, keys and input counts, so a CI script should ignore keys
-and kinds it does not know. The report names no local paths, so it does not depend on where the host was built.
+and kinds it does not know. `inputs.unreadable` is a list of strings: dotted class names and migration paths. The report names no local paths, so it does not depend on where the host was built.
 
 ## CI example
 

@@ -24,14 +24,16 @@ class ExtractionReportWritersTest {
                         List.of("c"), List.of(), "second finding", "use API"),
                 new Finding(Kind.SHARED_TABLE, Severity.COST, Map.of(), List.of(), List.of(), "cost", "inspect")))) {
             ExtractionReport report = new ExtractionReport("payment",
-                    new ExtractionReport.InputsSummary(2, 3, 4, 5, 6, 1), findings);
+                    new ExtractionReport.InputsSummary(2, 3, 4, 5, 6, 1,
+                            List.of("db/shared/a-b.xml", "example.Future")), findings);
             String json = ReportWriters.json(report);
             String markdown = ReportWriters.markdown(report);
             Map<String, Object> parsedJson = parseJson(json);
             Map<String, Object> parsedMarkdown = parseMarkdown(markdown);
             assertEquals(Map.of("report-version", 1, "module-id", "payment",
                     "inputs", Map.of("modules", 2, "apis", 3, "baselines", 4, "migrations", 5,
-                            "classes", 6, "skipped-classes", 1),
+                            "classes", 6, "skipped-classes", 1,
+                            "unreadable", List.of("db/shared/a-b.xml", "example.Future")),
                     "not-visible", report.notVisible(),
                     "findings", report.findings().stream()
                             .map(ExtractionReportWritersTest::fields).toList()), parsedJson);
@@ -47,7 +49,7 @@ class ExtractionReportWritersTest {
     void ac_rep_02_strings_round_trip_quotes_controls_unicode_and_markdown_syntax() {
         String value = "\"\\\b\f\n\r\t\u0000\u001f / café \ud83d\ude80 \ud800 &<> |*_`[]()#!-~";
         ExtractionReport report = new ExtractionReport(value,
-                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of(
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0, List.of()), List.of(
                         new Finding(Kind.SHARED_TABLE, Severity.BLOCKER, evidence("table", value, "migration", ""),
                                 List.of(value, ""), List.of(value), value, "")));
         Map<String, Object> json = parseJson(ReportWriters.json(report));
@@ -87,7 +89,7 @@ class ExtractionReportWritersTest {
                 List.of(), List.of(), "message", "fix");
         List<Finding> input = new ArrayList<>(List.of(fifth, fourth, third, second, first, secondByEvidence));
         ExtractionReport report = new ExtractionReport("payment",
-                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), input);
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0, List.of()), input);
         input.clear();
         assertEquals(List.of(secondByEvidence, second, first, third, fourth, fifth), report.findings());
         assertThrows(UnsupportedOperationException.class, () -> report.findings().clear());
@@ -110,7 +112,8 @@ class ExtractionReportWritersTest {
 
     @Test
     void ac_rep_02_evidence_keys_keep_insertion_order_in_json_and_markdown() {
-        ExtractionReport report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0),
+        ExtractionReport report = new ExtractionReport("order",
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0, List.of()),
                 List.of(new Finding(Kind.FROZEN_NON_API_REFERENCE, Severity.BLOCKER, evidence("to", "b", "from", "a"),
                         List.of("a", "b"), List.of(), "message", "fix")));
         String json = ReportWriters.json(report);
@@ -139,7 +142,7 @@ class ExtractionReportWritersTest {
     @Test
     void ac_rep_16_visibility_limits_are_fixed_immutable_and_in_both_formats() {
         ExtractionReport report = new ExtractionReport("order",
-                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of());
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0, List.of()), List.of());
         List<String> limits = List.of("Reflection", "SpEL", "Spring Data derived and native queries",
                 "String-built SQL", "Physical naming strategies",
                 "Calls through a dependency absent from the host class path",
@@ -167,6 +170,8 @@ class ExtractionReportWritersTest {
     static Map<String, Object> parseMarkdown(String text) {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> inputs = new LinkedHashMap<>();
+        List<String> unreadable = new ArrayList<>();
+        inputs.put("unreadable", unreadable);
         List<Map<String, Object>> findings = new ArrayList<>();
         Map<String, Object> finding = null;
         for (String line : text.split("\n")) {
@@ -177,6 +182,8 @@ class ExtractionReportWritersTest {
             } else if (line.matches("\\| (modules|apis|baselines|migrations|classes|skipped-classes) \\| [0-9]+ \\|")) {
                 String[] cells = line.split("\\|");
                 inputs.put(cells[1].strip(), Integer.parseInt(cells[2].strip()));
+            } else if (line.startsWith("| unreadable | ")) {
+                unreadable.add(decodeMarkdown(line.substring(15, line.length() - 2)));
             } else if (line.startsWith("#### ")) {
                 finding = new LinkedHashMap<>();
                 finding.put("kind", line.substring(5));

@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
@@ -108,8 +109,22 @@ public final class ExtractionReport {
         }
     }
 
+    /**
+     * {@code unreadable} names each input the report could not read and so could not analyse: a dotted class name
+     * ASM cannot read or a migration path that does not parse (D-225).
+     */
     public record InputsSummary(int modules, int apis, int baselines, int migrations, int classes,
-                                int skippedClasses) { }
+                                int skippedClasses, List<String> unreadable) {
+        public InputsSummary {
+            unreadable = List.copyOf(unreadable);
+        }
+    }
+
+    /** At most ten names, then a count of the rest; the report keeps the full list. */
+    private static String names(List<String> names) {
+        String shown = String.join(", ", names.subList(0, Math.min(10, names.size())));
+        return names.size() > 10 ? shown + " and " + (names.size() - 10) + " more" : shown;
+    }
 
     public int reportVersion() {
         return 1;
@@ -125,13 +140,20 @@ public final class ExtractionReport {
                 type.name().startsWith(matches.getFirst().packageName().replace('.', '/') + "/")
                         && !type.name().endsWith("/package-info") && !type.name().endsWith("/module-info"))) {
             throw new TopolithException(new Diagnostic(TopolithCode.TL0081,
-                    "Module '" + moduleId + "' is unknown or its implementation is absent from the host class path.",
-                    "Add the module implementation to the host runtime class path."));
+                    "Module '" + moduleId + "' is unknown or its implementation is absent from the host class path"
+                            + (index.skippedClasses() == 0 ? "."
+                            : "; " + index.skippedClasses() + " class(es) were skipped as unreadable ("
+                                    + names(index.unreadableClasses()) + ") and may be the module."),
+                    "Add the module implementation to the host runtime class path."
+                            + (index.skippedClasses() == 0 ? ""
+                            : " Compile with a Java release ASM can read, or upgrade Topolith.")));
         }
         var findings = new ArrayList<>(BlockerFindings.analyze(model, matches.getFirst(), index));
         findings.addAll(CostFindings.analyze(model, matches.getFirst(), index));
+        var unreadable = new TreeSet<>(index.unreadableClasses());
+        unreadable.addAll(model.unreadableMigrations());
         return new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),
-                model.baselines().size(), model.migrations().size(), model.classes().size(), index.skippedClasses()),
-                findings);
+                model.baselines().size(), model.migrations().size(), model.classes().size(), index.skippedClasses(),
+                List.copyOf(unreadable)), findings);
     }
 }

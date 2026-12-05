@@ -234,6 +234,24 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-222 | **Fixed bytecode visibility limits; see below** | Analysis limits | M12.4, 2026-12-05 |
 | D-223 | **Named finding evidence and report versioning; see below** | CI consumers | M12 gate, 2026-12-05; owner |
 | D-224 | **Unroutable and shared-table findings follow the runtime; near misses are costs; see below** | No false blockers (R-REP-04) | M12 gate, 2026-12-05 |
+| D-225 | **Unreadable inputs are listed in `inputs.unreadable`; `fail-on=blocker` fails on them with TL0083; see below** | A partial read must not pass the gate | M12 gate, 2026-12-05; owner |
+
+### D-225 — Unreadable inputs
+
+An input the report could not read is an input it could not analyse, so a blocker it would have produced may be
+missing. `inputs.unreadable` lists each one, sorted: the dotted name of a class ASM cannot read (a class file version
+newer than ASM supports) and the path of an XML, YAML or JSON migration that does not parse. The scope is what the
+analysis actually consulted, never a class-path sweep. Every migration is parsed, whichever module it belongs to. A
+class is listed when it is scanned (host output and module packages) or when an analysis step looks it up (for example
+the contract types a module provides). A dependency class nothing looks up is not listed, even if ASM
+cannot read it. `skipped-classes` is the number of unreadable classes. `topolith:report` logs a WARN naming the inputs
+and, under `fail-on=blocker`, fails with TL0083 even when there is no blocker; with blockers too it reports TL0083 and
+TL0082 together. Under `none` it succeeds. Messages, the WARN and the TL0081 note name at most ten inputs, then
+"and N more"; the report keeps the full list. TL0081 mentions the skipped classes, since an unreadable module class
+looks like an absent implementation. The key is additive under D-223.
+
+`topolith:report` also skips `pom` packaging with an info log, fails with a "compile the host first" message when the
+host's classes directory is missing, and builds TL0082 as a `Diagnostic` with fix text like TL0081.
 
 ### D-224 — Listed, inferred and schema-qualified blocker rules
 

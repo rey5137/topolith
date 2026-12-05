@@ -35,6 +35,12 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
         resources = List.copyOf(resources);
     }
 
+    /** Paths of the migrations whose XML, YAML or JSON does not parse, so they contribute no tables. */
+    public List<String> unreadableMigrations() {
+        return migrations.stream().filter(migration -> MigrationTables.read(migration).isEmpty())
+                .map(Migration::path).distinct().sorted().toList();
+    }
+
     public record Baseline(String source, String moduleId, Set<BoundaryBaseline.Violation> violations) {
         public Baseline {
             violations = Set.copyOf(violations);

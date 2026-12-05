@@ -18,13 +18,17 @@ Version 0.1.0 is on Maven Central. It ships:
 - **AOT and native builds** ([guide](native.md)) and the `topolith:verify` Maven goal.
 - **Samples:** a reference app whose monolith, hybrid and `none` hosts pass the same payment tests.
 
+## In development
+
+The [extraction report](guide/extraction-report.md) is available in the unreleased version.
+
 ## What comes after
 
 Plans are ordered, not dated; release numbers are provisional. No scope is fixed yet for 0.2 and 0.3.
 
 | Release | Scope |
 |---|---|
-| 0.4 | Topology as configuration (`topology.yml`), an extraction report that shows what would break if a module were split out, and Helm and Kubernetes generation. |
+| 0.4 | Topology as configuration (`topology.yml`) and Helm and Kubernetes generation. |
 | 0.5 | Legacy adoption tooling: an `adopt` goal for the [checklist](guide/legacy-adoption.md), per-module configuration files and data-ownership checks. |
 | Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups, a Backstage catalog export and a Consul registrar SPI. |
 

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Added `topolith-tooling` with the incubating extraction report API and Markdown and JSON writers, plus the
+  `topolith:report` Maven goal. Reports identify extraction blockers, costs and informational findings; TL0081 and
+  TL0082 diagnose an absent module and blocker-gated failure respectively.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

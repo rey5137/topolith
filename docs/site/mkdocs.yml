@@ -63,6 +63,7 @@ nav:
       - Events: events.md
       - Boundaries: boundaries.md
   - Guides:
+      - Extraction report: guide/extraction-report.md
       - Legacy adoption: guide/legacy-adoption.md
       - Testing: testing.md
       - AOT and native builds: native.md

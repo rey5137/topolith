@@ -132,5 +132,5 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0078` | The publisher's host does not externalize a listened event, or uses another broker per destination or destination | warning | Align publisher destination and broker with the listener. |
 | `TL0079` | Event subscription needs a nonblank spring.application.name | failure | Set spring.application.name. |
 | `TL0080` | Event transport cannot prepare its outbound destination | failure | Check broker connectivity and destination configuration. |
-| `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path. |
-| `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`. |
+| `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path; see the [extraction report guide](guide/extraction-report.md). |
+| `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |

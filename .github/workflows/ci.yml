@@ -34,6 +34,32 @@ jobs:
       - run: python3 .github/scripts/ac_audit.py
       - run: ./mvnw -B -ntp verify
 
+  extraction-report:
+    name: Payment extraction report
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: ./mvnw -B -q install -DskipTests
+      - name: Report payment extraction
+        run: |
+          version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          ./mvnw -B -f samples/hosts/monolith/pom.xml \
+            "io.github.rey5137:topolith-maven-plugin:${version}:report" \
+            -Dtopolith.module=payment -Dtopolith.report.fail-on=blocker
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: payment-extraction-report
+          path: samples/hosts/monolith/target/topolith/report/
+
   aot-jvm:
     name: Payment contracts (JVM AOT)
     runs-on: ubuntu-latest

@@ -136,7 +136,7 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0083` | Unreadable report input | failure | Fix the named input; see [report](guide/extraction-report.md). |
 
-TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. In M13, an unreadable or malformed
+TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. An unreadable or malformed
 recorded file fails under either fail-on setting; fix the named `target/topolith/calls/*.jsonl` file or rerun its tests
 to regenerate it. The existing class/migration fix is to repair the migration or compile with a Java release the
 analyzer reads.

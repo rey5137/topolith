@@ -118,6 +118,22 @@ class ModuleCallRecorderTest {
     }
 
     @Test
+    void ac_test_35_without_spring_tx_the_in_transaction_count_is_zero() {
+        var filtered = new ModuleCallRecorder(id -> Mode.INTERNAL,
+                new org.springframework.boot.test.context.FilteredClassLoader("org.springframework.transaction"));
+        var filteredRegistry = ObservationRegistry.create();
+        filteredRegistry.observationConfig().observationHandler(filtered);
+        filtered.begin(run, "noTx");
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        var context = new ModuleCallContext("beta", Mode.INTERNAL, Contract.class, "read");
+        context.setCallerModule("alpha");
+        Observation.createNotStarted("topolith.module.call", () -> context, filteredRegistry).start().stop();
+        filtered.end();
+        assertEquals(0, row("alpha", "beta").path("in-transaction").asInt());
+        assertEquals(1, row("alpha", "beta").path("count").asInt());
+    }
+
+    @Test
     void ac_test_35_transaction_is_sampled_at_start_and_errors_still_count() {
         recorder.begin(run, "transactions");
         TransactionSynchronizationManager.setActualTransactionActive(true);

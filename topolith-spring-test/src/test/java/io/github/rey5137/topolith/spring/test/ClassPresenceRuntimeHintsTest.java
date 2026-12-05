@@ -75,7 +75,7 @@ class ClassPresenceRuntimeHintsTest {
         }
         // Descriptor-driven contract names have type hints from TopologyRuntimeHints.
         assertEquals(Set.of("ByValue.java:contract", "ByValue.java:name"), computed);
-        assertEquals(7, names.size());
+        assertEquals(8, names.size());
         RuntimeHints hints = new RuntimeHints();
         new SpringTestRuntimeHints().registerHints(hints, getClass().getClassLoader());
         for (String name : names) {

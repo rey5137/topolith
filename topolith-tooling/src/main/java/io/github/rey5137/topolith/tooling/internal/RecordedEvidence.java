@@ -70,9 +70,10 @@ public final class RecordedEvidence {
         if (!node.isObject()) throw new IllegalArgumentException();
         Key key = new Key(string(node, "test"), string(node, "caller"), string(node, "callee"),
                 string(node, "contract"), string(node, "method"));
-        int hash = key.test().lastIndexOf('#');
-        if (hash <= 0 || hash == key.test().length() - 1
-                || !filename.equals(key.test().substring(0, hash) + ".jsonl")) {
+        // A Kotlin backtick method name may contain '#'; binary class names cannot.
+        String stem = filename.endsWith(".jsonl") ? filename.substring(0, filename.length() - 6) : null;
+        if (stem == null || stem.isEmpty() || !key.test().startsWith(stem + "#")
+                || key.test().length() <= stem.length() + 1) {
             throw new IllegalArgumentException("test class must match filename");
         }
         long count = number(node, "count", 1);

@@ -16,21 +16,38 @@ import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.ClassUtils;
 
 /** R-TEST-07: counts starts, retaining only the evidence vocabulary of D-227. */
 final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>, BeanPostProcessor {
     private final Function<String, Mode> modes;
+    private final java.util.function.BooleanSupplier transactionActive;
     private final Object startKey = new Object();
     private final ThreadLocal<Invocation> current = new ThreadLocal<>();
 
     ModuleCallRecorder(Function<String, Mode> modes) {
+        this(modes, ModuleCallRecorder.class.getClassLoader());
+    }
+
+    ModuleCallRecorder(Function<String, Mode> modes, ClassLoader loader) {
         this.modes = modes;
+        this.transactionActive = ClassUtils.isPresent(Transactions.PROBE, loader) ? Transactions::active : () -> false;
+    }
+
+    /** Keeps spring-tx (optional) unloaded unless the probe found it. */
+    private static final class Transactions {
+        static final String PROBE = "org.springframework.transaction.support.TransactionSynchronizationManager";
+
+        static boolean active() {
+            return org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive();
+        }
     }
 
     static void install(ConfigurableApplicationContext context) {
         var beans = context.getBeanFactory();
-        var recorder = new ModuleCallRecorder(id -> beans.getBean(Topology.class).mode(id));
+        var recorder = new ModuleCallRecorder(id -> beans.getBean(Topology.class).mode(id),
+                context.getClassLoader() != null ? context.getClassLoader() : ModuleCallRecorder.class.getClassLoader());
         beans.registerSingleton(ModuleCallRecorder.class.getName(), recorder);
     }
 
@@ -86,7 +103,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
                     context.contract().getName(), context.method());
             Row row = invocation.run.rows.computeIfAbsent(key, ignored -> new Row());
             row.roots.merge(ordinal, 1L, Long::sum);
-            if (TransactionSynchronizationManager.isActualTransactionActive()) { row.inTransaction++; }
+            if (transactionActive.getAsBoolean()) { row.inTransaction++; }
             for (int i = 0; i < ancestors.size(); i++) {
                 if (!ancestors.get(i).callerModule().equals(context.moduleId())) { continue; }
                 List<String> chain = new ArrayList<>();

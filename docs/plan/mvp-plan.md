@@ -265,11 +265,20 @@ Builds RFC 0005 R-3 (D-213).
 | M13.1 | Spike first (RFC 0005 spike 2: a parent `topolith.module.call` observation is visible to a handler in internal and loopback mode); a failed spike stops the slice for an owner decision. Spec: R-REP-03 recorded findings in `api/17-report.md`, the recorder in `test/21-test-helpers.md` (new R-TEST rule), their ACs and any TL code | Spike recorded; M13 rules and ACs written |
 | M13.2 | The recorder in `topolith-spring-test`: an `ObservationHandler` on `topolith.module.call`, on with `topolith.test.record-calls=true`, writing `target/topolith/calls/<test class>.jsonl` (caller, callee, contract method, count, largest count per root call, in-transaction count, nested calls); nothing written when off; INV-2 test that a `none` module gets no entry | M13.2-owned ACs |
 | M13.3 | The report reads recorded files: chatty calls (`topolith.report.chatty-threshold`, default 10), bounce-back chains, measured volume ranking the static call sites, each naming its test; a malformed file fails the goal naming it; the sample's mode-matrix run records calls and the CI report step reads them; docs; CHANGELOG | M13.3-owned ACs; docs site and CHANGELOG cover M13 |
+| M13.4 | RFC 0005 amendment (record every eligible call whatever thread starts it, explicit attribution, never inferred from the number of running tests) and spec: D-230 and the decisions it needs, R-TEST-07 rewritten (test-invocation identity, recorder-only propagation, audit of unattributed, late and conflicting starts, finalization, exclusive-context sessions), D-227 recorded file v2 with version, provenance and audit, R-REP-03 coverage, TL0084 in `reference/90` with its `TopolithCode` constant, AC-TEST-40..49 and AC-REP-32..35; the amendment stops for owner acceptance | RFC amendment accepted; rules, ACs and TL row written |
+| M13.5 | Recorder core: an identity per test invocation, a recorder-private context registry (`context-propagation`), recorder ancestry kept after the parent observation stops, recorded file v2 with the audit, finalization and verification that fails a run with unresolved attribution (TL0084), recording requested without a usable observation registry fails setup; concurrent tests and cached contexts never exchange identities | M13.5-owned ACs (AC-TEST-44, -45, -47, -49) |
+| M13.6 | HTTP: test-client adapters for `TestRestTemplate`, `WebTestClient` and `MockMvc` carrying the invocation token per request, a test-only server filter restoring recorder scope (servlet async dispatch included), an explicit adapter for unmanaged clients; a missing or invalid token is an audited start | AC-TEST-40 |
+| M13.7 | Asynchronous work: `@Async` and Spring executors decorated at submission (existing decorators kept), captured `CompletableFuture` wrappers, `@Scheduled` ticks recorded as unassigned context activity unless run in an explicit scope, in-process event delivery (after-commit kept) and a broker-side correlation adapter or consumer scope | AC-TEST-41, -42 |
+| M13.8 | WebFlux (identity and ancestry in the Reactor Context, only recorder state restored), exclusive-context recording sessions, the recorder on/off parity suite across modes | AC-TEST-43, -46, -48 |
+| M13.9 | The report reads recorded file v2: coverage counts and attribution policy in Markdown and JSON, legacy files report coverage unknown, unresolved or unfinalized evidence fails with TL0084, unattributed volume never becomes a test-named finding; the sample's inherited `POST /user/orders` test records its user-to-payment row; docs; CHANGELOG | AC-REP-32..35; docs site and CHANGELOG cover the amendment |
 
-**Model:** `opus` / `high` for M13.1 (observation semantics across modes).
+**Model:** `opus` / `high` for M13.1 and M13.4 to M13.8 (observation semantics, propagation and parity across modes,
+activation); architect review at the gate.
 
 **Exit:** a fixture with a call in a loop and a bounce-back chain shows both as recorded costs naming their tests, the
-recorder off writes nothing, and a `none` module has no recorder entry.
+recorder off writes nothing, a `none` module has no recorder entry, calls started on an embedded-server request thread,
+an executor and a reactive hop are recorded under the test that caused them, and no eligible start goes unaccounted
+(attributed, or counted in the audit).
 
 ## 15. M14 — Topology as configuration
 

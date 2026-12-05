@@ -34,6 +34,8 @@ public final class ReportWriters {
             row(out, "fix", finding.fix());
             out.append('\n');
         }
+        out.append("\n## Not visible to bytecode\n\n");
+        for (String limit : report.notVisible()) out.append("- ").append(markdownText(limit)).append('\n');
         return out.toString();
     }
 
@@ -79,7 +81,8 @@ public final class ReportWriters {
             out.append(", \"message\": ").append(jsonString(finding.message()));
             out.append(", \"fix\": ").append(jsonString(finding.fix())).append('}');
         }
-        return out.append("]\n}\n").toString();
+        return out.append("],\n  \"not-visible\": ").append(jsonStrings(report.notVisible()))
+                .append("\n}\n").toString();
     }
 
     private static String jsonStrings(java.util.List<String> values) {

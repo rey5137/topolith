@@ -298,8 +298,16 @@ public final class BytecodeIndex {
         return (node.access & Opcodes.ACC_PUBLIC) != 0;
     }
 
+    record AudienceHandler(CallSiteIndex.Method method, Set<String> audiences, Set<String> paths) { }
+
     public Set<String> audiences(String root) throws IOException {
         Set<String> result = new TreeSet<>();
+        audienceHandlers(root).forEach(handler -> result.addAll(handler.audiences()));
+        return result;
+    }
+
+    List<AudienceHandler> audienceHandlers(String root) throws IOException {
+        List<AudienceHandler> result = new ArrayList<>();
         for (ClassNode node : local.values()) {
             if (node.outerClass != null || !inside(node, root) || !concrete(node)) {
                 continue;
@@ -321,6 +329,7 @@ public final class BytecodeIndex {
                         continue;
                     }
                     boolean mapped = false;
+                    Set<String> paths = null;
                     AnnotationNode audience = null;
                     for (ClassNode owner : parents) {
                         for (MethodNode candidate : owner.methods) {
@@ -328,7 +337,9 @@ public final class BytecodeIndex {
                                     && parameters(candidate).equals(parameters(method))) {
                                 List<AnnotationNode> annotations = annotations(candidate.visibleAnnotations,
                                         candidate.invisibleAnnotations);
-                                mapped |= annotated(annotations, MAPPING, new HashSet<>());
+                                Set<String> candidatePaths = mappingPaths(annotations, new HashSet<>());
+                                mapped |= candidatePaths != null;
+                                if (paths == null) paths = candidatePaths;
                                 if (audience == null) {
                                     audience = find(annotations, AUDIENCE);
                                 }
@@ -343,12 +354,49 @@ public final class BytecodeIndex {
                         audience = info == null ? null : annotation(info, AUDIENCE);
                     }
                     if (mapped) {
-                        result.addAll(values(audience, "value"));
+                        Set<String> prefixes = null;
+                        for (ClassNode owner : parents) {
+                            if (prefixes == null) prefixes = mappingPaths(annotationList(owner), new HashSet<>());
+                        }
+                        if (prefixes == null) prefixes = Set.of("");
+                        Set<String> routes = new TreeSet<>();
+                        for (String prefix : prefixes) {
+                            for (String path : paths) {
+                                if (!prefix.contains("${") && !prefix.contains("#{")
+                                        && !path.contains("${") && !path.contains("#{")) {
+                                    String route = prefix.isEmpty() ? path : path.isEmpty() ? prefix
+                                            : prefix.replaceAll("/+$", "") + "/" + path.replaceAll("^/+", "");
+                                    routes.add(route.isEmpty() || route.startsWith("/") ? route : "/" + route);
+                                }
+                            }
+                        }
+                        result.add(new AudienceHandler(new CallSiteIndex.Method(node.name, method.name, method.desc),
+                                values(audience, "value"), routes));
                     }
                 }
             }
         }
         return result;
+    }
+
+    private Set<String> mappingPaths(List<AnnotationNode> annotations, Set<String> seen) throws IOException {
+        for (AnnotationNode annotation : annotations) {
+            if (annotation.desc.equals(MAPPING) || annotation.desc.matches(
+                    "Lorg/springframework/web/bind/annotation/(Get|Post|Put|Delete|Patch)Mapping;")) {
+                Set<String> paths = values(annotation, "path");
+                if (paths.isEmpty()) paths = values(annotation, "value");
+                return paths.isEmpty() ? Set.of("") : paths;
+            }
+            if (seen.add(annotation.desc)) {
+                ClassNode type = get(annotation.desc.substring(1, annotation.desc.length() - 1));
+                if (type != null) {
+                    Set<String> paths = mappingPaths(annotationList(type), seen);
+                    // A composed annotation's aliases cannot be merged without Spring's runtime model.
+                    if (paths != null) return Set.of();
+                }
+            }
+        }
+        return null;
     }
 
     private static String parameters(MethodNode method) {

@@ -231,6 +231,15 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-219 | **Loop calls; see below** | Common chatty calls | RFC 0005 spike 1, 2026-12-05; owner |
 | D-220 | **Report input and index shape; see below** | Reusable analysis | M12.2, 2026-12-05 |
 | D-221 | **Structured findings; see below** | Writer equivalence | M12.3, 2026-12-05 |
+| D-222 | **Fixed bytecode visibility limits; see below** | Analysis limits | M12.4, 2026-12-05 |
+
+### D-222 — Fixed bytecode visibility limits
+
+`ExtractionReport.notVisible()` returns an immutable list of R-REP-02's fixed limits: reflection; SpEL; Spring Data
+derived and native queries; string-built SQL; calls through a dependency absent from the host class path; and
+higher-order calls outside the listed JDK iteration methods. The list participates in report equality and hashing.
+Markdown includes a "Not visible to bytecode" section and JSON a `not-visible` array, including for reports with no
+findings. The unreleased report version stays 1 (AC-REP-16).
 
 ### D-221 — Structured extraction findings
 

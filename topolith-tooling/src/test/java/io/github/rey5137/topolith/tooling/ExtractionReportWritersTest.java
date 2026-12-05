@@ -32,6 +32,7 @@ class ExtractionReportWritersTest {
             assertEquals(Map.of("report-version", 1, "module-id", "payment",
                     "inputs", Map.of("modules", 2, "apis", 3, "baselines", 4, "migrations", 5,
                             "classes", 6, "skipped-classes", 1),
+                    "not-visible", report.notVisible(),
                     "findings", report.findings().stream()
                             .map(ExtractionReportWritersTest::fields).toList()), parsedJson);
             assertEquals(parsedJson, parsedMarkdown);
@@ -88,6 +89,27 @@ class ExtractionReportWritersTest {
         assertTrue(markdown.indexOf("### BLOCKER") < markdown.indexOf("### COST"));
     }
 
+    @Test
+    void ac_rep_16_visibility_limits_are_fixed_immutable_and_in_both_formats() {
+        ExtractionReport report = new ExtractionReport("order",
+                new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0), List.of());
+        List<String> limits = List.of("Reflection", "SpEL", "Spring Data derived and native queries",
+                "String-built SQL", "Calls through a dependency absent from the host class path",
+                "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining"
+                        + " and java.util.stream");
+        assertEquals(limits, report.notVisible());
+        assertThrows(UnsupportedOperationException.class, () -> report.notVisible().clear());
+        assertTrue(ReportWriters.markdown(report).contains("## Not visible to bytecode\n"));
+        assertEquals(limits, parseMarkdown(ReportWriters.markdown(report)).get("not-visible"));
+        assertEquals(limits, parseJson(ReportWriters.json(report)).get("not-visible"));
+        ExtractionReport equal = new ExtractionReport("order", report.inputs(), List.of());
+        assertEquals(equal, report);
+        assertEquals(equal.hashCode(), report.hashCode());
+        assertEquals(java.util.Objects.hash(report.moduleId(), report.inputs(), report.findings(), limits),
+                report.hashCode());
+        assertEquals(1, parseJson(ReportWriters.json(report)).get("report-version"));
+    }
+
     private static Map<String, Object> fields(Finding finding) {
         return Map.of("kind", finding.kind().name(), "severity", finding.severity().name(),
                 "classes", finding.classes(), "members", finding.members(),
@@ -126,6 +148,8 @@ class ExtractionReportWritersTest {
         }
         report.put("inputs", inputs);
         report.put("findings", findings);
+        report.put("not-visible", text.lines().filter(line -> line.startsWith("- "))
+                .map(line -> decodeMarkdown(line.substring(2))).toList());
         return report;
     }
 

@@ -351,7 +351,19 @@ class ExtractionReportBlockersTest {
             expected.add(key(Kind.UNROUTABLE_CONTRACT, List.of(ORDER_API + entry.getKey()),
                     List.of(ORDER_API + entry.getKey() + "#" + entry.getValue() + "()Ljava/lang/String;")));
         }
-        List<Finding> findings = analyze(host);
+        List<Finding> all = analyze(host);
+        List<Finding> findings = all.stream().filter(finding -> finding.severity() == Severity.BLOCKER).toList();
+        assertEquals(25, findings.size());
+        assertEquals(4, all.size() - findings.size());
+        assertEquals(1, kind(all, Kind.EVENT_BOUNDARY).size());
+        assertEquals(1, kind(all, Kind.REQUIRED_PEER).size());
+        List<Finding> costs = kind(all, Kind.REMOTE_CALL_SITE);
+        assertEquals(2, costs.size());
+        assertEquals(Set.of(PAYMENT_API + "Called", PAYMENT_API + "Referenced"), costs.stream()
+                .flatMap(finding -> finding.classes().stream()).filter(name -> name.startsWith(PAYMENT_API))
+                .collect(Collectors.toSet()));
+        assertTrue(costs.stream().allMatch(finding -> finding.severity() == Severity.COST
+                && finding.message().startsWith("1 call sites")));
         assertEquals(expected, findings.stream().map(ExtractionReportBlockersTest::key).collect(Collectors.toSet()));
         assertEquals(expected.size(), findings.size());
         for (Finding finding : findings) {
@@ -361,7 +373,7 @@ class ExtractionReportBlockersTest {
             assertFalse(finding.fix().isBlank());
             if (finding.kind() != Kind.FROZEN_NON_API_REFERENCE) assertFalse(finding.members().isEmpty());
         }
-        assertEquals(findings, analyze(host));
+        assertEquals(all, analyze(host));
         Path jar = temp.resolve("host.jar");
         try (var out = new JarOutputStream(Files.newOutputStream(jar)); var paths = Files.walk(host)) {
             for (Path file : paths.filter(Files::isRegularFile).sorted().toList()) {
@@ -370,7 +382,11 @@ class ExtractionReportBlockersTest {
                 out.closeEntry();
             }
         }
-        List<Finding> packaged = analyze(jar);
+        List<Finding> packagedAll = analyze(jar);
+        List<Finding> packaged = packagedAll.stream()
+                .filter(finding -> finding.severity() == Severity.BLOCKER).toList();
+        assertEquals(all.size(), packagedAll.size());
+        assertEquals(kind(all, Kind.REMOTE_CALL_SITE), kind(packagedAll, Kind.REMOTE_CALL_SITE));
         assertEquals(findings.size(), packaged.size());
         assertEquals(expected.stream().map(value -> value.replace(host + "!/", jar + "!/"))
                         .collect(Collectors.toSet()),

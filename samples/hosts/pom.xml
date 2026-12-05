@@ -18,7 +18,7 @@
         <module>gateway</module>
     </modules>
     <properties>
-        <revision>0.1.0-SNAPSHOT</revision>
+        <revision>0.2.0-SNAPSHOT</revision>
         <topolith.version>${project.version}</topolith.version>
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.compiler.release>21</maven.compiler.release>

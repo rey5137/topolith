@@ -68,13 +68,13 @@ This RFC plans release 0.2.0. It takes RFC 0001 §10's "0.4" row, since the "0.2
 | Shared table | blocker | An entity of the moved module and one of another module map the same table (`@Table`, `@Entity` name, default naming), or a migration outside `db/modules/<id>` creates or alters a table the module maps. |
 | Call becomes remote | cost | Each call site from another module to the moved module's contracts, and from it to theirs: caller method, contract method, count. |
 | Call in a transaction | cost | The calling method or class is `@Transactional`. D-2 already suspends the transaction, so nothing changes in behaviour; the finding says the caller cannot roll the callee back and needs a compensation if it assumes it can. |
-| Call in a loop | cost | The call instruction sits inside a backward branch of the calling method. Best effort; a stream pipeline is not seen. |
+| Call in a loop | cost | Backward branch, lambda creation in one, or direct JDK iteration per D-219. |
 | Event starts crossing | cost | A `@TopolithEvent` the module publishes has a listener elsewhere, or the reverse. The new host needs a transport and a persistent registry (R-EVT-04, R-EVT-05); the finding says which the host's class path already has. |
 | Required peer | info | Each module the moved module `requires`: the new host must run it internal or external. |
 | Audience route moves | info | Each audience route (R-AUD-02) the module serves, whose gateway target changes. |
 
 The report states what bytecode cannot see: reflection, SpEL, Spring Data derived and native queries, string-built
-SQL and calls through a dependency that is not on the host's class path.
+SQL, calls through a dependency that is not on the host's class path and other higher-order calls (D-219).
 
 **R-3. Recorded findings.** `topolith-spring-test` adds a call recorder: an `ObservationHandler` on the existing
 `topolith.module.call` observation (R-EXT-11), on when `topolith.test.record-calls=true`. For each test it appends to
@@ -276,3 +276,19 @@ Spikes, each run at the start of the milestone that needs it, before its first s
    Boot's `PropertySourceOrigin` tells a packaged config file from an outside source.
 
 A spike that fails reopens its decision before the milestone is planned.
+
+### Spike results
+
+**M12, spike 1.** ASM found the fixture's `for`, `while`, `do-while`, array and `Iterable` enhanced-`for`, nested,
+and `continue`/`break` loop calls using backward branches, including a call in a loop condition. A comparison with
+ArchUnit's method and constructor calls passed for the fixture and all 32 compiled `topolith-core` and
+`topolith-maven-plugin` main classes: no call sites differed in either direction, so every class had zero differences.
+
+ArchUnit attributes calls in lambda bodies to the enclosing method; ASM sees a synthetic `lambda$` method. The spike
+matched the views by following LambdaMetafactory bootstrap handles transitively to the enclosing method and retained
+the synthetic origin separately. The fixture's lambda-body calls are outside a backward branch in their synthetic
+methods, while the `invokedynamic` creating the outer lambda is inside a loop. D-219 defines how M12.4 reports them.
+
+The scan recorded invokedynamic separately: three instructions in the fixture (including a method reference) and
+141 in the main-class corpus. These are not `MethodInsnNode` calls; method references are not included in ArchUnit's
+method-call view. Their presence therefore does not constitute a call-site parity difference.

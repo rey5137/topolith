@@ -92,6 +92,8 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0078 | The publisher's host does not externalize a listened event, or uses another broker per destination or destination (D-181, D-200) | warning | M11.6 (AC-VAL-16) |
 | TL0079 | Event subscription needs a nonblank spring.application.name (D-193) | failure | M11.3 (AC-EVT-33) |
 | TL0080 | Event transport cannot prepare its outbound destination (D-199) | failure | M11.5 (AC-EVT-28) |
+| TL0081 | Report module unknown or implementation absent (D-211) | failure | M12.5 (AC-REP-04) |
+| TL0082 | Report found a blocker under `topolith.report.fail-on=blocker` (D-211) | failure | M12.5 (AC-REP-05) |
 
 TL0075 rejects a host-defined `EventExternalizationConfiguration` unless it composes Topolith's configuration.
 TL0076 rejects selecting the in-memory transport outside a test or with an `external` crossing, including in a test.

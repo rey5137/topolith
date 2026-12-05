@@ -1,15 +1,16 @@
 # 61 — Build, dependencies and release
 
-This file specifies the 0.1 reactor, dependency boundaries, reference adopter and release artifacts.
+This file specifies the reactor, dependency boundaries, reference adopter and release artifacts.
 It routes build, layering, documentation and publishing work.
 
 ## Rules
 
 ### R-BUILD-01 — Reactor and platform
 
-The 0.1 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
+The 0.2 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
 `topolith-spring-cloud-gateway` and `topolith-events`, processor, `topolith-spring-test`, `topolith-maven-plugin`, a BOM
-and samples. The BOM supplies the optional events module's version (RFC 0004, D-184).
+and samples. It also builds `topolith-tooling`, a build-time module using only the JDK, ASM and SnakeYAML (D-214).
+The BOM supplies the optional events module's version (RFC 0004, D-184).
 Use Java 21, Spring Boot 4.2 and Spring Framework 7; Spring Cloud 2026.0 supplies discovery and refresh in the optional
 Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7, D-10, D-18, D-20 and D-140.
 
@@ -23,6 +24,7 @@ Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7
   `verify` phase.
 - AC-BUILD-26 (M11.4): The reactor builds optional `topolith-events` and the BOM supplies its version.
   Covered by `EventModuleBuildTest.ac_build_26_*`.
+- AC-BUILD-29 (M12.2): The reactor builds `topolith-tooling` with only JDK, ASM and SnakeYAML dependencies.
 
 ### R-BUILD-02 — Dependency boundaries
 
@@ -33,7 +35,8 @@ only through `*-api`. Spring Cloud Gateway Server MVC dependencies and imports l
 `topolith-spring-cloud-gateway` module, whose base package is
 `io.github.rey5137.topolith.spring.cloud.gateway`; the SCG import rule is scoped to that package and its
 subpackages. The gateway and events modules may use the `spring.boot.internal` seam (D-109, D-147, D-196).
-Implements INV-5 and INV-7.
+`topolith-tooling` is build-time only: no runtime module depends on it; only `topolith-maven-plugin` and tests may
+depend on it. An ArchUnit rule checks this boundary (M12.2, D-214). Implements INV-5 and INV-7.
 
 RFC 0004's event layering assigns each piece as follows:
 
@@ -83,6 +86,9 @@ class (D-204).
   `EventAdapterActivationTest.ac_build_27_*` and `EventModuleBuildTest.ac_build_27_*`.
 - AC-BUILD-28 (M11.5): The Cloud Stream adapter lives in optional `topolith-spring-cloud` and activates only with
   `StreamBridge` present; non-optional modules have no Cloud Stream dependency.
+
+- AC-BUILD-30 (M12.2): An ArchUnit rule rejects any runtime module dependency on `topolith-tooling` and allows the
+  Maven plugin and tests to depend on it.
 
 ### R-BUILD-03 — Reference adopter
 

@@ -174,9 +174,114 @@ class RecordedReportTest {
         var model = ClassPathModel.read(List.of());
         assertEquals("maven-executions", RecordedEvidence.readRun(directory, "run-1", "order", 10,
                 model, new CallSiteIndex(model)).recording().coverageScope());
-        Files.writeString(manifest, maven.replace("\"expected-classes\":[\"Test\"]",
-                "\"expected-classes\":[\"Other\"]"));
+        for (String expected : List.of("[\"Other\",\"Test\"]", "[]", "[\"Other\"]")) {
+            Files.writeString(manifest, maven.replace("\"expected-classes\":[\"Test\"]",
+                    "\"expected-classes\":" + expected));
+            assertEquals("Rerun the recording.", assertRunFailure("TL0084").diagnostics().getFirst().action());
+        }
+    }
+
+    @Test
+    void ac_rep_33_context_audits_reject_class_owned_starts() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path run = directory.resolve("runs/run-1");
+        Path manifest = run.resolve("manifest.json");
+        String original = Files.readString(manifest);
+        String attributed = Files.readAllLines(run.resolve("Test.jsonl")).getLast();
+        String late = attributed.replace("\"attributed\":3", "\"attributed\":0")
+                .replace("\"late\":0", "\"late\":3");
+        for (String audit : List.of(attributed, late)) {
+            for (int gaps : List.of(0, 1)) {
+                String context = "{\"id\":\"ctx\",\"policy\":\"causal\",\"capabilities\":" + capabilities()
+                        + ",\"audit\":" + audit.replace("\"linkage-gaps\":0", "\"linkage-gaps\":" + gaps) + "}";
+                Files.writeString(manifest, original.replace("\"contexts\":[]", "\"contexts\":[" + context + "]"));
+                assertRunFailure("TL0083");
+            }
+        }
+    }
+
+    @Test
+    void ac_rep_33_duplicate_participant_ids_are_malformed() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path manifest = directory.resolve("runs/run-1/manifest.json");
+        String original = Files.readString(manifest);
+        for (String participant : List.of(
+                "{\"id\":\"p\",\"status\":\"complete\",\"files\":[]}",
+                "{\"id\":\"p\",\"status\":\"open\",\"files\":[]}",
+                "{\"id\":\"p\",\"status\":\"complete\",\"files\":[\"Extra.jsonl\"]}")) {
+            Files.writeString(manifest, original.replace("}],\"contexts\":[]}",
+                    "}," + participant + "],\"contexts\":[]}"));
+            assertRunFailure("TL0083");
+        }
+    }
+
+    @Test
+    void ac_rep_33_competing_class_file_claims_are_malformed() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path manifest = directory.resolve("runs/run-1/manifest.json");
+        String original = Files.readString(manifest);
+        String duplicate = original.replace("}],\"contexts\":[]}",
+                "},{\"id\":\"q\",\"status\":\"complete\",\"files\":[\"Test.jsonl\"]}],\"contexts\":[]}");
+        for (String envelope : List.of(duplicate,
+                duplicate.replace("}],\"contexts\":[]}",
+                        "},{\"id\":\"r\",\"status\":\"open\",\"files\":[]}],\"contexts\":[]}"),
+                duplicate.replaceFirst("\\[\"Test.jsonl\"\\]", "[\"Extra.jsonl\",\"Test.jsonl\"]"))) {
+            Files.writeString(manifest, envelope);
+            assertRunFailure("TL0083");
+        }
+    }
+
+    @Test
+    void ac_rep_33_inventory_mismatch_with_incomplete_class_evidence_is_unavailable() throws Exception {
+        ac_rep_32_maven_inventory_must_match();
+        Path file = directory.resolve("runs/run-1/Test.jsonl");
+        String original = Files.readString(file);
+        for (String evidence : List.of(original.replaceFirst("run-1", "foreign"),
+                original.replace("\"status\":\"complete\"", "\"status\":\"open\""),
+                original.replace("\"eligible-starts\":3", "\"eligible-starts\":4")
+                        .replace("\"unattributed\":0", "\"unattributed\":1"))) {
+            Files.writeString(file, evidence);
+            assertRunFailure("TL0084");
+        }
+    }
+
+    @Test
+    void ac_rep_33_inventory_mismatch_does_not_hide_malformed_evidence() throws Exception {
+        ac_rep_32_maven_inventory_must_match();
+        Path run = directory.resolve("runs/run-1");
+        Path file = run.resolve("Test.jsonl");
+        String original = Files.readString(file);
+        for (String evidence : List.of(original.substring(0, original.length() - 1),
+                original.replace("\"roots\":[{\"root\":0,\"count\":3}]",
+                        "\"roots\":[{\"root\":0,\"count\":2}]"),
+                original.replace("\"eligible-starts\":3", "\"eligible-starts\":4"))) {
+            Files.writeString(file, evidence);
+            assertRunFailure("TL0083");
+        }
+        Files.writeString(file, original);
+        Path manifest = run.resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("Test.jsonl", "../Test.jsonl"));
         assertRunFailure("TL0083");
+    }
+
+    @Test
+    void ac_rep_34_disjoint_class_and_context_ownership_remains_verified() throws Exception {
+        ac_rep_32_context_capabilities_and_reasons_are_aggregated();
+        Path run = directory.resolve("runs/run-1");
+        Path manifest = run.resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("}],\"contexts\":",
+                "},{\"id\":\"q\",\"status\":\"complete\",\"files\":[]}],\"contexts\":"));
+        Path file = run.resolve("Test.jsonl");
+        Files.writeString(file, Files.readString(file).replace("\"eligible-starts\":3", "\"eligible-starts\":4")
+                .replace("\"late\":0", "\"late\":1"));
+        var model = ClassPathModel.read(List.of());
+        var recording = RecordedEvidence.readRun(directory, "run-1", "order", 10, model,
+                new CallSiteIndex(model)).recording();
+        assertEquals("verified", recording.coverage());
+        assertEquals(8L, recording.audit().get("eligible-starts"));
+        assertEquals(3L, recording.audit().get("attributed"));
+        assertEquals(1L, recording.audit().get("late"));
+        assertEquals(4L, recording.audit().get("fixture"));
     }
 
     @Test
@@ -202,11 +307,12 @@ class RecordedReportTest {
         assertTrue(failure.getMessage().contains("calls/runs/run-1/Test.jsonl"), failure.getMessage());
     }
 
-    private void assertRunFailure(String code) throws Exception {
+    private io.github.rey5137.topolith.core.TopolithException assertRunFailure(String code) throws Exception {
         var model = ClassPathModel.read(List.of());
         var failure = assertThrows(io.github.rey5137.topolith.core.TopolithException.class,
                 () -> RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model)));
-        assertTrue(failure.getMessage().contains(code), failure.getMessage());
+        assertEquals(code, failure.code().name(), failure.getMessage());
+        return failure;
     }
 
     @Test

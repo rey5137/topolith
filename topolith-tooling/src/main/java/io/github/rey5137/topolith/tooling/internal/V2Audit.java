@@ -82,6 +82,7 @@ final class V2Audit {
         if (partition != counts.get("eligible-starts") || counts.get("autonomous") > counts.get("unattributed")
                 || counts.get("unlinked-attributed") > counts.get("attributed")
                 || counts.get("unlinked-attributed") > counts.get("linkage-gaps")
+                || (calls < 0 && (counts.get("attributed") != 0 || counts.get("late") != 0))
                 || (calls >= 0
                 && Math.addExact(calls, counts.get("unlinked-attributed")) != counts.get("attributed"))) {
             throw new IllegalArgumentException();

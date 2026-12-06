@@ -132,7 +132,7 @@ or code the tests never execute. Missing calls do not prove that a crossing has 
 Declare a project property `<topolith.test.record-calls>false</topolith.test.record-calls>` and bind the plugin
 (using your project's `topolith.version`):
 
-```xml
+```text
 <plugin>
   <groupId>io.github.rey5137</groupId>
   <artifactId>topolith-maven-plugin</artifactId>
@@ -152,7 +152,7 @@ Declare a project property `<topolith.test.record-calls>false</topolith.test.rec
 
 Pass the project properties into Surefire and, when used, Failsafe:
 
-```xml
+```text
 <configuration>
   <systemPropertyVariables>
     <topolith.test.record-calls>${topolith.test.record-calls}</topolith.test.record-calls>

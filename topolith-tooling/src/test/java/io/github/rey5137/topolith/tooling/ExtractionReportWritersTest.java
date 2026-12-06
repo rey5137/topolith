@@ -15,6 +15,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ExtractionReportWritersTest {
     @Test
+    void ac_rep_34_static_reports_emit_not_requested_in_both_formats() {
+        var report = new ExtractionReport("payment", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
+                List.of(), 0, 0), List.of());
+        var json = parseJson(ReportWriters.json(report));
+        var recording = (Map<?, ?>) json.get("recording");
+        assertNotNull(recording);
+        assertEquals(List.of("format-version", "run-id", "coverage", "coverage-scope", "status", "policy",
+                "contexts", "audit"), new ArrayList<>(recording.keySet()));
+        assertNull(recording.get("format-version"));
+        assertNull(recording.get("run-id"));
+        assertEquals("not-requested", recording.get("coverage"));
+        assertEquals("unknown", recording.get("coverage-scope"));
+        assertEquals("unknown", recording.get("status"));
+        assertEquals("unknown", recording.get("policy"));
+        assertEquals(List.of(), recording.get("contexts"));
+        assertNull(recording.get("audit"));
+        assertEquals(List.of(), json.get("findings"));
+        assertEquals(1, json.get("report-version"));
+        String markdown = ReportWriters.markdown(report);
+        for (String row : List.of("format-version | unknown", "run-id | unknown", "coverage | not\\-requested",
+                "coverage-scope | unknown", "status | unknown", "policy | unknown", "contexts | \\[\\]",
+                "audit | unknown")) {
+            assertTrue(markdown.contains("| " + row + " |"), row);
+        }
+    }
+
+    @Test
     void ac_rep_34_recording_details_match_across_formats() {
         var context = Map.<String, Object>of("id", "ctx", "policy", "exclusive-context",
                 "capabilities", Map.of("http", true));

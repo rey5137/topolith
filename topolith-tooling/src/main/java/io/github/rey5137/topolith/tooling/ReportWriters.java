@@ -21,10 +21,8 @@ public final class ReportWriters {
         row(out, "recorded-files", Integer.toString(inputs.recordedFiles()));
         row(out, "recorded-tests", Integer.toString(inputs.recordedTests()));
         for (String name : inputs.unreadable()) row(out, "unreadable", name);
-        if (!"not-requested".equals(report.recording().coverage())) {
-            out.append("\n## Recording\n\n| Field | Value |\n| --- | --- |\n");
-            flatten(out, "", recording(report));
-        }
+        out.append("\n## Recording\n\n| Field | Value |\n| --- | --- |\n");
+        flatten(out, "", recording(report));
         out.append("\n## Findings\n\n");
         if (report.findings().isEmpty()) out.append("No findings.\n");
         ExtractionReport.Severity severity = null;
@@ -100,9 +98,7 @@ public final class ReportWriters {
             out.append(", \"fix\": ").append(jsonString(finding.fix())).append('}');
         }
         out.append("],\n  \"not-visible\": ").append(jsonStrings(report.notVisible()));
-        if (!"not-requested".equals(report.recording().coverage())) {
-            out.append(",\n  \"recording\": ").append(jsonValue(recording(report)));
-        }
+        out.append(",\n  \"recording\": ").append(jsonValue(recording(report)));
         return out.append("\n}\n").toString();
     }
 

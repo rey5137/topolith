@@ -140,27 +140,21 @@ public final class RecordedEvidence {
             }
             Set<String> names = strings(envelope.get("files"));
             Set<String> participantFiles = new TreeSet<>();
+            Set<String> participantIds = new TreeSet<>();
             Node participants = envelope.get("participants");
             if (participants == null || !participants.isArray()) throw new IllegalArgumentException();
-            int count = 0;
             for (Node participant : participants) {
-                count++;
-                string(participant, "id");
+                if (!participantIds.add(string(participant, "id"))) throw new IllegalArgumentException();
                 status(participant, manifest);
-                participantFiles.addAll(strings(participant.get("files")));
+                for (String name : strings(participant.get("files"))) {
+                    if (!participantFiles.add(name)) throw new IllegalArgumentException();
+                }
             }
-            if (count == 0 || !names.equals(participantFiles)) throw incomplete(manifest.toString());
+            if (participantIds.isEmpty() || !names.equals(participantFiles)) throw incomplete(manifest.toString());
             if (scope.equals("launcher-session") && (envelope.get("expected-classes") == null
                     || !envelope.get("expected-classes").isNull())) throw new IllegalArgumentException();
-            if (scope.equals("maven-executions")) {
-                Set<String> expected = strings(envelope.get("expected-classes"));
-                Set<String> actual = new TreeSet<>();
-                for (String name : names) {
-                    if (!name.endsWith(".jsonl")) throw new IllegalArgumentException();
-                    actual.add(name.substring(0, name.length() - 6));
-                }
-                if (!expected.equals(actual)) throw new IllegalArgumentException();
-            }
+            Set<String> expected = scope.equals("maven-executions")
+                    ? strings(envelope.get("expected-classes")) : null;
             if (envelope.get("contexts") == null || !envelope.get("contexts").isArray()) {
                 throw new IllegalArgumentException();
             }
@@ -185,6 +179,14 @@ public final class RecordedEvidence {
                         .map(name -> malformedDiagnostic(id, name.substring("calls/".length()))).toList());
             }
             Recording recording = V2Audit.read(id, scope, manifest, files);
+            if (expected != null) {
+                Set<String> actual = new TreeSet<>();
+                for (String name : names) actual.add(name.substring(0, name.length() - 6));
+                if (!expected.equals(actual)) {
+                    throw new TopolithException(new Diagnostic(TopolithCode.TL0084,
+                            "Recording class inventory mismatch: calls/runs/" + id, "Rerun the recording."));
+                }
+            }
             return new Result(result.files(), result.tests(), result.unreadable(), result.findings(), recording);
         } catch (TopolithException e) {
             throw e;

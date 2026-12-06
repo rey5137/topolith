@@ -55,13 +55,20 @@ version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
 See [Recording calls](../testing.md#recording-calls) for opt-in, Maven wiring, run selection, adapters and audit
 semantics. Select a finalized v2 run explicitly for a standalone report; legacy v1 coverage is unknown.
 
+JSON and Markdown always include recording coverage, even for static reports without recording selection. That
+representation has `coverage: "not-requested"`, null `format-version`, `run-id` and `audit`, unknown `coverage-scope`,
+`status` and `policy`, and empty `contexts`. Markdown renders null values as `unknown`; `report-version` remains 1.
+
 The report names the producing test for chatty calls, bounce-back chains and measured call volume. Chatty calls
 exceed `topolith.report.chatty-threshold` per root (default 10); set it to a non-negative integer to change the limit.
 Bounce-backs show the full chain and its count. Volume is ranked per test, with in-transaction counts. Observations
 are attributed to a group of matching static sites, including overloads and lambda origins; no individual site is
 claimed to have executed. A row with no visible site is labelled accordingly. These findings are costs or information,
-never blockers. Malformed input fails with TL0083; incomplete or unresolved coverage fails with TL0084 under either
-fail-on setting.
+never blockers. Malformed input fails with TL0083, including duplicate participant ids, competing class-file claims,
+class-owned attributed/late starts in context audits and counters that cannot reconcile. Incomplete or unresolved
+coverage fails with TL0084 under either fail-on setting. Missing or extra expected-class inventory members in otherwise
+well-formed evidence also fail with TL0084 and the fix to rerun the recording, including alongside foreign/open class
+evidence or unresolved audit gaps. An inventory mismatch does not hide malformed input.
 
 Recorded inputs are counted as `recorded-files` and `recorded-tests`. The finding kinds are `CHATTY_CALL`,
 `BOUNCE_BACK` and `MEASURED_CALL_VOLUME`. Their evidence names the `test`; volume evidence also names the

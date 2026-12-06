@@ -37,7 +37,7 @@ and `fix`, and a "Not visible to bytecode" list.
 | Location | Keys or constants |
 | --- | --- |
 | Top level | `report-version`, `module-id`, `inputs`, `findings`, `not-visible` |
-| Top level (recorded) | `recording` (additive; R-REP-03) |
+| Top level (always) | `recording` (additive; R-REP-03, D-239) |
 | `inputs` | `modules`, `apis`, `baselines`, `migrations`, `classes`, `skipped-classes` (integers), `unreadable` (string array: dotted class names ASM cannot read and migration paths that do not parse, sorted; D-225) |
 | `inputs` (recorded) | `recorded-files`, `recorded-tests` (integers; R-REP-03) |
 | `findings[]` | `kind`, `severity`, `evidence` (object of strings, keys in the order below), `classes`, `members` (string arrays in analysis order), `message`, `fix` |
@@ -162,8 +162,12 @@ Maven manifests additionally require exact equality between `expected-classes` f
 independent test-report inventory and verified v2 class files (R-TEST-07, D-234). Launcher-session manifests have no
 independent inventory and cannot claim that reconciliation. The report preserves this distinction in both formats.
 Missing requested run/files, foreign ids, extra class files, failed/open manifests or missing participants are TL0084,
-never successful partial or empty evidence. Reject a valid v2 schema with unresolved gaps using TL0084 under both
-fail-on settings; malformed/unreadable structures remain TL0083. Do not mix runs or fold legacy files into v2.
+never successful partial or empty evidence. Missing or extra expected-class inventory members in otherwise well-formed
+evidence are TL0084 with the fix to rerun the recording, including alongside foreign/open class evidence or unresolved
+audit gaps (D-240). Reject a valid v2 schema with unresolved gaps using TL0084 under both fail-on settings.
+Malformed/unreadable structures, duplicate participant ids, competing class-file claims, class-owned attributed/late
+starts in context audits and counters that cannot reconcile remain TL0083, including with an inventory mismatch.
+Report ingestion does not replace test-time verification (D-233). Do not mix runs or fold legacy files into v2.
 
 No requested run means no v2 evidence (`coverage: "not-requested"`), even if old files are present. When the Maven
 recording build requested a run it cannot silently degrade to not-requested if prepare/wiring/finalize is missing:
@@ -179,8 +183,11 @@ Both outputs describe only tests run with enabled eligible internal observations
 window. Skipped modes, observations suppressed upstream and unexecuted code remain unmeasured. Fixture, autonomous,
 late, unattributed and linkage-gap activity is visible in audit, never silently treated as no work.
 
-**Coverage output (D-231, D-232).** Both outputs carry an additive top-level `recording` object (JSON key order below;
-Markdown shows equivalent fields/tables), while keeping `report-version: 1`:
+**Coverage output (D-231, D-232, D-239).** Both outputs always carry an additive top-level `recording` object, including
+static reports without requested recording (JSON key order below; Markdown shows equivalent fields/tables), while
+keeping `report-version: 1`. Without selection, `format-version`, `run-id` and `audit` are null, `coverage` is
+`not-requested`, `coverage-scope`, `status` and `policy` are `unknown`, and `contexts` is empty. Markdown renders null
+values as `unknown`:
 
 | Key | Value |
 | --- | --- |
@@ -300,8 +307,11 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
   never degrades to no evidence. Explicit v1 input (including empty files) has coverage unknown, is not mixed with v2
   and old strict readers visibly reject v2's header.
 - AC-REP-33 (M13.9): Under both fail-on settings, valid unresolved, failed/open/unfinalized, missing-participant,
-  missing/extra-file or foreign-run evidence fails with exact TL0084 and persisted diagnostics. Malformed/unreadable
-  v2/v1, invalid envelope/version/reconciliation and truncated lines remain TL0083; existing TL0082 behavior remains.
+  missing/extra-file or foreign-run evidence fails with exact TL0084 and persisted diagnostics. Missing/extra Maven
+  inventory members in otherwise well-formed evidence are TL0084 with a rerun-recording fix, including with
+  foreign/open class evidence or unresolved audit gaps (D-240). Malformed/unreadable v2/v1, invalid envelope/version,
+  duplicate participant ids, competing class-file claims, context attributed/late counts, impossible counter
+  reconciliation and truncated lines remain TL0083, even with an inventory mismatch; existing TL0082 behavior remains.
 - AC-REP-34 (M13.9): Markdown and JSON show equivalent coverage/status/policy and coverage-scope, context capabilities,
   and label non-Maven/IDE coverage launcher-session only, without an independent execution inventory. Show reconciled
   class/context counts and tuple/reason diagnostics, including zero-call runs and unknown v1 counters. Unattributed,

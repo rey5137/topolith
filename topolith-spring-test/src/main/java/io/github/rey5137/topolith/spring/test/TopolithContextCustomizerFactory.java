@@ -11,6 +11,9 @@ import java.util.TreeSet;
 import java.util.Set;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -148,9 +151,18 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
         @Override
         public void customizeContext(ConfigurableApplicationContext context, MergedContextConfiguration configuration) {
             context.addBeanFactoryPostProcessor(factory -> {
-                if (context.getEnvironment().getProperty("topolith.test.record-calls", Boolean.class, false)
-                        && org.springframework.util.ClassUtils.isPresent(
-                                "io.micrometer.observation.ObservationHandler", context.getClassLoader())) {
+                if (context.getEnvironment().getProperty("topolith.test.record-calls", Boolean.class, false)) {
+                    if (!org.springframework.util.ClassUtils.isPresent(
+                            "io.micrometer.observation.ObservationHandler", context.getClassLoader())
+                            || !org.springframework.util.ClassUtils.isPresent(
+                                    "io.micrometer.context.ContextSnapshotFactory", context.getClassLoader())
+                            || !org.springframework.util.ClassUtils.isPresent(
+                                    "org.junit.platform.launcher.LauncherSession", context.getClassLoader())) {
+                        throw new TopolithException(new Diagnostic(TopolithCode.TL0084,
+                                "Recording requires Micrometer observation, context-propagation"
+                                        + " and the JUnit Platform launcher",
+                                "Add the recording infrastructure before enabling topolith.test.record-calls."));
+                    }
                     ModuleCallRecorder.install(context);
                 }
             });

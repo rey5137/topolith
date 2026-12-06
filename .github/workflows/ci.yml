@@ -48,21 +48,41 @@ jobs:
           java-version: 21
           cache: maven
       - run: ./mvnw -B -q install -DskipTests
-      - name: Record monolith calls
-        run: >-
-          ./mvnw -B -ntp -pl samples/hosts/monolith -am test
-          -Dtest=MonolithPaymentTest,MonolithLoopbackPaymentTest -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.timeout=300
+      - name: Run monolith payment matrix
+        shell: bash
+        run: |
+          ./mvnw -B -ntp -pl samples/hosts/monolith -am test \
+          -Dtest=MonolithPaymentTest,MonolithLoopbackPaymentTest -Dsurefire.failIfNoSpecifiedTests=false \
+          -Dsurefire.timeout=300 | tee "$RUNNER_TEMP/monolith-recording.log"
       - name: Report payment extraction
         run: |
-          test -s samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithPaymentTest.jsonl
-          test -f samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithLoopbackPaymentTest.jsonl
-          test ! -s samples/hosts/monolith/target/topolith/calls/io.github.rey5137.topolith.samples.hosts.monolith.MonolithLoopbackPaymentTest.jsonl
+          # Recording returns in M13.6 with the HTTP test-client adapters (AC-TEST-40).
+          # python3 - <<'PY'
+          # import json, os, pathlib, re
+          # log = pathlib.Path(os.environ["RUNNER_TEMP"], "monolith-recording.log").read_text()
+          # runs = {(run_id, pathlib.Path(root.strip()) / "runs" / run_id)
+          #         for run_id, root in re.findall(r"Topolith recording run-id=(\S+) directory=([^\r\n]+)", log)}
+          # for name, expected in [("MonolithPaymentTest", True), ("MonolithLoopbackPaymentTest", False)]:
+          #     test_class = "io.github.rey5137.topolith.samples.hosts.monolith." + name
+          #     files = [(run_id, directory / (test_class + ".jsonl")) for run_id, directory in runs
+          #              if (directory / (test_class + ".jsonl")).is_file()]
+          #     assert len(files) == 1, (name, files)
+          #     run_id, file = files[0]
+          #     rows = [json.loads(line) for line in file.read_text().splitlines()]
+          #     assert len(rows) >= 2, file
+          #     assert rows[0] == {"type": "header", "format-version": 2,
+          #                        "run-id": run_id, "test-class": test_class}, file
+          #     assert rows[-1]["type"] == "audit", file
+          #     assert any(row["type"] == "call" for row in rows) == expected, file
+          #     assert expected or len(rows) == 2, file
+          # print("Monolith v2 recording checks passed")
+          # PY
           version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
           ./mvnw -B -f samples/hosts/monolith/pom.xml \
             "io.github.rey5137:topolith-maven-plugin:${version}:report" \
             -Dtopolith.module=payment -Dtopolith.report.fail-on=blocker
-          grep -q "MEASURED_CALL_VOLUME" samples/hosts/monolith/target/topolith/report/payment.json
-          grep -q "MonolithPaymentTest#" samples/hosts/monolith/target/topolith/report/payment.json
+          # grep -q "MEASURED_CALL_VOLUME" samples/hosts/monolith/target/topolith/report/payment.json
+          # grep -q "MonolithPaymentTest#" samples/hosts/monolith/target/topolith/report/payment.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

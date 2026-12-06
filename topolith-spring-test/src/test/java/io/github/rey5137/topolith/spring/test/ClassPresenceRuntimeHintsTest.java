@@ -75,7 +75,7 @@ class ClassPresenceRuntimeHintsTest {
         }
         // Descriptor-driven contract names have type hints from TopologyRuntimeHints.
         assertEquals(Set.of("ByValue.java:contract", "ByValue.java:name"), computed);
-        assertEquals(8, names.size());
+        assertEquals(10, names.size());
         RuntimeHints hints = new RuntimeHints();
         new SpringTestRuntimeHints().registerHints(hints, getClass().getClassLoader());
         for (String name : names) {
@@ -90,12 +90,13 @@ class ClassPresenceRuntimeHintsTest {
 
     @Test
     void ac_aot_15_absent_optional_types_contribute_no_presence_hint() throws Exception {
-        try (var loader = new FilteredClassLoader("org.mockito", "io.micrometer.observation")) {
+        try (var loader = new FilteredClassLoader(
+                "org.mockito", "io.micrometer.observation", "io.micrometer.context")) {
             RuntimeHints hints = new RuntimeHints();
             new SpringTestRuntimeHints().registerHints(hints, loader);
             for (String name : Set.of("org.mockito.Mockito", "org.mockito.MockingDetails",
                     "io.micrometer.observation.ObservationHandler",
-                    "io.micrometer.observation.ObservationRegistry")) {
+                    "io.micrometer.observation.ObservationRegistry", "io.micrometer.context.ContextSnapshotFactory")) {
                 assertFalse(RuntimeHintsPredicates.reflection().onType(TypeReference.of(name)).test(hints), name);
             }
             assertTrue(RuntimeHintsPredicates.reflection()

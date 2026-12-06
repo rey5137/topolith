@@ -17,6 +17,9 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -38,17 +41,21 @@ class MonolithLoopbackPaymentTest extends AbstractPaymentTest {
 // snippet:end monolith-loopback-payment-test
 
     @Test
-    void ac_rep_30_mode_matrix_enables_call_recording() {
-        assertEquals("true", environment.getProperty("topolith.test.record-calls"));
+    void ac_rep_30_monolith_pauses_call_recording_until_http_attribution() {
+        assertEquals("false", environment.getProperty("topolith.test.record-calls"));
         assertEquals(Mode.LOOPBACK, paymentMode());
     }
 
     @org.junit.jupiter.api.AfterAll
-    static void verifyRecordedCalls() throws Exception {
-        java.nio.file.Path file = java.nio.file.Path.of(
-                "target/topolith/calls/" + MonolithLoopbackPaymentTest.class.getName() + ".jsonl");
-        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(file), file.toString());
-        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.size(file) == 0, file.toString());
+    static void verifyRecordedCalls(@Autowired Environment environment) throws Exception {
+        RecordedCalls.verify(environment, MonolithLoopbackPaymentTest.class, false);
+    }
+
+    @DynamicPropertySource
+    static void recordingRun(DynamicPropertyRegistry registry) {
+        // Recording returns in M13.6 with the HTTP test-client adapters (AC-TEST-40).
+        registry.add("topolith.test.record-calls", () -> "false");
+        registry.add("topolith.test.record-calls.run-id", () -> RecordedCalls.RUN_ID);
     }
 
     @Autowired

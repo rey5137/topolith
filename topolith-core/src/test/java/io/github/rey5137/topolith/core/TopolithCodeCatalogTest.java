@@ -18,7 +18,7 @@ class TopolithCodeCatalogTest {
 
     // INV-10: the enum is the catalog table, code for code and severity for severity.
     @Test
-    void enum_matches_the_catalog_table() throws IOException {
+    void ac_test_47_enum_matches_the_catalog_table() throws IOException {
         Path catalog = Path.of(System.getProperty("user.dir")).resolve("../docs/spec/reference/90-catalog.md");
         Map<String, String> table = new LinkedHashMap<>();
         for (String line : Files.readAllLines(catalog, StandardCharsets.UTF_8)) {
@@ -31,7 +31,7 @@ class TopolithCodeCatalogTest {
         for (TopolithCode code : TopolithCode.values()) {
             enumerated.put(code.id(), code.defaultSeverity().name().toLowerCase(java.util.Locale.ROOT));
         }
-        assertEquals(83, table.size());
+        assertEquals(84, table.size());
         assertEquals(table, enumerated);
     }
 }

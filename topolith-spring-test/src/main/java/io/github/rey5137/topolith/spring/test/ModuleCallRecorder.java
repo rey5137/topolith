@@ -1,21 +1,34 @@
 package io.github.rey5137.topolith.spring.test;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
+import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.observation.DefaultModuleCallObservationConvention;
 import io.github.rey5137.topolith.spring.boot.observation.ModuleCallContext;
+import io.micrometer.context.ContextRegistry;
+import io.micrometer.context.ContextSnapshot;
+import io.micrometer.context.ContextSnapshotFactory;
+import io.micrometer.context.ThreadLocalAccessor;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.util.ClassUtils;
 
 /** R-TEST-07: counts starts, retaining only the evidence vocabulary of D-227. */
@@ -23,7 +36,19 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     private final Function<String, Mode> modes;
     private final java.util.function.BooleanSupplier transactionActive;
     private final Object startKey = new Object();
-    private final ThreadLocal<Invocation> current = new ThreadLocal<>();
+    private final ThreadLocal<State> current = new ThreadLocal<>();
+    private final ThreadLocal<Deque<State>> scopes = new ThreadLocal<>();
+    private final Map<String, Invocation> invocations = new ConcurrentHashMap<>();
+    private volatile RecordingAudit contextAudit = new RecordingAudit();
+    private final ContextSnapshotFactory snapshots;
+
+    enum Activity {
+        NORMAL(null), STARTUP("startup"), CLASS_FIXTURE("class-fixture"),
+        AUTONOMOUS_SCHEDULED("autonomous-scheduled"), AUTONOMOUS_BROKER("autonomous-broker");
+
+        private final String code;
+        Activity(String code) { this.code = code; }
+    }
 
     ModuleCallRecorder(Function<String, Mode> modes) {
         this(modes, ModuleCallRecorder.class.getClassLoader());
@@ -31,7 +56,16 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
 
     ModuleCallRecorder(Function<String, Mode> modes, ClassLoader loader) {
         this.modes = modes;
-        this.transactionActive = ClassUtils.isPresent(Transactions.PROBE, loader) ? Transactions::active : () -> false;
+        var registry = new ContextRegistry().registerThreadLocalAccessor(new ThreadLocalAccessor<State>() {
+            private final Object key = new Object();
+            @Override public Object key() { return key; }
+            @Override public State getValue() { return current.get(); }
+            @Override public void setValue(State value) { current.set(value); }
+            @Override public void setValue() { current.remove(); }
+        });
+        snapshots = ContextSnapshotFactory.builder().contextRegistry(registry).clearMissing(true).build();
+        this.transactionActive = ClassUtils.isPresent(Transactions.PROBE, loader)
+                ? Transactions::active : () -> false;
     }
 
     /** Keeps spring-tx (optional) unloaded unless the probe found it. */
@@ -44,11 +78,29 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         }
     }
 
+    private volatile RecordingSession.Run recording;
+    private boolean starting;
+
     static void install(ConfigurableApplicationContext context) {
         var beans = context.getBeanFactory();
         var recorder = new ModuleCallRecorder(id -> beans.getBean(Topology.class).mode(id),
-                context.getClassLoader() != null ? context.getClassLoader() : ModuleCallRecorder.class.getClassLoader());
+                context.getClassLoader() != null ? context.getClassLoader()
+                        : ModuleCallRecorder.class.getClassLoader());
+        recorder.starting = true;
+        RecordingSession.current();
+        RecordingSession.timeout(context.getEnvironment());
         beans.registerSingleton(ModuleCallRecorder.class.getName(), recorder);
+        context.addApplicationListener(event -> {
+            if (event instanceof ContextRefreshedEvent refreshed && refreshed.getApplicationContext() == context) {
+                var registries = beans.getBeansOfType(ObservationRegistry.class);
+                if (registries.size() != 1 || registries.values().iterator().next().isNoop()
+                        || !context.getEnvironment().getProperty(
+                                "management.observations.enable.topolith.module.call", Boolean.class, true)) {
+                    throw unavailable("Recording requires one usable ObservationRegistry"
+                            + " and enabled module observations");
+                }
+            }
+        });
     }
 
     @Override
@@ -59,16 +111,72 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         return bean;
     }
 
-    void begin(Run run, String method) {
-        current.set(new Invocation(run, run.className + "#" + method));
+    synchronized RecordingSession.Run recording(org.springframework.core.env.Environment environment) {
+        RecordingSession.Run active = RecordingSession.current().attach(environment, this);
+        if (active != recording) {
+            invocations.clear();
+            if (recording != null) { contextAudit = new RecordingAudit(); }
+            recording = active;
+            active.context(this);
+        }
+        starting = false;
+        return active;
+    }
+
+    RecordingAudit audit() { return contextAudit; }
+
+    boolean active(Run run) {
+        synchronized (run) {
+            return invocations.values().stream().anyMatch(invocation -> invocation.run == run && invocation.active);
+        }
+    }
+
+    String begin(Run run, String method) {
+        String token = UUID.randomUUID().toString();
+        invocations.put(token, new Invocation(run, run.className + "#" + method));
+        current.set(new State(token, null, Activity.NORMAL));
+        return token;
     }
 
     void end() {
-        Invocation invocation = current.get();
+        State state = current.get();
+        Invocation invocation = state == null || state.token == null ? null : invocations.get(state.token);
         if (invocation != null) {
             synchronized (invocation.run) { invocation.active = false; }
         }
         current.remove();
+    }
+
+    ContextSnapshot capture() { return snapshots.captureAll(); }
+
+    ContextSnapshot.Scope restoreToken(String token) { return restore(new State(token, null, Activity.NORMAL)); }
+
+    ContextSnapshot.Scope identify(Activity activity) { return restore(new State(null, null, activity)); }
+
+    private ContextSnapshot.Scope restore(State state) {
+        State previous = current.get();
+        current.set(state);
+        return () -> {
+            if (previous == null) { current.remove(); }
+            else { current.set(previous); }
+        };
+    }
+
+    RecordingAudit.Snapshot contextAudit() { return contextAudit.snapshot(); }
+
+    ContextSnapshot.Scope track() {
+        State state = current.get();
+        Invocation invocation = state == null || state.token == null ? null : invocations.get(state.token);
+        if (invocation == null && state != null && state.ancestor != null) { invocation = state.ancestor.invocation; }
+        RecordingAudit audit = invocation == null ? contextAudit : invocation.run.audit;
+        audit.submitted();
+        AtomicBoolean completed = new AtomicBoolean();
+        return () -> { if (completed.compareAndSet(false, true)) { audit.completed(); } };
+    }
+
+    static TopolithException unavailable(String message) {
+        return new TopolithException(new Diagnostic(TopolithCode.TL0084, message,
+                "Enable usable recording infrastructure and resolve the recording audit before verification."));
     }
 
     @Override
@@ -82,33 +190,90 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         if (!DefaultModuleCallObservationConvention.NAME.equals(context.getName())) { return; }
         // Boot may also discover the handler bean; each observation start is counted exactly once.
         if (context.get(startKey) != null) { return; }
-        List<ModuleCallContext> ancestors = new ArrayList<>();
+        State state = current.get();
+        List<Start> ancestors = new ArrayList<>();
+        if (state != null && state.ancestor != null) { ancestors.addAll(state.ancestor.chain()); }
+        List<ModuleCallContext> observed = new ArrayList<>();
         for (var parent = context.getParentObservation(); parent != null;
                 parent = parent.getContextView().getParentObservation()) {
             if (parent.getContextView() instanceof ModuleCallContext module
                     && DefaultModuleCallObservationConvention.NAME.equals(module.getName())) {
-                ancestors.addFirst(module);
+                observed.addFirst(module);
             }
         }
-        if (!eligible(context) || ancestors.stream().anyMatch(ancestor -> !eligible(ancestor))) { return; }
-        Start root = ancestors.isEmpty() ? null : ancestors.getFirst().get(startKey);
-        Invocation invocation = root == null ? current.get() : root.invocation;
-        // An unrecorded module ancestor cannot become an inferred root in a later test lifecycle.
-        if ((!ancestors.isEmpty() && root == null) || invocation == null) { return; }
+        List<Start> sources = new ArrayList<>(ancestors);
+        boolean gap = false;
+        boolean excluded = !eligible(context);
+        for (var ancestor : observed) {
+            excluded |= !eligible(ancestor);
+            Start start = ancestor.get(startKey);
+            if (start == null) { gap = true; }
+            else {
+                List<Start> chain = start.chain();
+                sources.addAll(chain);
+                int shared = Math.min(ancestors.size(), chain.size());
+                if (!ancestors.subList(0, shared).equals(chain.subList(0, shared))) { gap = true; }
+                else if (chain.size() > ancestors.size()) { ancestors = new ArrayList<>(chain); }
+            }
+        }
+        excluded |= ancestors.stream().anyMatch(Start::excluded);
+        gap |= ancestors.stream().anyMatch(Start::gap);
+        Invocation explicit = state == null || state.token == null ? null : invocations.get(state.token);
+        Invocation invocation = explicit;
+        boolean invalid = state != null && state.token != null && explicit == null;
+        boolean conflict = false;
+        for (Start ancestor : sources) {
+            if (ancestor.invocation == null) { continue; }
+            if (invocation == null) { invocation = ancestor.invocation; }
+            else if (invocation != ancestor.invocation) { conflict = true; }
+        }
+        Start root = ancestors.isEmpty() ? null : ancestors.getFirst();
+        if (invocation != null && root != null && root.ordinal < 0) { gap = true; }
+        if (excluded) {
+            context.put(startKey, new Start(null, -1, context.callerModule(), context.moduleId(),
+                    List.copyOf(ancestors), true, false));
+            return;
+        }
+        // Conflicts have no chosen owner; their single partition entry belongs to the context audit.
+        if (conflict) { invocation = null; }
+        RecordingAudit audit = invocation == null ? contextAudit : invocation.run.audit;
+        var tuple = new RecordingAudit.Tuple(context.callerModule(), context.moduleId(),
+                context.contract().getName(), context.method());
+        if (invocation == null) {
+            String code = conflict ? "conflicting-owner" : invalid ? "invalid-token"
+                    : state != null && state.activity.code != null ? state.activity.code
+                    : starting ? "startup" : "missing-token";
+            boolean fixture = code.equals("startup") || code.equals("class-fixture");
+            audit.start(fixture ? "fixture" : "unattributed", code, tuple, null, gap);
+            context.put(startKey, new Start(null, -1, context.callerModule(), context.moduleId(),
+                    List.copyOf(ancestors), false, gap));
+            return;
+        }
         synchronized (invocation.run) {
-            if (!invocation.active) { return; }
-            int ordinal = root == null ? invocation.run.nextRoot(invocation.test) : root.ordinal;
-            context.put(startKey, new Start(invocation, ordinal));
+            if (invalid) {
+                audit.start(invocation.active ? "unattributed" : "late", "invalid-token", tuple, invocation.test, gap);
+                audit.reject();
+                context.put(startKey, new Start(invocation, -1, context.callerModule(), context.moduleId(),
+                        List.copyOf(ancestors), false, gap));
+                return;
+            }
+            String category = invocation.active ? "attributed" : "late";
+            audit.start(category, invocation.active ? null : "finished-invocation", tuple, invocation.test, gap);
+            int ordinal = gap ? -1
+                    : root == null ? invocation.run.nextRoot(invocation.test) : root.ordinal;
+            context.put(startKey, new Start(invocation, ordinal, context.callerModule(), context.moduleId(),
+                    List.copyOf(ancestors), false, gap || invalid));
+            if (ordinal < 0 || !invocation.active) { return; }
             var key = new Key(invocation.test, context.callerModule(), context.moduleId(),
                     context.contract().getName(), context.method());
             Row row = invocation.run.rows.computeIfAbsent(key, ignored -> new Row());
             row.roots.merge(ordinal, 1L, Long::sum);
             if (transactionActive.getAsBoolean()) { row.inTransaction++; }
             for (int i = 0; i < ancestors.size(); i++) {
-                if (!ancestors.get(i).callerModule().equals(context.moduleId())) { continue; }
+                if (!ancestors.get(i).caller.equals(context.moduleId())) { continue; }
                 List<String> chain = new ArrayList<>();
-                chain.add(ancestors.get(i).callerModule());
-                for (int j = i; j < ancestors.size(); j++) { chain.add(ancestors.get(j).moduleId()); }
+                chain.add(ancestors.get(i).caller);
+                for (int j = i; j < ancestors.size(); j++) { chain.add(ancestors.get(j).callee); }
                 chain.add(context.moduleId());
                 row.nested.merge(List.copyOf(chain), 1L, Long::sum);
             }
@@ -116,7 +281,28 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     @Override
-    public void onStop(ModuleCallContext context) { context.remove(startKey); }
+    public void onScopeOpened(ModuleCallContext context) {
+        Start start = context.get(startKey);
+        if (start == null) { return; }
+        Deque<State> stack = scopes.get();
+        if (stack == null) { stack = new ArrayDeque<>(); scopes.set(stack); }
+        State previous = current.get();
+        // ArrayDeque cannot store null; a state without sources represents the empty scope.
+        stack.push(previous == null ? new State(null, null, Activity.NORMAL) : previous);
+        current.set(new State(previous == null ? null : previous.token, start,
+                previous == null ? Activity.NORMAL : previous.activity));
+    }
+
+    @Override
+    public void onScopeClosed(ModuleCallContext context) {
+        if (context.get(startKey) == null) { return; }
+        Deque<State> stack = scopes.get();
+        State previous = stack.pop();
+        if (previous.token == null && previous.ancestor == null && previous.activity == Activity.NORMAL) {
+            current.remove();
+        } else { current.set(previous); }
+        if (stack.isEmpty()) { scopes.remove(); }
+    }
 
     private boolean eligible(ModuleCallContext context) {
         return context.mode() == Mode.INTERNAL && (ModuleCallContext.HOST.equals(context.callerModule())
@@ -124,7 +310,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     static final class Run {
-        private final String className;
+        final String className;
+        final RecordingAudit audit = new RecordingAudit();
         private final Map<String, Integer> ordinals = new TreeMap<>();
         private final Map<Key, Row> rows = new TreeMap<>(Comparator.comparing(Key::test)
                 .thenComparing(Key::caller).thenComparing(Key::callee).thenComparing(Key::contract)
@@ -133,6 +320,10 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         Run(String className) { this.className = className; }
 
         private int nextRoot(String test) { return ordinals.merge(test, 1, Integer::sum) - 1; }
+
+        synchronized long count() {
+            return rows.values().stream().flatMap(row -> row.roots.values().stream()).mapToLong(Long::longValue).sum();
+        }
 
         synchronized String jsonl() {
             StringBuilder result = new StringBuilder();
@@ -159,7 +350,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         }
     }
 
-    private static String quote(String value) {
+    static String quote(String value) {
         StringBuilder result = new StringBuilder("\"");
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
@@ -190,7 +381,15 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     private record Key(String test, String caller, String callee, String contract, String method) { }
-    private record Start(Invocation invocation, int ordinal) { }
+    private record State(String token, Start ancestor, Activity activity) { }
+    private record Start(Invocation invocation, int ordinal, String caller, String callee,
+                         List<Start> ancestors, boolean excluded, boolean gap) {
+        List<Start> chain() {
+            var chain = new ArrayList<>(ancestors);
+            chain.add(this);
+            return List.copyOf(chain);
+        }
+    }
     private static final class Invocation {
         private final Run run;
         private final String test;

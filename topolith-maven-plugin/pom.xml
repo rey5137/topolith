@@ -31,6 +31,12 @@
         </dependency>
         <dependency>
             <groupId>org.apache.maven</groupId>
+            <artifactId>maven-core</artifactId>
+            <version>${maven-plugin-api.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.maven</groupId>
             <artifactId>maven-plugin-api</artifactId>
             <scope>provided</scope>
         </dependency>
@@ -44,9 +50,58 @@
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-spring-test</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-observation</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <recording.it.reactor>${maven.multiModuleProjectDirectory}</recording.it.reactor>
+                        <recording.it.mavenHome>${maven.home}</recording.it.mavenHome>
+                        <recording.it.localRepository>${settings.localRepository}</recording.it.localRepository>
+                        <recording.it.version>${project.version}</recording.it.version>
+                        <recording.it.bootVersion>${spring-boot.version}</recording.it.bootVersion>
+                        <recording.it.surefireVersion>
+                            ${project.build.pluginsAsMap(org.apache.maven.plugins:maven-surefire-plugin).version}
+                        </recording.it.surefireVersion>
+                        <recording.it.junitVersion>
+                            ${project.artifactMap(org.junit.jupiter:junit-jupiter).version}
+                        </recording.it.junitVersion>
+                        <recording.it.launcherVersion>
+                            ${project.artifactMap(org.junit.platform:junit-platform-launcher).version}
+                        </recording.it.launcherVersion>
+                        <recording.it.observationVersion>
+                            ${project.artifactMap(io.micrometer:micrometer-observation).version}
+                        </recording.it.observationVersion>
+                        <recording.it.contextVersion>
+                            ${project.artifactMap(io.micrometer:context-propagation).version}
+                        </recording.it.contextVersion>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-plugin-plugin</artifactId>

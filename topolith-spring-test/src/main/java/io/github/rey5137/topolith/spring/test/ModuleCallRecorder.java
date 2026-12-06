@@ -34,6 +34,7 @@ import org.springframework.util.ClassUtils;
 /** R-TEST-07: counts starts, retaining only the evidence vocabulary of D-227. */
 final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>, BeanPostProcessor {
     private final Function<String, Mode> modes;
+    final RecordingReflection reflection;
     private final java.util.function.BooleanSupplier transactionActive;
     private final Object startKey = new Object();
     private final ThreadLocal<State> current = new ThreadLocal<>();
@@ -45,7 +46,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
 
     enum Activity {
         NORMAL(null), STARTUP("startup"), CLASS_FIXTURE("class-fixture"),
-        LOOPBACK(null), AUTONOMOUS_SCHEDULED("autonomous-scheduled"), AUTONOMOUS_BROKER("autonomous-broker");
+        LOOPBACK(null), EXPLICIT_SCHEDULED(null), AUTONOMOUS_SCHEDULED("autonomous-scheduled"),
+        AUTONOMOUS_BROKER("autonomous-broker");
 
         private final String code;
         Activity(String code) { this.code = code; }
@@ -56,7 +58,12 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     ModuleCallRecorder(Function<String, Mode> modes, ClassLoader loader) {
+        this(modes, loader, new RecordingReflection());
+    }
+
+    ModuleCallRecorder(Function<String, Mode> modes, ClassLoader loader, RecordingReflection reflection) {
         this.modes = modes;
+        this.reflection = reflection;
         var registry = new ContextRegistry().registerThreadLocalAccessor(new ThreadLocalAccessor<State>() {
             private final Object key = new Object();
             @Override public Object key() { return key; }
@@ -102,6 +109,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
             RecordingServletFilter.install(beans, recorder);
         }
         RecordingHttpSupport.install(context, recorder);
+        RecordingScheduling.install(context, recorder);
+        RecordingListeners.install(context, recorder);
         context.addApplicationListener(event -> {
             if (event instanceof ContextRefreshedEvent refreshed && refreshed.getApplicationContext() == context) {
                 var registries = beans.getBeansOfType(ObservationRegistry.class);
@@ -116,11 +125,17 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     @Override
+    public Object postProcessBeforeInitialization(Object bean, String beanName) {
+        return RecordingExecutors.configure(this, bean, beanName);
+    }
+
+    @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
         if (bean instanceof ObservationRegistry registry) {
             registry.observationConfig().observationHandler(this);
         }
-        return bean;
+        RecordingAsync.configure(this, bean, beanName);
+        return RecordingListeners.configure(this, bean);
     }
 
     synchronized RecordingSession.Run recording(org.springframework.core.env.Environment environment) {
@@ -213,6 +228,18 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
 
     ContextSnapshot.Scope identify(Activity activity) { return restore(new State(null, null, activity)); }
 
+    ContextSnapshot.Scope scheduledScope() {
+        State state = current.get();
+        return restore(state == null ? new State(null, null, Activity.EXPLICIT_SCHEDULED)
+                : new State(state.token, state.ancestor, Activity.EXPLICIT_SCHEDULED, state.conflict));
+    }
+
+    ContextSnapshot.Scope scheduling() {
+        State state = current.get();
+        return state != null && state.activity == Activity.EXPLICIT_SCHEDULED
+                ? restore(state) : identify(Activity.AUTONOMOUS_SCHEDULED);
+    }
+
     private ContextSnapshot.Scope restore(State state) {
         State previous = current.get();
         current.set(state);
@@ -225,10 +252,15 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     RecordingAudit.Snapshot contextAudit() { return contextAudit.snapshot(); }
 
     ContextSnapshot.Scope track() {
+        return track(null);
+    }
+
+    ContextSnapshot.Scope track(java.util.function.BooleanSupplier cancelled) {
         State state = current.get();
         Invocation invocation = state == null || state.token == null ? null : invocations.get(state.token);
         if (invocation == null && state != null && state.ancestor != null) { invocation = state.ancestor.invocation; }
         RecordingAudit audit = invocation == null ? contextAudit : invocation.run.audit;
+        if (cancelled != null) { return audit.track(cancelled); }
         audit.submitted();
         AtomicBoolean completed = new AtomicBoolean();
         return () -> { if (completed.compareAndSet(false, true)) { audit.completed(); } };

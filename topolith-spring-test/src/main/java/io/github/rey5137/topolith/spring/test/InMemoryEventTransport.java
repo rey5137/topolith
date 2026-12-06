@@ -9,9 +9,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.Incubating;
@@ -38,7 +40,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Incubating
 public final class InMemoryEventTransport implements TestEventTransport, GenericApplicationListener,
         BeanFactoryAware, DisposableBean, AutoCloseable {
-    private record Pending(String destination, Envelope envelope, Registration registration) { }
+    private record Pending(String destination, Envelope envelope, Registration registration,
+                           Consumer<Runnable> snapshot) { }
     private final JsonMapper mapper;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "topolith-event-transport");
@@ -50,6 +53,8 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     private final List<Pending> failed = new ArrayList<>();
     private final List<CompletableFuture<Void>> deliveries = new ArrayList<>();
     private ConfigurableListableBeanFactory beans;
+    private Executor deliveryExecutor = executor;
+    private Supplier<Consumer<Runnable>> snapshots;
     private boolean held;
     private boolean closed;
     private volatile Boolean deferred;
@@ -58,6 +63,7 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
 
     @Override public void setBeanFactory(BeanFactory factory) {
         beans = (ConfigurableListableBeanFactory) factory;
+        if (beans.containsSingleton(RecordingSupport.RECORDER)) { Recording.install(this); }
     }
     @Override public boolean inTestContext() { return beans != null && beans.containsSingleton(ByValue.RECORDER); }
     @Override public String broker(String destination) { return "in-memory"; }
@@ -69,11 +75,10 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     public void onApplicationEvent(ApplicationEvent event) {
         if (!(event instanceof OutboundEvent outbound) || outbound.getSource() != this) { return; }
         if (!TransactionSynchronizationManager.isSynchronizationActive() || deferred()) { return; }
+        Runnable committed = captured(() -> schedule(() -> send(outbound.destination(), outbound.getPayload())
+                .toCompletableFuture().join()));
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override public void afterCommit() {
-                schedule(() -> send(outbound.destination(), outbound.getPayload())
-                        .toCompletableFuture().join());
-            }
+            @Override public void afterCommit() { committed.run(); }
         });
     }
 
@@ -90,7 +95,8 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
     public synchronized CompletionStage<Void> send(String destination, Envelope envelope) {
         checkOpen();
         Envelope copy = roundTrip(envelope);
-        pending.add(new Pending(java.util.Objects.requireNonNull(destination), copy, null));
+        pending.add(new Pending(java.util.Objects.requireNonNull(destination), copy, null,
+                snapshots == null ? null : snapshots.get()));
         if (!held) {
             var batch = new ArrayList<>(pending);
             pending.clear();
@@ -131,10 +137,16 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
                 var targets = item.registration() == null ? registrations : List.of(item.registration());
                 for (int copy = 0; copy < copies; copy++) {
                     for (var registration : targets) {
-                        try { registration.deliver(item); }
+                        try {
+                            if (item.snapshot() == null) { registration.deliver(item); }
+                            else {
+                                item.snapshot().accept(() -> registration.deliver(item));
+                            }
+                        }
                         catch (RuntimeException | Error exception) {
                             synchronized (this) {
-                                failed.add(new Pending(item.destination(), item.envelope(), registration));
+                                failed.add(new Pending(item.destination(), item.envelope(), registration,
+                                        item.snapshot()));
                             }
                             if (failure == null) { failure = exception; }
                             else if (failure != exception) { failure.addSuppressed(exception); }
@@ -176,9 +188,30 @@ public final class InMemoryEventTransport implements TestEventTransport, Generic
 
     private synchronized CompletableFuture<Void> schedule(Runnable work) {
         checkOpen();
-        var future = CompletableFuture.runAsync(work, executor);
+        var future = CompletableFuture.runAsync(work, deliveryExecutor);
         deliveries.add(future);
         return future;
+    }
+
+    private Runnable captured(Runnable work) {
+        if (snapshots == null) { return work; }
+        var snapshot = snapshots.get();
+        return () -> snapshot.accept(work);
+    }
+
+    private static final class Recording {
+        private Recording() { }
+
+        static void install(InMemoryEventTransport transport) {
+            var recorder = transport.beans.getBean(RecordingSupport.RECORDER, ModuleCallRecorder.class);
+            transport.deliveryExecutor = new RecordingExecutors.Adapter(recorder, transport.executor);
+            transport.snapshots = () -> {
+                var snapshot = recorder.capture();
+                return work -> {
+                    try (var ignored = snapshot.setThreadLocals()) { work.run(); }
+                };
+            };
+        }
     }
 
     private Envelope roundTrip(Envelope envelope) {

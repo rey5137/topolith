@@ -317,6 +317,9 @@ propagation or change production observation parents, results, exceptions, deliv
   selected by `@Async`. A privately constructed `AsyncConfigurer` executor needs the explicit adapter. Offer captured
   task/function wrappers or an explicit executor for `CompletableFuture`; raw common-pool work is still captured and
   audited when it starts an eligible observation, never silently assumed autonomous.
+  Virtual-thread `SimpleAsyncTaskExecutor` tasks with an active concurrency limit and
+  `rejectTasksWhenLimitReached=true` are tracked only from task start because Spring exposes no in-place rejection hook
+  for that path.
 - Supported in-process asynchronous and after-commit listeners capture at submission, preserving their delivery,
   rollback and listener-transaction behavior. Broker delivery needs an explicit test correlation adapter or consumer
   scope. Autonomous scheduled ticks carry no test from task registration; test-controlled scheduled work may use an

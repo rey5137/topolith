@@ -20,6 +20,7 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             "org.mockito.Mockito",
             "org.springframework.http.HttpStatus",
             "org.springframework.transaction.support.TransactionSynchronizationManager",
+            "org.springframework.transaction.event.TransactionalEventListenerFactory",
             "org.springframework.web.bind.annotation.ResponseStatus",
             "org.springframework.web.client.RestClient",
             "org.springframework.boot.resttestclient.TestRestTemplate",
@@ -47,8 +48,8 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             if (!factory.containsBeanDefinition(TopolithContextCustomizerFactory.RecordingBootstrap.class.getName())) {
                 return null;
             }
-            return (generation, code) -> registerRecordingHints(generation.getRuntimeHints(),
-                    factory.getBeanClassLoader());
+            return (generation, code) ->
+                    registerRecordingHints(generation.getRuntimeHints(), factory.getBeanClassLoader());
         }
     }
 
@@ -66,6 +67,15 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
                     TypeReference.of("org.springframework.core.Ordered"));
         }
         for (String name : List.of("org.springframework.test.web.reactive.server.DefaultWebTestClientBuilder",
+                "org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor",
+                "org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler",
+                "org.springframework.scheduling.concurrent.ExecutorConfigurationSupport",
+                "org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler$DelegatingRunnableScheduledFuture",
+                "org.springframework.core.task.SimpleAsyncTaskExecutor",
+                "org.springframework.core.task.SimpleAsyncTaskExecutor$TaskTrackingRunnable",
+                "org.springframework.aop.framework.AbstractAdvisingBeanPostProcessor",
+                "org.springframework.aop.interceptor.AsyncExecutionAspectSupport",
+                "org.springframework.context.event.EventListenerMethodProcessor",
                 "org.springframework.test.web.servlet.client.DefaultRestTestClientBuilder",
                 "org.springframework.web.reactive.function.client.DefaultWebClientBuilder",
                 "org.springframework.web.client.DefaultRestClientBuilder",

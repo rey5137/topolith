@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.spring.boot;
 import java.util.List;
 import java.util.function.Supplier;
 
+import io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -79,7 +80,8 @@ final class ClientCredentialsHook {
             // Spring Security's own token client and converters, with the module's timeouts: its default has none
             RestClientClientCredentialsTokenResponseClient tokens =
                     new RestClientClientCredentialsTokenResponseClient();
-            tokens.setRestClient(RestClient.builder().requestFactory(tokenRequests.get())
+            tokens.setRestClient(RestClient.builder().requestFactory(
+                    TestRecordingHeader.strip(tokenRequests.get()))
                     .configureMessageConverters(converters -> converters
                             .addCustomConverter(new FormHttpMessageConverter())
                             .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))

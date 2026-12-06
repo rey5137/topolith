@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader;
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayTargets;
@@ -70,8 +71,9 @@ final class GatewayHttpTargets implements GatewayTargets {
         HttpClientSettings settings = ExternalClientSwapConfiguration.settings(id, properties, sslBundles, defaults)
                 .withTimeouts(connect, read).withRedirects(HttpRedirects.DONT_FOLLOW);
         ClassLoader loader = GatewayHttpTargets.class.getClassLoader();
-        RestClient.Builder builder = RestClient.builder().requestFactory(factories.getIfAvailable(
-                () -> ClientHttpRequestFactoryBuilder.detect(loader)).build(settings));
+        RestClient.Builder builder = RestClient.builder().requestFactory(
+                TestRecordingHeader.strip(factories.getIfAvailable(
+                        () -> ClientHttpRequestFactoryBuilder.detect(loader)).build(settings)));
         if (mode == Mode.LOOPBACK) {
             LoopbackEndpoints endpoints = loopback.getObject();
             ClientHttpRequestInterceptor injection = endpoints.injection(id, LoopbackFaults.read(binder, id), read);

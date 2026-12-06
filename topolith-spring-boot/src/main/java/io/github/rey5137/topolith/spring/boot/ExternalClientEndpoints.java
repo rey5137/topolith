@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
+import io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
@@ -76,7 +77,8 @@ final class ExternalClientEndpoints {
                 new AtomicReference<>(factories.build(settings)), balanced(base), settings, factories);
         clients.put(id, client);
         builder.uriBuilderFactory(new SwappableUriBuilderFactory(client.uri()))
-                .requestFactory(new SwappableRequestFactory(client.request()));
+                .requestFactory(TestRecordingHeader.strip(
+                        new SwappableRequestFactory(client.request())));
     }
 
     boolean manages(String id) {

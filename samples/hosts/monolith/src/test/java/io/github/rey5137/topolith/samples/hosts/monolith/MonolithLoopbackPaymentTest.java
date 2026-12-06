@@ -40,21 +40,15 @@ class MonolithLoopbackPaymentTest extends AbstractPaymentTest {
     }
 // snippet:end monolith-loopback-payment-test
 
-    @Test
-    void ac_rep_30_monolith_pauses_call_recording_until_http_attribution() {
-        assertEquals("false", environment.getProperty("topolith.test.record-calls"));
-        assertEquals(Mode.LOOPBACK, paymentMode());
-    }
-
     @org.junit.jupiter.api.AfterAll
-    static void verifyRecordedCalls(@Autowired Environment environment) throws Exception {
+    static void ac_rep_30_verify_recorded_calls(@Autowired Environment environment) throws Exception {
         RecordedCalls.verify(environment, MonolithLoopbackPaymentTest.class, false);
     }
 
     @DynamicPropertySource
     static void recordingRun(DynamicPropertyRegistry registry) {
-        // Recording returns in M13.6 with the HTTP test-client adapters (AC-TEST-40).
-        registry.add("topolith.test.record-calls", () -> "false");
+        registry.add("topolith.test.record-calls", () -> "true");
+        registry.add("topolith.test.record-calls.redirect-guard", () -> "true");
         registry.add("topolith.test.record-calls.run-id", () -> RecordedCalls.RUN_ID);
     }
 

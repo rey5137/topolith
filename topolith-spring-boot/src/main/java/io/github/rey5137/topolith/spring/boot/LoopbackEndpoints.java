@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.rey5137.topolith.spring.boot.internal.FaultSequences;
+import io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
@@ -34,9 +35,9 @@ import org.springframework.web.util.UriBuilderFactory;
  * Where each loopback module's client calls (R-MODE-06, D-76):
  * {@code http://<host>:<port><context-path><servlet-path>/<id>}, with the port of the started servlet server and the
  * path of Boot's {@code DispatcherServlet} (empty for {@code /}). {@code <host>} is {@code server.address}, an IPv6
- * address in brackets, or {@code localhost} when it is unset or a wildcard. Until the server listens, every request fails with a
- * {@link ConnectException}, which the caller's translation turns into a {@code connection failure} as for a remote
- * that is not listening (D-80). The client's settings are fixed at startup (D-77).
+ * address in brackets, or {@code localhost} when it is unset or a wildcard. Until the server listens, every request
+ * fails with a {@link ConnectException}, which the caller's translation turns into a {@code connection failure} as for
+ * a remote that is not listening (D-80). The client's settings are fixed at startup (D-77).
  */
 final class LoopbackEndpoints implements FaultSequences {
     private final Environment environment;
@@ -64,7 +65,8 @@ final class LoopbackEndpoints implements FaultSequences {
                 key -> new AtomicReference<>(new DefaultUriBuilderFactory(base(root == null ? "http://localhost"
                         : root, key))));
         builder.uriBuilderFactory(new ExternalClientEndpoints.SwappableUriBuilderFactory(base))
-                .requestFactory(new ListeningRequestFactory(id, factory));
+                .requestFactory(TestRecordingHeader.strip(
+                        new ListeningRequestFactory(id, factory)));
         if (settings.latency().isPositive() || settings.rate() > 0) {
             builder.requestInterceptor(new Injection(module, readTimeout));
         }

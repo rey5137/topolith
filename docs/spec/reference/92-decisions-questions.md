@@ -245,6 +245,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-233 | **Bounded finalization** | Class, launcher and run verification | M13.4, 2026-12-06; owner |
 | D-234 | **Coordinator run ownership** | One Maven opt-in, no stale evidence | M13.4, 2026-12-06; owner |
 | D-235 | **Recorder-only adapters** | Attribution without changing host semantics | M13.4, 2026-12-06; owner |
+| D-236 | **HTTP recording redirect guard** | Opt-in guard and one context warning | M13.6, 2026-12-06; owner |
 
 ### D-226 — Record internal calls only
 
@@ -462,8 +463,9 @@ unused optional integration does not. Host observation predicates still define w
 may instantiate dormant module implementations or create scheduler/listener infrastructure (INV-2, INV-7).
 
 HTTP captures tokens per request for managed TestRestTemplate/WebTestClient/MockMvc and an explicit unmanaged-client
-adapter. `X-Topolith-Test-Recording` is context-bound, short-lived and test-host-only, consumed before application
-handling, cleared on all dispatch completion paths, and stripped/never forwarded by Topolith outbound clients.
+adapter. `X-Topolith-Test-Recording` is context-bound, short-lived and, subject to D-236, test-host-only, consumed
+before application handling, cleared on all dispatch completion paths, and stripped/never forwarded by Topolith
+outbound clients.
 It conveys identity, not parentage. Executor decoration captures at submission, composes existing decorators and
 covers the executor selected by `@Async`; private executors/CompletableFuture use explicit adapters/wrappers.
 In-process asynchronous/after-commit listeners preserve delivery/rollback/transactions; brokers need test correlation
@@ -471,6 +473,21 @@ or a consumer scope. Autonomous schedules never inherit the test active at regis
 across subscription/scheduler hops, restoring only recorder state and cleaning completion/error/cancellation.
 Results, exceptions, transaction suspension and production observation parents match recording off (INV-6).
 AC-TEST-40 (M13.6), AC-TEST-41/42 (M13.7) and AC-TEST-43/48 (M13.8) prove these boundaries.
+
+### D-236 — Opt-in HTTP recording redirect guard
+
+M13.6, 2026-12-06; owner. Each recording HTTP client may opt into a redirect guard that drops the recording header
+when a hop leaves the test host (scheme, host and port). Apache HttpClient 5 and Reactor Netty use their native
+execution/redirect hooks, retaining the adopter's client, TLS, timeouts and redirect policy; no transport is rebuilt
+from scratch. Both integrations are class-presence guarded. JDK and Simple transports retain their settings and
+follow only when the original client would; Simple never follows a change of scheme. The global
+`topolith.test.record-calls.redirect-guard` property enables it for all clients; it defaults to `false`, and an invalid
+value fails setup with TL0084. Without the guard the adopter's transport is unchanged and may forward the header on
+redirects; warn per context naming unguarded recording clients and how to opt in, repeating only as new clients
+appear. HTTPS and unsupported transports (including Jetty and custom factories/connectors) keep working unchanged,
+skip the guard and are named in the WARN, never TL0084. Log no warning when all recording clients are guarded.
+Mock-bound clients, including MockMvc, are exempt. Topolith's own outbound clients
+always strip the header.
 
 ### D-225 — Unreadable inputs
 

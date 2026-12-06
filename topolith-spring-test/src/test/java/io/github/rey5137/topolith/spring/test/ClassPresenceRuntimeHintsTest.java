@@ -67,6 +67,10 @@ class ClassPresenceRuntimeHintsTest {
                         }
                     } else if (file.equals("ByValue.java") && Set.of("contract", "name").contains(argument)) {
                         computed.add(file + ":" + argument);
+                    } else if (file.equals("SpringTestRuntimeHints.java") && argument.equals("name")) {
+                        // Runtime hint registration iterates the already audited fixed probe list.
+                    } else if (file.equals("SpringTestRuntimeHints.java") && argument.equals("customizer")) {
+                        names.add("org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer");
                     } else {
                         names.addAll(fixedTypes(argument, constants));
                     }
@@ -75,10 +79,14 @@ class ClassPresenceRuntimeHintsTest {
         }
         // Descriptor-driven contract names have type hints from TopologyRuntimeHints.
         assertEquals(Set.of("ByValue.java:contract", "ByValue.java:name"), computed);
-        assertEquals(10, names.size());
+        assertEquals(21, names.size());
         RuntimeHints hints = new RuntimeHints();
-        new SpringTestRuntimeHints().registerHints(hints, getClass().getClassLoader());
+        new SpringTestRuntimeHints().registerPresenceHints(hints, getClass().getClassLoader());
         for (String name : names) {
+            if (!org.springframework.util.ClassUtils.isPresent(name, getClass().getClassLoader())) {
+                assertFalse(RuntimeHintsPredicates.reflection().onType(TypeReference.of(name)).test(hints), name);
+                continue;
+            }
             assertTrue(RuntimeHintsPredicates.reflection().onType(TypeReference.of(name)).test(hints), name);
             var hint = hints.reflection().getTypeHint(TypeReference.of(name));
             assertTrue(hint.getMemberCategories().isEmpty(), name);

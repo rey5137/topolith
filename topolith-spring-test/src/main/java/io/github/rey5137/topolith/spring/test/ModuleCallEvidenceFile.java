@@ -1,41 +1,41 @@
 package io.github.rey5137.topolith.spring.test;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-/** Atomic publication and invalidation of one class run's D-227 evidence. */
+/** Atomic publication of one class's v2 evidence (D-233). */
 final class ModuleCallEvidenceFile {
     private final Path file;
-    private final Path temporary;
 
-    ModuleCallEvidenceFile(Path directory, String className) {
-        file = directory.resolve(className + ".jsonl");
-        temporary = file.resolveSibling(file.getFileName() + ".tmp");
+    ModuleCallEvidenceFile(Path directory, String className) { file = directory.resolve(className + ".jsonl"); }
+
+    void publish(String runId, ModuleCallRecorder.Run run, String status) {
+        synchronized (run) {
+            Map<String, Object> header = new LinkedHashMap<>();
+            header.put("type", "header");
+            header.put("format-version", 2);
+            header.put("run-id", runId);
+            header.put("test-class", run.className);
+            Map<String, Object> audit = new LinkedHashMap<>();
+            audit.put("type", "audit");
+            audit.put("run-id", runId);
+            audit.put("status", status);
+            audit.put("policy", "causal");
+            audit.put("capabilities", RecordingJson.capabilities());
+            audit.putAll(RecordingJson.audit(run.audit.snapshot()));
+            String calls = run.jsonl().replace("{\"test\":", "{\"type\":\"call\",\"test\":");
+            atomic(file, RecordingJson.encode(header) + "\n" + calls + RecordingJson.encode(audit) + "\n");
+        }
     }
 
-    void invalidate() {
+    static void atomic(Path file, String text) {
         try {
-            Files.deleteIfExists(temporary);
-            Files.deleteIfExists(file);
-        } catch (IOException failure) { throw failed(failure); }
-    }
-
-    void publish(String jsonl) {
-        try {
-            try {
-                Files.createDirectories(file.getParent());
-                Files.writeString(temporary, jsonl, StandardCharsets.UTF_8);
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-        } catch (IOException failure) { throw failed(failure); }
-    }
-
-    private IllegalStateException failed(IOException failure) {
-        return new IllegalStateException("Cannot write call evidence " + file, failure);
+            io.github.rey5137.topolith.core.internal.RecordingFiles.atomic(file, text);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot write call evidence " + file,
+                    ModuleCallRecorder.unavailable("Publication failed for " + file + ": " + failure.getMessage()));
+        }
     }
 }

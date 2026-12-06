@@ -85,7 +85,10 @@ class ModuleCallRecordingSpringTest {
     private static final List<Class<?>> SCENARIOS = List.of(Absent.class, Disabled.class, NoRegistry.class,
             NoObservations.class, Lifecycle.class, OtherClass.class, Failing.class, Transactions.class,
             None.class, Parallel.class, OutputFailure.class, Loopback.class, External.class,
-            DeferredEnabled.class, DeferredDisabled.class, DirtyMethods.class);
+            DeferredEnabled.class, DeferredDisabled.class, DirtyMethods.class, ZeroCalls.class);
+
+    private static final Map<Class<?>, Path> OUTPUTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<Path> RUNS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @BeforeAll
     static void fixtures() {
@@ -105,12 +108,21 @@ class ModuleCallRecordingSpringTest {
             Files.deleteIfExists(file);
             Files.deleteIfExists(temporary(scenario));
         }
+        for (Path directory : RUNS) {
+            if (Files.exists(directory)) {
+                try (var paths = Files.walk(directory)) {
+                    for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.deleteIfExists(path);
+                    }
+                }
+            }
+        }
         Thread.currentThread().setContextClassLoader(previous);
         fixtures.close();
     }
 
     @Test
-    void ac_test_31_absent_and_false_register_no_handler_or_state_and_preserve_files() throws Exception {
+    void ac_test_47_absent_and_false_register_no_handler_or_state_and_preserve_files() throws Exception {
         for (Class<?> scenario : List.of(Absent.class, Disabled.class)) {
             Files.deleteIfExists(output(scenario));
             assertSuccess(scenario);
@@ -126,11 +138,33 @@ class ModuleCallRecordingSpringTest {
     }
 
     @Test
-    void ac_test_32_no_registry_and_disabled_observations_publish_empty_files() throws Exception {
-        assertSuccess(NoRegistry.class);
-        assertSuccess(NoObservations.class);
-        assertEquals("", Files.readString(output(NoRegistry.class)));
-        assertEquals("", Files.readString(output(NoObservations.class)));
+    void ac_test_47_no_registry_and_disabled_observations_fail_setup() {
+        for (Class<?> scenario : List.of(NoRegistry.class, NoObservations.class)) {
+            List<Throwable> failures = execute(scenario);
+            assertFalse(failures.isEmpty());
+            assertTrue(failures.stream().anyMatch(failure -> {
+                Throwable root = failure;
+                while (root.getCause() != null) { root = root.getCause(); }
+                return root instanceof io.github.rey5137.topolith.core.TopolithException coded
+                        && coded.code() == io.github.rey5137.topolith.core.TopolithCode.TL0084;
+            }));
+            assertFalse(Files.exists(output(scenario)));
+        }
+    }
+
+    @Test
+    void ac_test_49_zero_call_class_publishes_complete_audit_without_fabricated_rows() throws Exception {
+        assertSuccess(ZeroCalls.class);
+        assertTrue(rows(ZeroCalls.class).isEmpty());
+        var lines = Files.readAllLines(output(ZeroCalls.class));
+        assertEquals(2, lines.size());
+        JsonNode audit = JsonMapper.builder().build().readTree(lines.getLast());
+        assertEquals("complete", audit.path("status").asString());
+        assertEquals(0, audit.path("eligible-starts").asInt());
+        JsonNode manifest = JsonMapper.builder().build().readTree(
+                Files.readString(output(ZeroCalls.class).getParent().resolve("manifest.json")));
+        assertEquals("complete", manifest.path("status").asString());
+        assertTrue(manifest.path("contexts").get(0).path("audit").path("fixture").asInt() >= 2);
     }
 
     @Test
@@ -185,12 +219,12 @@ class ModuleCallRecordingSpringTest {
         Files.writeString(temporary(Lifecycle.class), "interrupted");
         assertSuccess(Lifecycle.class);
         assertEquals(3, rows(Lifecycle.class).getFirst().path("count").asInt());
-        String firstRun = Files.readString(output(Lifecycle.class));
+        String firstRun = rows(Lifecycle.class).toString();
         assertSuccess(OtherClass.class);
         assertSame(Lifecycle.context, OtherClass.context);
         assertEquals(4, rows(OtherClass.class).getFirst().path("count").asInt());
         assertSuccess(Lifecycle.class);
-        assertEquals(firstRun, Files.readString(output(Lifecycle.class)));
+        assertEquals(firstRun, rows(Lifecycle.class).toString());
         assertFalse(Files.exists(temporary(Lifecycle.class)));
         assertTrue(rows(Lifecycle.class).getFirst().path("test").asString().startsWith(Lifecycle.class.getName()));
         assertTrue(rows(OtherClass.class).getFirst().path("test").asString().startsWith(OtherClass.class.getName()));
@@ -245,6 +279,8 @@ class ModuleCallRecordingSpringTest {
 
     @Test
     void ac_test_38_listener_releases_invocation_and_class_state() throws Exception {
+        try (var session = RecordingSession.open()) {
+        selectOutput(session, Lifecycle.class);
         var manager = new TestContextManager(Lifecycle.class);
         var instance = new Lifecycle();
         manager.beforeTestClass();
@@ -256,7 +292,7 @@ class ModuleCallRecordingSpringTest {
         var recorder = manager.getTestContext().getApplicationContext().getBean(ModuleCallRecorder.class);
         var threadState = (ThreadLocal<?>) ReflectionTestUtils.getField(recorder, "current");
         assertNotNull(threadState);
-        assertEquals(null, threadState.get());
+        assertEquals("State[token=null, ancestor=null, activity=CLASS_FIXTURE]", threadState.get().toString());
         var listener = manager.getTestExecutionListeners().stream()
                 .filter(TopolithCallRecordingTestExecutionListener.class::isInstance).findFirst().orElseThrow();
         var classes = (Map<?, ?>) ReflectionTestUtils.getField(listener, "classes");
@@ -264,14 +300,19 @@ class ModuleCallRecordingSpringTest {
         assertEquals(1, classes.size());
         manager.afterTestClass();
         assertTrue(classes.isEmpty());
+        assertEquals(null, threadState.get());
+        }
     }
 
     @Test
     void ac_test_39_listener_failure_names_file_cleans_temp_and_releases_state() throws Exception {
         List<Throwable> failures = execute(OutputFailure.class);
-        assertEquals(1, failures.size(), failures.toString());
-        assertInstanceOf(IllegalStateException.class, failures.getFirst());
-        assertTrue(failures.getFirst().getMessage().contains(output(OutputFailure.class).toString()));
+        assertFalse(failures.isEmpty());
+        assertTrue(failures.stream().allMatch(failure -> failure instanceof IllegalStateException
+                && failure.getCause() instanceof io.github.rey5137.topolith.core.TopolithException coded
+                && coded.code() == io.github.rey5137.topolith.core.TopolithCode.TL0084), failures.toString());
+        assertTrue(failures.stream().anyMatch(failure ->
+                failure.getMessage().contains(output(OutputFailure.class).toString())));
         assertFalse(Files.exists(temporary(OutputFailure.class)));
         assertEquals("existing", Files.readString(output(OutputFailure.class).resolve("sentinel")));
         var recorder = new TestContextManager(OutputFailure.class).getTestContext().getApplicationContext()
@@ -290,7 +331,7 @@ class ModuleCallRecordingSpringTest {
     }
 
     private static Path output(Class<?> scenario) {
-        return Path.of("target/topolith/calls", scenario.getName() + ".jsonl");
+        return OUTPUTS.getOrDefault(scenario, Path.of("target/topolith/calls", scenario.getName() + ".jsonl"));
     }
 
     private static Path temporary(Class<?> scenario) {
@@ -299,8 +340,18 @@ class ModuleCallRecordingSpringTest {
 
     private static List<JsonNode> rows(Class<?> scenario) throws Exception {
         List<JsonNode> result = new ArrayList<>();
-        Files.readAllLines(output(scenario)).forEach(line -> result.add(JsonMapper.builder().build().readTree(line)));
+        Files.readAllLines(output(scenario)).forEach(line -> {
+            JsonNode row = JsonMapper.builder().build().readTree(line);
+            if (row.path("type").asString().equals("call")) { result.add(row); }
+        });
         return result;
+    }
+
+    private static void selectOutput(RecordingSession session, Class<?> scenario) {
+        if (session.generatedId == null) { session.generatedId = java.util.UUID.randomUUID().toString(); }
+        Path directory = Path.of("target/topolith/calls/runs", session.generatedId);
+        OUTPUTS.put(scenario, directory.resolve(scenario.getName() + ".jsonl"));
+        RUNS.add(directory);
     }
 
     private static void assertSuccess(Class<?> scenario) {
@@ -309,6 +360,10 @@ class ModuleCallRecordingSpringTest {
 
     /** Execute real Jupiter fixtures without turning expected failures into failures of this outer suite. */
     private static List<Throwable> execute(Class<?> scenario) {
+        RecordingSession session = RecordingSession.open();
+        if (scenario != Absent.class && scenario != Disabled.class && scenario != DeferredDisabled.class) {
+            selectOutput(session, scenario);
+        }
         Map<String, String> values = Map.of("junit.jupiter.execution.parallel.enabled",
                 Boolean.toString(scenario == Parallel.class),
                 "junit.jupiter.execution.timeout.test.method.default", "30s");
@@ -350,6 +405,8 @@ class ModuleCallRecordingSpringTest {
             engine.execute(ExecutionRequest.create(root, listener, parameters, directories, store.newChild(),
                     CancellationToken.disabled()));
         }
+        try { session.close(); }
+        catch (RuntimeException failure) { failures.add(failure); }
         assertTrue(completed.get() > 0 || !failures.isEmpty(), "No fixture tests executed");
         return failures;
     }
@@ -432,15 +489,15 @@ class ModuleCallRecordingSpringTest {
         }
     }
 
-    @TestPropertySource(properties = "fixture.observations=false")
+    @TestPropertySource(properties = "management.observations.enable.topolith.module.call=false")
     static class NoObservations extends Enabled {
         @Test void ac_test_32_call() { alpha.ping(); }
     }
 
     static class Lifecycle extends Enabled {
         static ApplicationContext context;
-        @BeforeEach void invalidated() {
-            assertFalse(Files.exists(output(getClass())));
+        @BeforeEach void invalidated() throws Exception {
+            assertTrue(Files.readString(output(getClass())).contains("\"status\":\"open\""));
             assertFalse(Files.exists(temporary(getClass())));
         }
         @Test void ac_test_38_body() { context = application; alpha.ping(); }
@@ -488,6 +545,12 @@ class ModuleCallRecordingSpringTest {
         }
     }
 
+    static class ZeroCalls extends Enabled {
+        @Override void beforeEach() { }
+        @Override void afterEach() { }
+        @Test void ac_test_49_no_calls() { assertNotNull(application); }
+    }
+
     static class OtherClass extends Enabled {
         static ApplicationContext context;
         @Test void ac_test_38_body() { context = application; alpha.ping(); alpha.ping(); }
@@ -528,6 +591,7 @@ class ModuleCallRecordingSpringTest {
     static class OutputFailure extends Enabled {
         @Test void ac_test_39_failure() throws Exception {
             alpha.ping();
+            Files.delete(output(getClass()));
             Files.createDirectory(output(getClass()));
             Files.writeString(output(getClass()).resolve("sentinel"), "existing");
         }

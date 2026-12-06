@@ -8,6 +8,9 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar;
 /** Keeps fixed classpath probes visible to native images without retaining optional members. */
 class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
     private static final List<String> PROBED_TYPES = List.of(
+            "io.micrometer.context.ContextSnapshotFactory",
+            "org.junit.platform.launcher.LauncherSession",
+            "tools.jackson.databind.json.JsonMapper",
             "io.micrometer.observation.ObservationHandler",
             "io.micrometer.observation.ObservationRegistry",
             "org.mockito.MockingDetails",

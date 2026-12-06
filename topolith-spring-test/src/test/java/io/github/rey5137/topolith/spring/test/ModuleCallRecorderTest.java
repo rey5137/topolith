@@ -171,7 +171,7 @@ class ModuleCallRecorderTest {
     }
 
     @Test
-    void ac_test_38_roots_use_starting_test_and_concurrent_threads_do_not_share_state() throws Exception {
+    void ac_test_44_conflicting_thread_and_ancestor_owners_are_audited_without_choosing_one() throws Exception {
         recorder.begin(run, "main");
         Observation root = call("_host", "alpha", Mode.INTERNAL, "read", null);
         var otherRun = new ModuleCallRecorder.Run("example.Other");
@@ -188,9 +188,10 @@ class ModuleCallRecorderTest {
         recorder.end();
         call("_host", "alpha", Mode.INTERNAL, "read", null).stop();
         call("alpha", "beta", Mode.INTERNAL, "read", root).stop();
-        assertEquals(2, rows().size());
-        assertEquals("example.Calls$Internal#main", row("alpha", "beta").path("test").asString());
-        assertEquals(1, row("alpha", "beta").path("count").asInt());
+        assertEquals(1, rows().size());
+        assertEquals(2, recorder.contextAudit().unattributed());
+        assertTrue(recorder.contextAudit().failed());
+        assertEquals(1, run.audit.snapshot().late());
         assertTrue(otherRun.jsonl().contains("example.Other#worker"));
         assertFalse(otherRun.jsonl().contains("beta"));
     }

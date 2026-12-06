@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // snippet:start shared-payment-test
 /** The payment contract every sample host must satisfy (AC-TEST-05); shipped as this module's test-jar. */
 @Import(PaymentTenants.class)
-@TestPropertySource(properties = "topolith.context.mdc-keys=requestId")
+@TestPropertySource(properties = {"topolith.context.mdc-keys=requestId", "topolith.test.record-calls=true"})
 public abstract class AbstractPaymentTest {
     @Autowired
     protected PaymentApi paymentApi;
@@ -79,7 +79,6 @@ public abstract class AbstractPaymentTest {
     @DynamicPropertySource
     static void sampleJwtKey(DynamicPropertyRegistry registry) {
         registry.add("sample.jwt.secret", SampleTokens::secret);
-        registry.add("topolith.test.record-calls", () -> "true");
     }
 
     @Autowired

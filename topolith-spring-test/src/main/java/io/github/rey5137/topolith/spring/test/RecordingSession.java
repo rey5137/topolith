@@ -303,8 +303,8 @@ final class RecordingSession implements AutoCloseable {
                 contexts.forEach((recorder, contextId) -> {
                     Map<String, Object> value = new LinkedHashMap<>();
                     value.put("id", contextId);
-                    value.put("policy", "causal");
-                    value.put("capabilities", RecordingJson.capabilities());
+                    value.put("policy", recorder.policy());
+                    value.put("capabilities", recorder.capabilities());
                     value.put("audit", RecordingJson.audit(recorder.contextAudit()));
                     audits.add(value);
                 });

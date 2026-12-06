@@ -56,6 +56,10 @@ final class RecordingAdapters {
         return recorder(context).identify(ModuleCallRecorder.Activity.AUTONOMOUS_BROKER);
     }
 
+    static void exclusiveContext(ConfigurableApplicationContext context) {
+        recorder(context).exclusiveContext();
+    }
+
     private static ModuleCallRecorder recorder(ConfigurableApplicationContext context) {
         return context.getBeanFactory().getBean(RecordingSupport.RECORDER, ModuleCallRecorder.class);
     }

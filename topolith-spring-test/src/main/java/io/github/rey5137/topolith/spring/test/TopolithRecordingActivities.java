@@ -10,6 +10,15 @@ import org.springframework.scheduling.TaskScheduler;
 public final class TopolithRecordingActivities {
     private TopolithRecordingActivities() { }
 
+    /**
+     * Permanently assigns this fresh context to its first, currently executing test invocation.
+     * Call before releasing isolated test inputs; later invocations and repeated bindings fail TL0084.
+     * With recording disabled this has no effect.
+     */
+    public static void exclusiveContext(ConfigurableApplicationContext context) {
+        if (RecordingSupport.enabled(context)) { RecordingAdapters.exclusiveContext(context); }
+    }
+
     /** Adapts a privately constructed scheduler; ordinary registrations are autonomous. */
     public static TaskScheduler scheduler(ConfigurableApplicationContext context, TaskScheduler scheduler) {
         return RecordingSupport.enabled(context) ? RecordingAdapters.scheduler(context, scheduler) : scheduler;

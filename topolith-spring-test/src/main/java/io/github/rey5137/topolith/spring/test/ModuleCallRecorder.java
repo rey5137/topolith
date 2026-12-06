@@ -43,6 +43,9 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     private final Map<String, State> httpTokens = new ConcurrentHashMap<>();
     private volatile RecordingAudit contextAudit = new RecordingAudit();
     private final ContextSnapshotFactory snapshots;
+    private final Map<String, Boolean> capabilities = new ConcurrentHashMap<>(RecordingJson.capabilities());
+    private volatile Invocation exclusiveOwner;
+    private long invocationCount;
 
     enum Activity {
         NORMAL(null), STARTUP("startup"), CLASS_FIXTURE("class-fixture"),
@@ -109,6 +112,10 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
             RecordingServletFilter.install(beans, recorder);
         }
         RecordingHttpSupport.install(context, recorder);
+        if (ClassUtils.isPresent("org.springframework.web.reactive.DispatcherHandler", loader)
+                && ClassUtils.isPresent("reactor.core.scheduler.Schedulers", loader)) {
+            RecordingReactiveFilter.install(context, recorder);
+        }
         RecordingScheduling.install(context, recorder);
         RecordingListeners.install(context, recorder);
         context.addApplicationListener(event -> {
@@ -141,6 +148,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     synchronized RecordingSession.Run recording(org.springframework.core.env.Environment environment) {
         RecordingSession.Run active = RecordingSession.current().attach(environment, this);
         if (active != recording) {
+            if (exclusiveOwner != null) { throw reusedExclusiveContext(); }
             invocations.clear();
             httpTokens.clear();
             if (recording != null) { contextAudit = new RecordingAudit(); }
@@ -157,13 +165,47 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
 
     RecordingAudit audit() { return contextAudit; }
 
+    void capability(String name) { capabilities.put(name, true); }
+
+    Map<String, Boolean> capabilities() { return Map.copyOf(capabilities); }
+
+    String policy() { return exclusiveOwner == null ? "causal" : "exclusive-context"; }
+
+    synchronized void exclusiveContext() {
+        if (exclusiveOwner != null) { throw reusedExclusiveContext(); }
+        State state = current.get();
+        Invocation owner = state == null || state.token == null ? null : invocations.get(state.token);
+        if (invocationCount != 1 || owner == null) {
+            contextAudit.reject();
+            throw unavailable("Exclusive recording requires a fresh context and its first test invocation");
+        }
+        synchronized (owner.run) {
+            if (!owner.active) { throw reusedExclusiveContext(); }
+            exclusiveOwner = owner;
+            capability("exclusive-context");
+            owner.run.policies.put(this, policy());
+            owner.run.capabilities.put("exclusive-context", true);
+        }
+    }
+
+    private RuntimeException reusedExclusiveContext() {
+        contextAudit.reject();
+        return unavailable("Exclusive recording context cannot be reused or assigned a second owner");
+    }
+
     boolean active(Run run) {
         synchronized (run) {
             return invocations.values().stream().anyMatch(invocation -> invocation.run == run && invocation.active);
         }
     }
 
-    String begin(Run run, String method) {
+    synchronized String begin(Run run, String method) {
+        if (exclusiveOwner != null) { throw reusedExclusiveContext(); }
+        synchronized (run) {
+            capabilities.forEach((name, available) -> run.capabilities.merge(name, available, Boolean::logicalOr));
+            run.policies.put(this, policy());
+        }
+        invocationCount++;
         String token = UUID.randomUUID().toString();
         invocations.put(token, new Invocation(run, run.className + "#" + method));
         current.set(new State(token, null, Activity.NORMAL));
@@ -182,6 +224,11 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     ContextSnapshot capture() { return snapshots.captureAll(); }
+
+    Object invocationIdentity() {
+        State state = current.get();
+        return state == null || state.token == null || state.conflict ? null : invocations.get(state.token);
+    }
 
     ContextSnapshot.Scope restoreToken(String token) { return restore(new State(token, null, Activity.NORMAL)); }
 
@@ -259,6 +306,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         State state = current.get();
         Invocation invocation = state == null || state.token == null ? null : invocations.get(state.token);
         if (invocation == null && state != null && state.ancestor != null) { invocation = state.ancestor.invocation; }
+        if (invocation == null) { invocation = exclusiveOwner; }
         RecordingAudit audit = invocation == null ? contextAudit : invocation.run.audit;
         if (cancelled != null) { return audit.track(cancelled); }
         audit.submitted();
@@ -319,7 +367,14 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
             if (invocation == null) { invocation = ancestor.invocation; }
             else if (invocation != ancestor.invocation) { conflict = true; }
         }
+        Invocation owner = exclusiveOwner;
+        if (owner != null) {
+            if (invocation == null && !invalid) { invocation = owner; }
+            else if (invocation != null && invocation != owner) { conflict = true; }
+        }
         Start root = ancestors.isEmpty() ? null : ancestors.getFirst();
+        // Context ownership proves no missing module parent; only observed host entries start new roots.
+        if (owner != null && root == null && !"_host".equals(context.callerModule())) { gap = true; }
         if (invocation != null && root != null && root.ordinal < 0) { gap = true; }
         if (excluded) {
             context.put(startKey, new Start(null, -1, context.callerModule(), context.moduleId(),
@@ -404,12 +459,19 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     static final class Run {
         final String className;
         final RecordingAudit audit = new RecordingAudit();
+        final Map<String, Boolean> capabilities = RecordingJson.capabilities();
+        private final Map<ModuleCallRecorder, String> policies = new java.util.IdentityHashMap<>();
         private final Map<String, Integer> ordinals = new TreeMap<>();
         private final Map<Key, Row> rows = new TreeMap<>(Comparator.comparing(Key::test)
                 .thenComparing(Key::caller).thenComparing(Key::callee).thenComparing(Key::contract)
                 .thenComparing(Key::method));
 
         Run(String className) { this.className = className; }
+
+        synchronized String policy() {
+            var values = policies.values().stream().distinct().toList();
+            return values.size() > 1 ? "mixed" : values.isEmpty() ? "causal" : values.getFirst();
+        }
 
         private int nextRoot(String test) { return ordinals.merge(test, 1, Integer::sum) - 1; }
 

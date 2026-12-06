@@ -26,6 +26,8 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             "org.springframework.boot.resttestclient.TestRestTemplate",
             "org.springframework.test.web.servlet.client.RestTestClient",
             "org.springframework.web.reactive.function.client.WebClient",
+            "org.springframework.web.reactive.DispatcherHandler",
+            "reactor.core.scheduler.Schedulers",
             "reactor.core.publisher.Mono",
             "org.springframework.test.web.reactive.server.WebTestClient",
             "jakarta.servlet.Filter",

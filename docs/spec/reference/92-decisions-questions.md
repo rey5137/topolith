@@ -489,6 +489,50 @@ skip the guard and are named in the WARN, never TL0084. Log no warning when all 
 Mock-bound clients, including MockMvc, are exempt. Topolith's own outbound clients
 always strip the header.
 
+### D-237 — Request-scoped Reactor recorder restoration
+
+The test WebFlux filter marks a request's Reactor Context with a snapshot from the recorder's private registry.
+The filter restores that snapshot around deferred chain assembly and subscription. While installed, a keyed
+`Hooks.onEachOperator` hook lifts every non-scalar operator with `Operators.liftPublisher`, preserving specialized
+publisher shapes. Scalar/Callable sources are always returned unchanged. Gating happens at subscription: without a
+recorder key in the subscriber Context, the lift returns the subscriber unchanged, with no per-signal cost. Otherwise
+it installs a subscriber that restores recorder state in bounded scopes around subscription, signals, demand,
+cancellation and fused polling. This includes preassembled sources and futures completed on unrelated threads.
+A keyed scheduler hook captures recorder-private snapshots at scheduling while such a scope is active and restores
+them during task execution, including subsequent scheduler hops; an unmarked task is returned unchanged.
+Signal scopes retain active state for the same invocation so newer scheduler-captured ancestry is preserved.
+Both hooks are reference-counted across cached application contexts and removed when the last filter closes,
+including failed refresh; repeated close is harmless and other hooks remain installed. Unmarked publishers retain
+scalar/Callable contracts, specialized types, fusion and Scannable metadata.
+HTTP tokens still carry no parent (D-236).
+
+Rationale: the filter boundary covers deferred subscription, lifted subscribers restore ownership before foreign
+source signals schedule work, and scheduled task scopes carry it across hops. Assembly gating was insufficient:
+a cached or preassembled async source can signal application callbacks before any request-assembled subscriber
+restores ownership. Subscription-time gating covers each marked subscriber independently, including shared cached
+sources. The unconditional scalar/Callable exclusion preserves blocking scalar contracts even on nonblocking
+threads. Each scope closes immediately after execution.
+Only recorder identity and immutable ancestry are captured; production observation scopes and host ThreadLocals are
+not captured. The mechanism never enables Reactor automatic context propagation or adds a global Micrometer accessor.
+Source: M13.8 slice brief, 2026-12-06. AC-TEST-43, D-235, INV-6.
+
+### D-238 — Permanent exclusive ownership on the activity helper
+
+`@Incubating TopolithRecordingActivities.exclusiveContext(context)` binds an enabled recorder context to its first,
+currently executing test invocation. Call it before releasing isolated test inputs. Recording off is a no-op.
+The recorder counts invocation starts across launcher sessions: a previously used context, a finished invocation,
+repeated binding, a second invocation or a later launcher session cannot acquire that context (TL0084).
+Independent contexts bind independently; callers isolate their external inputs. This extends the existing explicit
+activity helper rather than adding a public session type with a misleading close or rebinding lifecycle.
+
+The permanent owner also covers opaque HTTP, executor/common-pool, scheduled, listener and reactive starts and
+tracked submissions in that context. Late work retains that owner. Invalid tokens, conflicting sources and loopback
+exclusions keep their existing behavior. Ownership supplies no missing module parent: only observed host entries
+can establish new roots; opaque module descendants remain audit-only linkage gaps. Captured ancestry still works.
+Each context advertises `exclusive-context` policy and capability after binding. Class audits aggregate context
+policies as `exclusive-context`, `causal` or `mixed`; manifest contexts retain their individual policy.
+Source: M13.8 slice brief, 2026-12-06. AC-TEST-46, D-230, D-235, INV-2, INV-6.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

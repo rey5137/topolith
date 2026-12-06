@@ -30,6 +30,7 @@ final class RecordingOffClasspathProbe {
             assertSame(function, TopolithRecordingExecutors.function(context, function));
             assertSame(scheduler, TopolithRecordingActivities.scheduler(context, scheduler));
             assertSame(task, TopolithRecordingActivities.consumer(context, task));
+            TopolithRecordingActivities.exclusiveContext(context);
             try (var ignored = TopolithRecordingActivities.scheduledScope(context)) { task.run(); }
             try (var ignored = TopolithRecordingActivities.brokerScope(context)) { task.run(); }
         }

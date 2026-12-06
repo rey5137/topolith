@@ -22,8 +22,8 @@ final class ModuleCallEvidenceFile {
             audit.put("type", "audit");
             audit.put("run-id", runId);
             audit.put("status", status);
-            audit.put("policy", "causal");
-            audit.put("capabilities", RecordingJson.capabilities());
+            audit.put("policy", run.policy());
+            audit.put("capabilities", run.capabilities);
             audit.putAll(RecordingJson.audit(run.audit.snapshot()));
             String calls = run.jsonl().replace("{\"test\":", "{\"type\":\"call\",\"test\":");
             atomic(file, RecordingJson.encode(header) + "\n" + calls + RecordingJson.encode(audit) + "\n");

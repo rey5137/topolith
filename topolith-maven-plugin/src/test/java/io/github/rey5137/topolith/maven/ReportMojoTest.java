@@ -50,7 +50,130 @@ class ReportMojoTest {
         mojo.runtimeClasspathElements = List.of();
         mojo.buildDirectory = temp.resolve("target").toFile();
         mojo.module = "payment";
+        mojo.recordedFormat = "v1";
+        mojo.recordingDirectory = temp.resolve("target/topolith/calls").toString();
         return mojo;
+    }
+
+    @Test
+    void ac_rep_32_goal_consumes_named_finalized_zero_call_run() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingRunId = "run";
+        Path root = temp.resolve("recordings");
+        mojo.recordingDirectory = root.toString();
+        Path run = root.resolve("runs/run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run\"}");
+        Files.writeString(run.resolve("manifest.json"), "{\"format-version\":2,\"run-id\":\"run\","
+                + "\"status\":\"complete\",\"coverage-scope\":\"launcher-session\","
+                + "\"expected-classes\":null,\"files\":[],\"participants\":[{\"id\":\"p\","
+                + "\"status\":\"complete\",\"files\":[]}],\"contexts\":[]}");
+        mojo.execute();
+        String json = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+        assertTrue(json.contains("\"run-id\": \"run\""));
+        assertTrue(json.contains("\"coverage\": \"verified\""));
+        assertTrue(json.contains("\"recorded-files\": 0"));
+    }
+
+    @Test
+    void ac_rep_33_v2_failures_apply_under_both_fail_on_settings() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingRunId = "run";
+        Path root = temp.resolve("recordings");
+        mojo.recordingDirectory = root.toString();
+        Path run = root.resolve("runs/run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run\"}");
+        Path manifest = run.resolve("manifest.json");
+        String incomplete = "{\"format-version\":2,\"run-id\":\"run\",\"status\":\"open\","
+                + "\"coverage-scope\":\"launcher-session\",\"expected-classes\":null,"
+                + "\"files\":[],\"participants\":[],\"contexts\":[]}";
+        for (String failOn : List.of("none", "blocker")) {
+            mojo.failOn = failOn;
+            Files.writeString(manifest, incomplete);
+            assertTrue(assertThrows(org.apache.maven.plugin.MojoFailureException.class, mojo::execute)
+                    .getMessage().contains("TL0084"));
+            String output = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+            assertTrue(output.contains("TL0084"));
+            assertTrue(output.contains("launcher-session"));
+            assertTrue(output.contains("\"status\": \"open\""));
+            assertFalse(output.contains(root.toString()));
+            Files.writeString(run.resolve("Test.jsonl"), "{\"type\":\"audit\",\"fixture\":2,"
+                    + "\"reasons\":[{\"code\":\"class-fixture\"}]}\n");
+            Files.writeString(manifest, incomplete.replace("\"files\":[]", "\"files\":[\"Test.jsonl\"]"));
+            assertThrows(org.apache.maven.plugin.MojoFailureException.class, mojo::execute);
+            output = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+            assertTrue(output.contains("class-fixture"));
+            assertTrue(output.contains("\"fixture\": 2"));
+            Files.writeString(manifest, "{");
+            assertTrue(assertThrows(org.apache.maven.plugin.MojoFailureException.class, mojo::execute)
+                    .getMessage().contains("TL0083"));
+        }
+    }
+
+    @Test
+    void ac_rep_32_goal_requires_explicit_run_and_does_not_read_stale_files() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingDirectory = null;
+        Path stale = temp.resolve("target/topolith/calls/Test.jsonl");
+        Files.createDirectories(stale.getParent());
+        Files.writeString(stale, "{\n");
+        mojo.execute();
+        mojo.recordCalls = true;
+        assertTrue(assertThrows(org.apache.maven.plugin.MojoFailureException.class, mojo::execute)
+                .getMessage().contains("TL0084"));
+    }
+
+    @Test
+    void ac_rep_33_missing_selection_replaces_stale_verified_reports() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingDirectory = null;
+        mojo.recordCalls = true;
+        Path report = temp.resolve("target/topolith/report/payment.json");
+        Files.createDirectories(report.getParent());
+        Files.writeString(report, "stale verified report");
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("TL0084"));
+        String output = Files.readString(report);
+        assertTrue(output.contains("TL0084"));
+        assertFalse(output.contains("stale verified"));
+        assertTrue(Files.readString(report.resolveSibling("payment.md")).contains("TL0084"));
+    }
+
+    @Test
+    void ac_rep_33_malformed_run_keeps_static_blocker_diagnostic() throws Exception {
+        ReportMojo mojo = fixture(true);
+        mojo.recordedFormat = "v2";
+        mojo.failOn = "blocker";
+        mojo.recordingRunId = "run";
+        mojo.recordingDirectory = temp.resolve("recordings").toString();
+        Path run = Path.of(mojo.recordingDirectory, "runs", "run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run\"}");
+        Files.writeString(run.resolve("manifest.json"), "{");
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.contains("TL0083"));
+        assertTrue(message.contains("TL0082"), message);
+    }
+
+    @Test
+    void ac_rep_33_malformed_claim_is_identified_in_failure_and_report() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingRunId = "run";
+        mojo.recordingDirectory = temp.resolve("recordings").toString();
+        Path run = Path.of(mojo.recordingDirectory, "runs", "run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{");
+        Files.writeString(run.resolve("manifest.json"), "{}");
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.contains("calls/runs/run/claim.json"), message);
+        String json = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+        assertTrue(json.contains("calls/runs/run/claim.json"), json);
+        assertTrue(json.contains("\"unreadable\": [\"calls/runs/run/claim.json\"]"), json);
     }
 
     @Test
@@ -80,6 +203,8 @@ class ReportMojoTest {
         assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("TL0081"));
         Files.delete(temp.resolve("classes/example/payment/Payment.class"));
         mojo.module = "payment";
+        mojo.recordedFormat = "v1";
+        mojo.recordingDirectory = temp.resolve("target/topolith/calls").toString();
         assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("TL0081"));
         mojo.module = null;
         assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("topolith.module"));

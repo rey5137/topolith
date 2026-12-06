@@ -45,6 +45,18 @@ public final class ReportMojo extends AbstractMojo {
     @Parameter(property = "topolith.report.chatty-threshold", defaultValue = "10")
     String chattyThreshold = "10";
 
+    @Parameter(property = "topolith.report.recorded-format", defaultValue = "v2")
+    String recordedFormat = "v2";
+
+    @Parameter(property = RecordingBuild.ID)
+    String recordingRunId;
+
+    @Parameter(property = RecordingBuild.DIRECTORY)
+    String recordingDirectory;
+
+    @Parameter(property = RecordingBuild.FLAG, defaultValue = "false")
+    boolean recordCalls;
+
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
         if (module == null || module.isBlank()) {
@@ -73,9 +85,30 @@ public final class ReportMojo extends AbstractMojo {
         runtimeClasspathElements.stream().map(Path::of).filter(path -> !classpath.contains(path))
                 .forEach(classpath::add);
         try {
-            ExtractionReport report = ExtractionReport.analyze(classpath, module, ExtractionReport.Options.defaults()
-                    .withRecordedCalls(buildDirectory.toPath().resolve("topolith/calls"))
-                    .withChattyThreshold(threshold));
+            ExtractionReport.Options options = ExtractionReport.Options.defaults().withChattyThreshold(threshold);
+            if ("v1".equals(recordedFormat)) {
+                if (recordingRunId != null || recordingDirectory == null) {
+                    throw new MojoFailureException("v1 requires a recording directory and no run id.");
+                }
+                options = options.withRecordedCalls(Path.of(recordingDirectory));
+            } else if ("v2".equals(recordedFormat)) {
+                if (recordingRunId != null && recordingDirectory != null) {
+                    options = options.withRecordingRun(Path.of(recordingDirectory), recordingRunId);
+                } else if (recordCalls || recordingRunId != null || recordingDirectory != null) {
+                    throw persistFailure(classpath, options, new TopolithException(new Diagnostic(
+                            TopolithCode.TL0084, "A recording run id and root are required.",
+                            "Supply both recording properties.")));
+                }
+            } else {
+                throw new MojoFailureException("Invalid topolith.report.recorded-format: " + recordedFormat);
+            }
+            ExtractionReport report;
+            try {
+                report = ExtractionReport.analyze(classpath, module, options);
+            } catch (TopolithException failure) {
+                if (options.runId() != null) throw persistFailure(classpath, options, failure);
+                throw failure;
+            }
             Path directory = buildDirectory.toPath().resolve("topolith/report");
             Files.createDirectories(directory);
             Path markdown = directory.resolve(module + ".md");
@@ -123,4 +156,84 @@ public final class ReportMojo extends AbstractMojo {
             throw new MojoExecutionException("Could not create extraction report", e);
         }
     }
+    private TopolithException persistFailure(List<Path> classpath, ExtractionReport.Options options,
+                                              TopolithException failure)
+            throws IOException {
+        String status = "unknown";
+        String scope = "unknown";
+        List<java.util.Map<String, Object>> contexts = new ArrayList<>();
+        List<java.util.Map<String, Object>> classAudits = new ArrayList<>();
+        Path manifest = options.recordingRoot() == null || options.runId() == null ? null
+                : options.recordingRoot().resolve("runs").resolve(options.runId()).resolve("manifest.json");
+        try {
+            if (manifest == null) throw new IllegalArgumentException();
+            String id = options.runId();
+            if (id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
+                throw new IllegalArgumentException();
+            }
+            Object parsed = io.github.rey5137.topolith.core.internal.RecordingFiles.parse(Files.readString(manifest));
+            if (parsed instanceof java.util.Map<?, ?> map) {
+                if (map.get("status") instanceof String value) status = value;
+                if (map.get("coverage-scope") instanceof String value) scope = value;
+                if (map.get("files") instanceof List<?> files) {
+                    for (Object file : files) {
+                        if (!(file instanceof String name) || !name.endsWith(".jsonl")
+                                || name.contains("/") || name.contains("\\")) continue;
+                        try {
+                            List<String> lines = Files.readAllLines(manifest.getParent().resolve(name));
+                            if (!lines.isEmpty()) {
+                                Object audit = io.github.rey5137.topolith.core.internal.RecordingFiles
+                                        .parse(lines.getLast());
+                                if (audit instanceof java.util.Map<?, ?> row && "audit".equals(row.get("type"))) {
+                                    classAudits.add(java.util.Map.of("file", name, "audit", row));
+                                }
+                            }
+                        } catch (IOException | IllegalArgumentException ignored) {
+                            // Unreadable class evidence is already described by the diagnostic.
+                        }
+                    }
+                }
+                if (map.get("contexts") instanceof List<?> values) {
+                    for (Object value : values) {
+                        if (value instanceof java.util.Map<?, ?> context
+                                && context.get("id") instanceof String contextId) {
+                            var entry = new java.util.LinkedHashMap<String, Object>();
+                            entry.put("id", contextId);
+                            for (String key : List.of("policy", "capabilities", "audit")) {
+                                if (context.containsKey(key)) entry.put(key, context.get(key));
+                            }
+                            contexts.add(entry);
+                        }
+                    }
+                }
+            }
+        } catch (IOException | IllegalArgumentException ignored) {
+            // The failure itself identifies an unreadable or missing manifest.
+        }
+        String diagnostic = failure.getMessage();
+        if (options.recordingRoot() != null) {
+            diagnostic = diagnostic.replace(options.recordingRoot().toString(), "calls");
+        }
+        var recording = new ExtractionReport.Recording(2, options.runId(), "unknown", scope, status, "unknown",
+                contexts, java.util.Map.of("diagnostic", diagnostic, "class-audits", classAudits));
+        List<String> unreadable = failure.diagnostics().stream()
+                .filter(item -> item.code() == TopolithCode.TL0083)
+                .map(Diagnostic::description).filter(value -> value.startsWith("Malformed recording: calls/"))
+                .map(value -> value.substring("Malformed recording: ".length())).toList();
+        ExtractionReport report = ExtractionReport.analyze(classpath, module,
+                ExtractionReport.Options.defaults().withChattyThreshold(options.chattyThreshold()))
+                .withRecording(recording).withUnreadable(unreadable);
+        Path directory = buildDirectory.toPath().resolve("topolith/report");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(module + ".md"), ReportWriters.markdown(report));
+        Files.writeString(directory.resolve(module + ".json"), ReportWriters.json(report));
+        long blockers = report.findings().stream()
+                .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
+        if (blockers == 0 || !"blocker".equals(failOn)) return failure;
+        List<Diagnostic> failures = new ArrayList<>(failure.diagnostics());
+        failures.add(new Diagnostic(TopolithCode.TL0082, blockers + " blocker(s) under fail-on=blocker.",
+                "Resolve the blockers in the report: " + directory.resolve(module + ".md")));
+        return new TopolithException(failures);
+    }
+
 }

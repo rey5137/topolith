@@ -30,6 +30,7 @@ final class RecordingScheduling implements ApplicationListener<ContextRefreshedE
 
     static void install(ConfigurableApplicationContext context, ModuleCallRecorder recorder) {
         context.addApplicationListener(new RecordingScheduling(context, recorder));
+        recorder.capability("scheduled");
     }
 
     static Runnable capture(ModuleCallRecorder recorder, Runnable task) {

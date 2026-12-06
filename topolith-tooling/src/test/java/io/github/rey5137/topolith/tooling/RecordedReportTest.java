@@ -27,6 +27,188 @@ class RecordedReportTest {
         return RecordedEvidence.read(directory, "order", threshold, model, new CallSiteIndex(model));
     }
 
+    private String capabilities() {
+        var values = new java.util.LinkedHashMap<String, Boolean>();
+        io.github.rey5137.topolith.core.internal.RecordingFiles.CAPABILITIES.forEach(key -> values.put(key, false));
+        return io.github.rey5137.topolith.core.internal.RecordingFiles.encode(values);
+    }
+
+    @Test
+    void ac_rep_32_reads_only_explicit_run_files() throws Exception {
+        Path run = directory.resolve("runs/run-1");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run-1\"}");
+        Files.writeString(run.resolve("manifest.json"), "{\"format-version\":2,\"run-id\":\"run-1\","
+                + "\"status\":\"complete\",\"coverage-scope\":\"launcher-session\",\"expected-classes\":null,"
+                + "\"files\":[\"Test.jsonl\"],\"participants\":[{\"id\":\"p\",\"status\":\"complete\","
+                + "\"files\":[\"Test.jsonl\"]}],\"contexts\":[]}");
+        Files.writeString(run.resolve("Test.jsonl"),
+                "{\"type\":\"header\",\"format-version\":2,\"run-id\":\"run-1\",\"test-class\":\"Test\"}\n"
+                + row("order", "payment", 3, 0, "[]").replaceFirst("\\{", "{\"type\":\"call\",")
+                + "{\"type\":\"audit\",\"run-id\":\"run-1\",\"status\":\"complete\",\"policy\":\"causal\","
+                + "\"capabilities\":" + capabilities() + ",\"eligible-starts\":3,\"attributed\":3,"
+                + "\"unattributed\":0,\"late\":0,\"fixture\":0,\"autonomous\":0,\"linkage-gaps\":0,"
+                + "\"outstanding\":0,\"unlinked-attributed\":0,\"reasons\":[]}\n");
+        var model = ClassPathModel.read(List.of());
+        var result = RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model));
+        assertEquals(1, result.files());
+        assertEquals("verified", result.recording().coverage());
+        assertEquals(3L, result.recording().audit().get("attributed"));
+        assertEquals("Test#run", result.findings().getFirst().evidence().get("test"));
+        assertTrue(result.unreadable().isEmpty());
+    }
+
+    @Test
+    void ac_rep_32_context_capabilities_and_reasons_are_aggregated() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path manifest = directory.resolve("runs/run-1/manifest.json");
+        String audit = "{\"eligible-starts\":2,\"attributed\":0,\"unattributed\":0,"
+                + "\"late\":0,\"fixture\":2,\"autonomous\":0,\"linkage-gaps\":0,"
+                + "\"outstanding\":0,\"unlinked-attributed\":0,\"reasons\":[{"
+                + "\"category\":\"fixture\",\"code\":\"class-fixture\",\"count\":2}]}";
+        String contexts = "[{\"id\":\"one\",\"policy\":\"causal\",\"capabilities\":"
+                + capabilities().replaceFirst("false", "true") + ",\"audit\":" + audit + "},{\"id\":\"two\","
+                + "\"policy\":\"exclusive-context\",\"capabilities\":" + capabilities()
+                + ",\"audit\":" + audit + "}]";
+        Files.writeString(manifest, Files.readString(manifest).replace("\"contexts\":[]", "\"contexts\":" + contexts));
+        var model = ClassPathModel.read(List.of());
+        var recording = RecordedEvidence.readRun(directory, "run-1", "order", 10, model,
+                new CallSiteIndex(model)).recording();
+        assertEquals("mixed", recording.policy());
+        assertEquals(2, recording.contexts().size());
+        assertEquals(io.github.rey5137.topolith.core.internal.RecordingFiles.CAPABILITIES.size(),
+                ((java.util.Map<?, ?>) recording.contexts().getFirst().get("capabilities")).size());
+        assertTrue(((java.util.Map<?, ?>) recording.contexts().getFirst().get("capabilities"))
+                .containsValue(true));
+        assertEquals(4L, recording.audit().get("fixture"));
+        assertEquals(4L, ((java.util.Map<?, ?>) ((List<?>) recording.audit().get("reasons")).getFirst()).get("count"));
+    }
+
+    @Test
+    void ac_rep_32_claim_and_manifest_provenance_are_validated() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path run = directory.resolve("runs/run-1");
+        Path claim = run.resolve("claim.json");
+        String original = Files.readString(claim);
+        Files.writeString(claim, original.replace("run-1", "foreign"));
+        assertRunFailure("TL0084");
+        Files.writeString(claim, original.replace("\"format-version\":2", "\"format-version\":3"));
+        assertRunFailure("TL0083");
+        Files.writeString(claim, original);
+        Path manifest = run.resolve("manifest.json");
+        String envelope = Files.readString(manifest);
+        Files.writeString(manifest, envelope.replace("run-1", "foreign"));
+        assertRunFailure("TL0084");
+    }
+
+    @Test
+    void ac_rep_33_missing_run_fails_with_tl0084() throws Exception {
+        var model = ClassPathModel.read(List.of());
+        var failure = assertThrows(io.github.rey5137.topolith.core.TopolithException.class,
+                () -> RecordedEvidence.readRun(directory, "missing", "order", 10, model, new CallSiteIndex(model)));
+        assertTrue(failure.getMessage().contains("TL0084"));
+    }
+
+    @Test
+    void ac_rep_33_unresolved_and_incomplete_runs_fail() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path run = directory.resolve("runs/run-1");
+        Path manifest = run.resolve("manifest.json");
+        String original = Files.readString(manifest);
+        Files.writeString(manifest, original.replace("\"status\":\"complete\"", "\"status\":\"open\""));
+        assertRunFailure("TL0084");
+        Files.writeString(manifest, original);
+        Path file = run.resolve("Test.jsonl");
+        String evidence = Files.readString(file);
+        Files.writeString(file, evidence.replace("\"eligible-starts\":3", "\"eligible-starts\":4")
+                .replace("\"unattributed\":0", "\"unattributed\":1"));
+        assertRunFailure("TL0084");
+        Files.writeString(file, evidence.replace("\"attributed\":3", "\"attributed\":4"));
+        assertRunFailure("TL0083");
+        Files.delete(file);
+        assertRunFailure("TL0084");
+    }
+
+    @Test
+    void ac_rep_34_autonomous_volume_does_not_create_test_findings() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path file = directory.resolve("runs/run-1/Test.jsonl");
+        String evidence = Files.readString(file).replace("\"eligible-starts\":3", "\"eligible-starts\":4")
+                .replace("\"unattributed\":0", "\"unattributed\":1")
+                .replace("\"autonomous\":0", "\"autonomous\":1");
+        Files.writeString(file, evidence);
+        var model = ClassPathModel.read(List.of());
+        var result = RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model));
+        assertEquals(1, result.findings().size());
+        assertEquals(1L, result.recording().audit().get("unattributed"));
+    }
+
+    @Test
+    void ac_rep_32_legacy_coverage_is_unknown() throws Exception {
+        Files.writeString(directory.resolve("Test.jsonl"), "");
+        assertEquals("unknown", read(10).recording().coverage());
+        assertNull(read(10).recording().audit());
+    }
+
+    @Test
+    void ac_rep_33_foreign_header_and_extra_files_fail() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path run = directory.resolve("runs/run-1");
+        Path file = run.resolve("Test.jsonl");
+        String original = Files.readString(file);
+        Files.writeString(file, original.replaceFirst("run-1", "foreign"));
+        assertRunFailure("TL0084");
+        Files.writeString(file, original);
+        Files.writeString(run.resolve("Extra.jsonl"), "");
+        assertRunFailure("TL0084");
+    }
+
+    @Test
+    void ac_rep_32_maven_inventory_must_match() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path manifest = directory.resolve("runs/run-1/manifest.json");
+        String original = Files.readString(manifest);
+        String maven = original.replace("launcher-session", "maven-executions")
+                .replace("\"expected-classes\":null", "\"expected-classes\":[\"Test\"]");
+        Files.writeString(manifest, maven);
+        var model = ClassPathModel.read(List.of());
+        assertEquals("maven-executions", RecordedEvidence.readRun(directory, "run-1", "order", 10,
+                model, new CallSiteIndex(model)).recording().coverageScope());
+        Files.writeString(manifest, maven.replace("\"expected-classes\":[\"Test\"]",
+                "\"expected-classes\":[\"Other\"]"));
+        assertRunFailure("TL0083");
+    }
+
+    @Test
+    void ac_rep_33_unregistered_participant_fails() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path manifest = directory.resolve("runs/run-1/manifest.json");
+        String original = Files.readString(manifest);
+        Files.writeString(manifest, original.replace(
+                "[{\"id\":\"p\",\"status\":\"complete\",\"files\":[\"Test.jsonl\"]}]", "[]"));
+        assertRunFailure("TL0084");
+    }
+
+    @Test
+    void ac_rep_33_rejected_class_rows_fail_with_run_qualified_name() throws Exception {
+        ac_rep_32_reads_only_explicit_run_files();
+        Path file = directory.resolve("runs/run-1/Test.jsonl");
+        Files.writeString(file, Files.readString(file).replace("\"roots\":[{\"root\":0,\"count\":3}]",
+                "\"roots\":[{\"root\":0,\"count\":2}]"));
+        var model = ClassPathModel.read(List.of());
+        var failure = assertThrows(io.github.rey5137.topolith.core.TopolithException.class,
+                () -> RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model)));
+        assertTrue(failure.getMessage().contains("TL0083"));
+        assertTrue(failure.getMessage().contains("calls/runs/run-1/Test.jsonl"), failure.getMessage());
+    }
+
+    private void assertRunFailure(String code) throws Exception {
+        var model = ClassPathModel.read(List.of());
+        var failure = assertThrows(io.github.rey5137.topolith.core.TopolithException.class,
+                () -> RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model)));
+        assertTrue(failure.getMessage().contains(code), failure.getMessage());
+    }
+
     @Test
     void ac_rep_23_counts_files_tests_and_filters_boundary() throws Exception {
         Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 3, 0, "[]")
@@ -255,7 +437,8 @@ class RecordedReportTest {
         var data = read(10);
         var report = new ExtractionReport("order", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
                 data.unreadable(), data.files(), data.tests()), data.findings());
-        assertEquals(ExtractionReportWritersTest.parseJson(ReportWriters.json(report)),
-                ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
+        var json = ExtractionReportWritersTest.parseJson(ReportWriters.json(report));
+        json.remove("recording");
+        assertEquals(json, ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
     }
 }

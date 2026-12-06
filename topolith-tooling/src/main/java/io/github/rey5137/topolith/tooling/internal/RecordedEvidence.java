@@ -14,7 +14,12 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
+import io.github.rey5137.topolith.tooling.ExtractionReport.Recording;
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
 import io.github.rey5137.topolith.tooling.internal.StrictJson.Node;
@@ -27,17 +32,33 @@ public final class RecordedEvidence {
     private record Row(Key key, long count, long transaction, Map<Long, Long> roots, List<Nested> nested) { }
     private record Chat(String test, String callee, String contract, String method) { }
     private record Site(String caller, String callee, String contract, String method, String origin) { }
-    public record Result(int files, int tests, List<String> unreadable, List<Finding> findings) { }
+    public record Result(int files, int tests, List<String> unreadable, List<Finding> findings, Recording recording) {
+        public Result(int files, int tests, List<String> unreadable, List<Finding> findings) {
+            this(files, tests, unreadable, findings,
+                    new Recording(null, null, "not-requested", "unknown", "unknown", "unknown", List.of(), null));
+        }
+    }
 
     private RecordedEvidence() { }
 
     public static Result read(Path directory, String module, int threshold, ClassPathModel model, CallSiteIndex index)
             throws IOException {
-        if (directory == null || !Files.exists(directory)) return new Result(0, 0, List.of(), List.of());
+        if (directory == null) return new Result(0, 0, List.of(), List.of());
+        if (!Files.exists(directory)) {
+            return new Result(0, 0, List.of(), List.of(),
+                    new Recording(1, null, "unknown", "unknown", "unknown", "unknown", List.of(), null));
+        }
         List<Path> files;
         try (var paths = Files.list(directory)) {
             files = paths.filter(path -> path.getFileName().toString().endsWith(".jsonl")).sorted().toList();
         }
+        Result result = readFiles(files, null, module, threshold, model, index);
+        return new Result(result.files(), result.tests(), result.unreadable(), result.findings(),
+                new Recording(1, null, "unknown", "unknown", "unknown", "unknown", List.of(), null));
+    }
+
+    private static Result readFiles(List<Path> files, String runId, String module, int threshold,
+                                    ClassPathModel model, CallSiteIndex index) {
         List<Row> rows = new ArrayList<>();
         Set<Key> keys = new HashSet<>();
         List<String> unreadable = new ArrayList<>();
@@ -47,13 +68,35 @@ public final class RecordedEvidence {
                 if (!content.isEmpty() && !content.endsWith("\n")) throw new IllegalArgumentException();
                 List<Row> parsed = new ArrayList<>();
                 Set<Key> fileKeys = new HashSet<>();
-                for (String line : content.lines().toList()) {
+                List<String> lines = content.lines().toList();
+                if (runId != null) {
+                    if (lines.size() < 2) throw new IllegalArgumentException();
+                    Node header = StrictJson.parse(lines.getFirst());
+                    if (!runId.equals(string(header, "run-id"))) throw incomplete(file.toString());
+                    if (!"header".equals(string(header, "type")) || number(header, "format-version", 2) != 2
+                            || !(string(header, "test-class") + ".jsonl").equals(file.getFileName().toString())) {
+                        throw new IllegalArgumentException();
+                    }
+                    Node audit = StrictJson.parse(lines.getLast());
+                    if (!runId.equals(string(audit, "run-id"))) throw incomplete(file.toString());
+                    if (!"audit".equals(string(audit, "type"))) {
+                        throw new IllegalArgumentException();
+                    }
+                    status(audit, file);
+                    lines = lines.subList(1, lines.size() - 1);
+                }
+                for (String line : lines) {
+                    if (runId != null && !"call".equals(string(StrictJson.parse(line), "type"))) {
+                        throw new IllegalArgumentException();
+                    }
                     Row row = parse(line, file.getFileName().toString());
                     if (keys.contains(row.key()) || !fileKeys.add(row.key())) throw new IllegalArgumentException();
                     parsed.add(row);
                 }
                 keys.addAll(fileKeys);
                 rows.addAll(parsed);
+            } catch (TopolithException e) {
+                throw e;
             } catch (RuntimeException | IOException e) {
                 unreadable.add("calls/" + file.getFileName());
             }
@@ -62,6 +105,126 @@ public final class RecordedEvidence {
         List<Site> sites = sites(model, index);
         List<Finding> findings = findings(rows, module, threshold, sites);
         return new Result(files.size(), tests, List.copyOf(unreadable), findings);
+    }
+
+    /** Reads only the files explicitly owned by a completed recording run. */
+    public static Result readRun(Path root, String id, String module, int threshold,
+                                 ClassPathModel model, CallSiteIndex index) throws IOException {
+        if (id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
+            throw incomplete("Invalid recording run id");
+        }
+        Path directory = root.resolve("runs").resolve(id);
+        Path claim = directory.resolve("claim.json");
+        Path manifest = directory.resolve("manifest.json");
+        if (!Files.isRegularFile(claim) || !Files.isRegularFile(manifest)) throw incomplete(directory.toString());
+        try {
+            Node owner;
+            try {
+                owner = StrictJson.parse(Files.readString(claim));
+                if (number(owner, "format-version", 2) != 2) throw new IllegalArgumentException();
+                string(owner, "run-id");
+            } catch (RuntimeException | IOException e) {
+                throw malformed(id, "claim.json");
+            }
+            Node envelope = StrictJson.parse(Files.readString(manifest));
+            if (number(envelope, "format-version", 2) != 2) {
+                throw new IllegalArgumentException();
+            }
+            if (!id.equals(string(owner, "run-id")) || !id.equals(string(envelope, "run-id"))) {
+                throw incomplete(directory.toString());
+            }
+            status(envelope, manifest);
+            String scope = string(envelope, "coverage-scope");
+            if (!scope.equals("launcher-session") && !scope.equals("maven-executions")) {
+                throw new IllegalArgumentException();
+            }
+            Set<String> names = strings(envelope.get("files"));
+            Set<String> participantFiles = new TreeSet<>();
+            Node participants = envelope.get("participants");
+            if (participants == null || !participants.isArray()) throw new IllegalArgumentException();
+            int count = 0;
+            for (Node participant : participants) {
+                count++;
+                string(participant, "id");
+                status(participant, manifest);
+                participantFiles.addAll(strings(participant.get("files")));
+            }
+            if (count == 0 || !names.equals(participantFiles)) throw incomplete(manifest.toString());
+            if (scope.equals("launcher-session") && (envelope.get("expected-classes") == null
+                    || !envelope.get("expected-classes").isNull())) throw new IllegalArgumentException();
+            if (scope.equals("maven-executions")) {
+                Set<String> expected = strings(envelope.get("expected-classes"));
+                Set<String> actual = new TreeSet<>();
+                for (String name : names) {
+                    if (!name.endsWith(".jsonl")) throw new IllegalArgumentException();
+                    actual.add(name.substring(0, name.length() - 6));
+                }
+                if (!expected.equals(actual)) throw new IllegalArgumentException();
+            }
+            if (envelope.get("contexts") == null || !envelope.get("contexts").isArray()) {
+                throw new IllegalArgumentException();
+            }
+            List<Path> files = new ArrayList<>();
+            for (String name : names) {
+                if (!name.endsWith(".jsonl") || name.contains("/") || name.contains("\\")) {
+                    throw new IllegalArgumentException();
+                }
+                Path file = directory.resolve(name);
+                if (!Files.isRegularFile(file)) throw incomplete(file.toString());
+                files.add(file);
+            }
+            try (var paths = Files.list(directory)) {
+                Set<String> actual = new TreeSet<>();
+                paths.filter(path -> path.getFileName().toString().endsWith(".jsonl"))
+                        .forEach(path -> actual.add(path.getFileName().toString()));
+                if (!names.equals(actual)) throw incomplete(directory.toString());
+            }
+            Result result = readFiles(files, id, module, threshold, model, index);
+            if (!result.unreadable().isEmpty()) {
+                throw new TopolithException(result.unreadable().stream()
+                        .map(name -> malformedDiagnostic(id, name.substring("calls/".length()))).toList());
+            }
+            Recording recording = V2Audit.read(id, scope, manifest, files);
+            return new Result(result.files(), result.tests(), result.unreadable(), result.findings(), recording);
+        } catch (TopolithException e) {
+            throw e;
+        } catch (RuntimeException | IOException e) {
+            throw malformed(id, "manifest.json");
+        }
+    }
+
+    private static Diagnostic malformedDiagnostic(String id, String name) {
+        return new Diagnostic(TopolithCode.TL0083, "Malformed recording: calls/runs/" + id + "/" + name,
+                "Repair or regenerate the recording.");
+    }
+
+    private static TopolithException malformed(String id, String name) {
+        return new TopolithException(malformedDiagnostic(id, name));
+    }
+
+    private static void status(Node node, Path path) {
+        String status = string(node, "status");
+        if (!Set.of("open", "complete", "failed").contains(status)) throw new IllegalArgumentException();
+        if (!status.equals("complete")) throw incomplete(path.toString());
+    }
+
+    private static Set<String> strings(Node array) {
+        if (array == null || !array.isArray()) throw new IllegalArgumentException();
+        Set<String> values = new TreeSet<>();
+        String previous = null;
+        for (Node value : array) {
+            if (!value.isTextual() || value.asText().isBlank() || !values.add(value.asText())) {
+                throw new IllegalArgumentException();
+            }
+            if (previous != null && previous.compareTo(value.asText()) >= 0) throw new IllegalArgumentException();
+            previous = value.asText();
+        }
+        return values;
+    }
+
+    private static TopolithException incomplete(String path) {
+        return new TopolithException(new Diagnostic(TopolithCode.TL0084,
+                "Recording coverage unavailable: " + path, "Complete and finalize the recording run."));
     }
 
     private static Row parse(String line, String filename) {

@@ -13,6 +13,7 @@ final class RecordingListeners {
 
     static void install(ConfigurableApplicationContext context, ModuleCallRecorder recorder) {
         if (TRANSACTIONS) { RecordingTransactionalListeners.install(context, recorder); }
+        recorder.capability("in-process-listener");
     }
 
     static Object configure(ModuleCallRecorder recorder, Object bean) {

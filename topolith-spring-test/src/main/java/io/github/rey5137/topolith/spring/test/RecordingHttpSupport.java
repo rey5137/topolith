@@ -35,6 +35,7 @@ final class RecordingHttpSupport {
         };
         if (ClassUtils.isPresent("org.springframework.boot.resttestclient.TestRestTemplate", loader)) {
             RecordingRestClients.install(beans, support, host);
+            recorder.capability("test-rest-template");
         }
         if (ClassUtils.isPresent("org.springframework.test.web.servlet.client.RestTestClient", loader)) {
             RecordingRestTestClients.install(beans, support, host);
@@ -43,10 +44,14 @@ final class RecordingHttpSupport {
                 && ClassUtils.isPresent("reactor.core.publisher.Mono", loader)
                 && ClassUtils.isPresent("org.springframework.test.web.reactive.server.WebTestClient", loader)) {
             RecordingReactiveClients.install(beans, support, host);
+            recorder.capability("web-test-client");
         }
         if (ClassUtils.isPresent("jakarta.servlet.Filter", loader)
-                && ClassUtils.isPresent("org.springframework.web.servlet.DispatcherServlet", loader)) {
+                && ClassUtils.isPresent("org.springframework.web.servlet.DispatcherServlet", loader)
+                && ClassUtils.isPresent("org.springframework.test.web.servlet.setup.ConfigurableMockMvcBuilder",
+                        loader)) {
             RecordingMockMvc.install(context, recorder);
+            recorder.capability("mock-mvc");
         }
     }
 

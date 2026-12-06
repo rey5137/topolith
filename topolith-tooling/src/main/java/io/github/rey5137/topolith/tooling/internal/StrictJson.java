@@ -121,6 +121,7 @@ final class StrictJson {
     static final class Node implements Iterable<Node> {
         private final Object value;
         Node(Object value) { this.value = value; }
+        boolean isNull() { return value == null; }
         boolean isObject() { return value instanceof Map<?, ?>; }
         boolean isArray() { return value instanceof List<?>; }
         boolean isTextual() { return value instanceof String; }

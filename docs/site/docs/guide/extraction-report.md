@@ -52,17 +52,16 @@ version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
 
 ## Recorded call evidence
 
-Set `topolith.test.record-calls=true` in the test context to enable the test recorder. It writes UTF-8 JSONL files
-to the host's `target/topolith/calls/` directory. Run the tests before the report without cleaning that directory.
-Only eligible internal calls are recorded: loopback, external and none modes, disabled observations and code that
-did not execute are unmeasured. Missing evidence does not prove that calls have no cost.
+See [Recording calls](../testing.md#recording-calls) for opt-in, Maven wiring, run selection, adapters and audit
+semantics. Select a finalized v2 run explicitly for a standalone report; legacy v1 coverage is unknown.
 
 The report names the producing test for chatty calls, bounce-back chains and measured call volume. Chatty calls
 exceed `topolith.report.chatty-threshold` per root (default 10); set it to a non-negative integer to change the limit.
 Bounce-backs show the full chain and its count. Volume is ranked per test, with in-transaction counts. Observations
 are attributed to a group of matching static sites, including overloads and lambda origins; no individual site is
 claimed to have executed. A row with no visible site is labelled accordingly. These findings are costs or information,
-never blockers. A malformed recorded file fails the goal with TL0083 under either fail-on setting.
+never blockers. Malformed input fails with TL0083; incomplete or unresolved coverage fails with TL0084 under either
+fail-on setting.
 
 Recorded inputs are counted as `recorded-files` and `recorded-tests`. The finding kinds are `CHATTY_CALL`,
 `BOUNCE_BACK` and `MEASURED_CALL_VOLUME`. Their evidence names the `test`; volume evidence also names the

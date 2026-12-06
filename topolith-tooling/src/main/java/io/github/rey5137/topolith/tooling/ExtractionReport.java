@@ -37,6 +37,8 @@ public final class ExtractionReport {
     private final String moduleId;
     private final InputsSummary inputs;
     private final List<Finding> findings;
+    private Recording recording = new Recording(null, null, "not-requested", "unknown", "unknown",
+            "unknown", List.of(), null);
 
     ExtractionReport(String moduleId, InputsSummary inputs, List<Finding> findings) {
         this.moduleId = Objects.requireNonNull(moduleId, "moduleId");
@@ -50,22 +52,55 @@ public final class ExtractionReport {
                 .thenComparing(Finding::message).thenComparing(Finding::fix)).toList();
     }
 
+    ExtractionReport(String moduleId, InputsSummary inputs, List<Finding> findings, Recording recording) {
+        this(moduleId, inputs, findings);
+        this.recording = Objects.requireNonNull(recording);
+    }
+
     public String moduleId() { return moduleId; }
     public InputsSummary inputs() { return inputs; }
     public List<Finding> findings() { return findings; }
+    public Recording recording() { return recording; }
+
+    /** Returns a report with the supplied recording diagnostics. */
+    public ExtractionReport withRecording(Recording value) {
+        return new ExtractionReport(moduleId, inputs, findings, value);
+    }
+
+    /** Returns a report including additional unreadable input names. */
+    public ExtractionReport withUnreadable(List<String> names) {
+        var all = new ArrayList<>(inputs.unreadable());
+        names.stream().filter(name -> !all.contains(name)).forEach(all::add);
+        var updated = new InputsSummary(inputs.modules(), inputs.apis(), inputs.baselines(), inputs.migrations(),
+                inputs.classes(), inputs.skippedClasses(), all, inputs.recordedFiles(), inputs.recordedTests());
+        return new ExtractionReport(moduleId, updated, findings, recording);
+    }
+
+    public record Recording(Integer formatVersion, String runId, String coverage, String coverageScope,
+                            String status, String policy, List<Map<String, Object>> contexts,
+                            Map<String, Object> audit) { }
 
     /** Fixed limits of static analysis, also present in both report renderings (R-REP-02). */
-    public List<String> notVisible() { return NOT_VISIBLE; }
+    public List<String> notVisible() {
+        var limits = new ArrayList<>(NOT_VISIBLE);
+        if ("launcher-session".equals(recording.coverageScope())) {
+            limits.add("Launcher-session coverage has no independent execution inventory.");
+        }
+        if ("exclusive-context".equals(recording.policy()) || "mixed".equals(recording.policy())) {
+            limits.add("Exclusive-context ownership is not causal attribution.");
+        }
+        return List.copyOf(limits);
+    }
 
     @Override
     public boolean equals(Object other) {
         return other instanceof ExtractionReport that && moduleId.equals(that.moduleId)
-                && inputs.equals(that.inputs) && findings.equals(that.findings)
+                && inputs.equals(that.inputs) && findings.equals(that.findings) && recording.equals(that.recording)
                 && notVisible().equals(that.notVisible());
     }
 
     @Override
-    public int hashCode() { return Objects.hash(moduleId, inputs, findings, notVisible()); }
+    public int hashCode() { return Objects.hash(moduleId, inputs, findings, recording, notVisible()); }
 
     public enum Severity { BLOCKER, COST, INFO }
 
@@ -122,14 +157,23 @@ public final class ExtractionReport {
      * Analysis switches; later switches are added as components and set through {@code defaults().withX(...)}
      * (D-223).
      */
-    public record Options(Path recordedCalls, int chattyThreshold) {
+    public record Options(Path recordedCalls, int chattyThreshold, Path recordingRoot, String runId) {
+        public Options(Path recordedCalls, int chattyThreshold) { this(recordedCalls, chattyThreshold, null, null); }
         public Options() { this(null, 10); }
         public Options {
+            if ((recordingRoot == null) != (runId == null) || (recordedCalls != null && runId != null)) {
+                throw new IllegalArgumentException("Select either legacy files or a recording root and run id");
+            }
             if (chattyThreshold < 0) throw new IllegalArgumentException("chattyThreshold must be non-negative");
         }
         public static Options defaults() { return new Options(); }
-        public Options withRecordedCalls(Path path) { return new Options(path, chattyThreshold); }
-        public Options withChattyThreshold(int value) { return new Options(recordedCalls, value); }
+        public Options withRecordedCalls(Path path) { return new Options(path, chattyThreshold, null, null); }
+        public Options withRecordingRun(Path root, String id) {
+            return new Options(null, chattyThreshold, Objects.requireNonNull(root), Objects.requireNonNull(id));
+        }
+        public Options withChattyThreshold(int value) {
+            return new Options(recordedCalls, value, recordingRoot, runId);
+        }
     }
 
     /**
@@ -179,12 +223,16 @@ public final class ExtractionReport {
         findings.addAll(CostFindings.analyze(model, matches.getFirst(), index));
         var unreadable = new TreeSet<>(index.unreadableClasses());
         unreadable.addAll(model.unreadableMigrations());
-        var recorded = RecordedEvidence.read(options.recordedCalls(), moduleId, options.chattyThreshold(),
-                model, index);
+        var recorded = options.runId() == null
+                ? RecordedEvidence.read(options.recordedCalls(), moduleId, options.chattyThreshold(), model, index)
+                : RecordedEvidence.readRun(options.recordingRoot(), options.runId(), moduleId,
+                        options.chattyThreshold(), model, index);
         unreadable.addAll(recorded.unreadable());
         findings.addAll(recorded.findings());
-        return new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),
+        var report = new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),
                 model.baselines().size(), model.migrations().size(), model.classes().size(), index.skippedClasses(),
                 List.copyOf(unreadable), recorded.files(), recorded.tests()), findings);
+        report.recording = recorded.recording();
+        return report;
     }
 }

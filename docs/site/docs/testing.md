@@ -122,3 +122,67 @@ The samples run the same payment test cases against the monolith, hybrid and `no
 Run the same contract tests with the provider in `internal`, `loopback` and `external` modes using separate host
 configurations. The internal run uses the by-value proxy; loopback crosses HTTP on the host's own server, and external
 calls a separate provider. The sample payment tests show the three runs; there is no built-in matrix runner.
+
+## Recording calls
+
+Call recording is opt-in: with the Maven wiring below, set only `-Dtopolith.test.record-calls=true`.
+It observes eligible internal calls made by tests, not external, loopback or none-mode calls, disabled observations,
+or code the tests never execute. Missing calls do not prove that a crossing has no cost.
+
+Declare a project property `<topolith.test.record-calls>false</topolith.test.record-calls>` and bind the plugin
+(using your project's `topolith.version`):
+
+```xml
+<plugin>
+  <groupId>io.github.rey5137</groupId>
+  <artifactId>topolith-maven-plugin</artifactId>
+  <version>${topolith.version}</version>
+  <executions>
+    <execution>
+      <id>prepare-recording</id><phase>initialize</phase>
+      <goals><goal>prepare-recording</goal></goals>
+    </execution>
+    <execution>
+      <id>finalize-recording</id><phase>verify</phase>
+      <goals><goal>finalize-recording</goal></goals>
+    </execution>
+  </executions>
+</plugin>
+```
+
+Pass the project properties into Surefire and, when used, Failsafe:
+
+```xml
+<configuration>
+  <systemPropertyVariables>
+    <topolith.test.record-calls>${topolith.test.record-calls}</topolith.test.record-calls>
+    <topolith.test.record-calls.run-id>${topolith.test.record-calls.run-id}</topolith.test.record-calls.run-id>
+    <topolith.test.record-calls.directory>${topolith.test.record-calls.directory}</topolith.test.record-calls.directory>
+  </systemPropertyVariables>
+</configuration>
+```
+
+`prepare-recording` creates a fresh run ID and claim per Maven project and session; `finalize-recording` seals the
+run after test JVMs exit and reconciles their independent test inventory. Run `mvn verify topolith:report
+-Dtopolith.test.record-calls=true -Dtopolith.module=payment` in the host. A test-only lifecycle must explicitly run
+`topolith:finalize-recording` after tests and before the report in the same Maven session. The default root is the
+host's `target/topolith/calls`; an override must be absolute. Do not supply a Maven run ID during preparation.
+
+IDE and non-Maven launchers generate and announce a launcher-session run ID and root unless explicitly supplied.
+For a later standalone report, pass both `-Dtopolith.test.record-calls.run-id=<id>` and
+`-Dtopolith.test.record-calls.directory=<root>`; select the announced finalized run, never a guessed latest file.
+The report labels this coverage launcher-session only because it has no independent Maven execution inventory.
+Legacy flat files require `-Dtopolith.report.recorded-format=v1` and the directory property; coverage is unknown.
+
+Managed HTTP test clients, asynchronous executors, scheduled work, listeners and reactive propagation carry
+recording context where supported. Unmanaged clients can use `TopolithRecordingHttpClients` adapters. Capabilities
+in the audit show which integrations are present. For network clients, opt into the redirect guard via
+`topolith.test.record-calls.redirect-guard=true` or the per-client adapter; it prevents the recording header reaching
+other hosts on supported transports. Unsupported transports and HTTPS guard exclusions are warned.
+
+An exclusive-context session binds a fresh context to one invocation; its attribution is labelled non-causal.
+Unattributed activity is counted and audited but never presented as a test-named finding. The audit includes
+coverage, policies, capabilities and reasons; tracked work has a five-second finalization deadline, configurable with
+`topolith.test.record-calls.verification-timeout-ms`. Malformed input fails with TL0083; unresolved or incomplete
+coverage fails with TL0084 under either report failure setting. See the
+[extraction report guide](guide/extraction-report.md).

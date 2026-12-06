@@ -27,6 +27,7 @@ final class RecordingAudit {
     private long linkageGaps;
     private long unlinkedAttributed;
     private long outstanding;
+    private final Map<Object, java.util.function.BooleanSupplier> tracked = new java.util.IdentityHashMap<>();
     private boolean failed;
 
     synchronized void start(String category, String code, Tuple tuple, String test, boolean gap) {
@@ -63,12 +64,35 @@ final class RecordingAudit {
     synchronized void submitted() { outstanding++; }
     synchronized void completed() { outstanding--; notifyAll(); }
 
+    synchronized io.micrometer.context.ContextSnapshot.Scope track(java.util.function.BooleanSupplier cancelled) {
+        Object key = new Object();
+        tracked.put(key, cancelled);
+        outstanding++;
+        return () -> {
+            synchronized (this) {
+                if (tracked.remove(key) != null) { completed(); }
+            }
+        };
+    }
+
+    private void releaseCancelled() {
+        var tasks = tracked.values().iterator();
+        while (tasks.hasNext()) {
+            if (tasks.next().getAsBoolean()) { tasks.remove(); outstanding--; }
+        }
+    }
+
     synchronized boolean await(long timeoutMillis) {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         while (outstanding > 0) {
+            releaseCancelled();
+            if (outstanding == 0) { break; }
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) { break; }
-            try { java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, remaining); }
+            try {
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this,
+                        Math.min(remaining, java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(10)));
+            }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
         }
         if (outstanding > 0) {
@@ -80,6 +104,7 @@ final class RecordingAudit {
     }
 
     synchronized Snapshot snapshot() {
+        releaseCancelled();
         return new Snapshot(attributed + unattributed + late + fixture, attributed, unattributed, late, fixture,
                 autonomous, linkageGaps, outstanding, unlinkedAttributed,
                 reasons.entrySet().stream().map(entry -> new Entry(entry.getKey(), entry.getValue())).toList(), failed);

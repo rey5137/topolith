@@ -463,11 +463,17 @@ tests and before the report; `mvn verify topolith:report` runs it through the fi
 finalize returns the established result without republishing/count inflation; no participant may join a sealed run.
 
 Keep minimal closed-invocation ownership until session finalization to diagnose late work, then release recorder
-state; detach adapters/clear scopes without modifying unrelated host state. Publication failure fails the test with
-`IllegalStateException` naming the file and leaves the run incomplete. Duplicate class writers coordinate through
-the coordinator or fail; never overwrite another writer's rows. Atomic replacement leaves no partially written file
-as current evidence. Clean temporaries on success/failure; after a crash scavenge abandoned temporary writes only
-once their owner has stopped, never bless the interrupted run. Old completed runs remain until explicit cleanup.
+invocations, evidence, audit state and run/session references, including failed finalization and an early session
+end. The session also releases its attached recorder references. An exclusive context retains only the permanent
+ownership marker needed to reject reuse under D-238; a causal cached context can attach to a fresh session.
+After release, HTTP token resolution, executor completion and reactive signals are recording no-ops. Module calls
+and executor submissions without an attached session still execute, but neither record nor restore released state.
+Detach adapters from the completed recording and clear recorder scopes without modifying unrelated host state.
+Publication failure fails the test with `IllegalStateException` naming the file and leaves the run incomplete.
+Duplicate class writers coordinate through the coordinator or fail; never overwrite another writer's rows. Atomic
+replacement leaves no partially written file as current evidence. Clean temporaries on success/failure; after a crash
+scavenge abandoned temporary writes only once their owner has stopped, never bless the interrupted run. Old completed
+runs remain until explicit cleanup.
 Recording promises coverage through finalization, not arbitrary later work; tests must join required work within
 that window. Reruns use fresh ids, so deleted, renamed or unselected classes and recording-off leftovers cannot be
 mistaken for current evidence. Legacy v1 coverage is unknown (R-REP-03).

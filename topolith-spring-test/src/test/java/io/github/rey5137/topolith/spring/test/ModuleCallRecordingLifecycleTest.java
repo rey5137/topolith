@@ -3,19 +3,27 @@ package io.github.rey5137.topolith.spring.test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader;
 import io.github.rey5137.topolith.spring.boot.observation.ModuleCallContext;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.platform.launcher.core.LauncherFactory;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import reactor.core.publisher.Sinks;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,6 +36,151 @@ class ModuleCallRecordingLifecycleTest {
     private final ObservationRegistry registry = ObservationRegistry.create();
 
     ModuleCallRecordingLifecycleTest() { registry.observationConfig().observationHandler(recorder); }
+
+    @Test
+    void ac_test_38_cached_context_releases_recording_graph_after_successful_finalize() throws Exception {
+        try (var context = cachedContext(); var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment());
+            var evidence = recording.testClass("example.Release");
+            var audit = recorder.audit();
+            recorder.begin(evidence, "test");
+            assertNotNull(recorder.httpToken());
+            var parent = observation(null).start();
+            try (var scope = parent.openScope()) {
+                call();
+                recorder.end();
+                try (var fixture = recorder.identify(ModuleCallRecorder.Activity.CLASS_FIXTURE)) { call(); }
+                assertTrue(evidence.hasRecordingState());
+                assertTrue(audit.hasState());
+                session.close();
+                assertReleased(context, session, recording, evidence);
+                assertFalse(audit.hasState());
+            } finally { parent.stop(); }
+            assertReleased(context, session, recording, evidence);
+            byte[] published = Files.readAllBytes(recording.directory.resolve("example.Release.jsonl"));
+            session.close();
+            assertArrayEquals(published, Files.readAllBytes(recording.directory.resolve("example.Release.jsonl")));
+            assertEquals("complete", manifest(recording.directory).path("status").asString());
+        }
+    }
+
+    @Test
+    void ac_test_49_executor_completion_after_finalize_does_not_restore_recording() throws Exception {
+        var release = new CountDownLatch(1);
+        try (var context = cachedContext(); var executor = Executors.newSingleThreadExecutor();
+                var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment()
+                    .withProperty("topolith.test.record-calls.verification-timeout-ms", "1"));
+            var evidence = recording.testClass("example.ExecutorRelease");
+            recorder.begin(evidence, "test");
+            call();
+            var started = new CountDownLatch(1);
+            var pending = CompletableFuture.supplyAsync(() -> {
+                started.countDown();
+                try { assertTrue(release.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
+                call();
+                return "completed";
+            }, TopolithRecordingExecutors.executor(context, executor));
+            assertTrue(started.await(3, TimeUnit.SECONDS));
+            assertEquals(1, evidence.audit.snapshot().outstanding());
+            recorder.end();
+            unavailable(session::close);
+            assertReleased(context, session, recording, evidence);
+            byte[] published = Files.readAllBytes(recording.directory.resolve("example.ExecutorRelease.jsonl"));
+            release.countDown();
+            assertEquals("completed", pending.get(3, TimeUnit.SECONDS));
+            executor.submit(() -> assertFalse(recorder.hasRecordingState())).get(3, TimeUnit.SECONDS);
+            assertReleased(context, session, recording, evidence);
+            assertArrayEquals(published,
+                    Files.readAllBytes(recording.directory.resolve("example.ExecutorRelease.jsonl")));
+        } finally { release.countDown(); }
+    }
+
+    @Test
+    void ac_test_38_reactive_signal_after_finalize_does_not_restore_recording() throws Exception {
+        try (var context = cachedContext(); var filter = new RecordingReactiveFilter(recorder, id -> false);
+                var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment());
+            var evidence = recording.testClass("example.ReactiveRelease");
+            recorder.begin(evidence, "test");
+            call();
+            var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/alpha/read")
+                    .header(TestRecordingHeader.NAME, recorder.httpToken()));
+            var source = Sinks.<String>one();
+            var signals = new AtomicInteger();
+            var pending = filter.filter(exchange, request -> source.asMono().doOnNext(value -> {
+                call();
+                signals.incrementAndGet();
+            }).then()).toFuture();
+            assertFalse(pending.isDone());
+            recorder.end();
+            session.close();
+            assertReleased(context, session, recording, evidence);
+            byte[] published = Files.readAllBytes(recording.directory.resolve("example.ReactiveRelease.jsonl"));
+            source.emitValue("late", Sinks.EmitFailureHandler.FAIL_FAST);
+            pending.get(3, TimeUnit.SECONDS);
+            assertEquals(1, signals.get());
+            assertReleased(context, session, recording, evidence);
+            assertArrayEquals(published,
+                    Files.readAllBytes(recording.directory.resolve("example.ReactiveRelease.jsonl")));
+        }
+    }
+
+    @Test
+    void ac_test_38_causal_cached_context_records_into_a_fresh_second_session() throws Exception {
+        try (var context = cachedContext()) {
+            var first = RecordingSession.open();
+            var original = recorder.recording(environment());
+            var completed = original.testClass("example.Causal");
+            recorder.begin(completed, "first");
+            call();
+            recorder.end();
+            first.close();
+            assertReleased(context, first, original, completed);
+            byte[] published = Files.readAllBytes(original.directory.resolve("example.Causal.jsonl"));
+            try (var second = RecordingSession.open()) {
+                var recording = recorder.recording(environment());
+                var evidence = recording.testClass("example.Causal");
+                assertNotEquals(original.directory, recording.directory);
+                assertNotSame(completed, evidence);
+                recorder.begin(evidence, "second");
+                call();
+                call();
+                recorder.end();
+                assertEquals(2, evidence.count());
+                second.close();
+                assertReleased(context, second, recording, evidence);
+                assertEquals(2, lines(recording.directory, "example.Causal").get(1).path("count").asInt());
+            }
+            assertArrayEquals(published, Files.readAllBytes(original.directory.resolve("example.Causal.jsonl")));
+            assertFalse(completed.hasRecordingState());
+        }
+    }
+
+    @Test
+    void ac_test_38_detached_cached_context_calls_and_submissions_do_not_resurrect_recording() throws Exception {
+        try (var context = cachedContext(); var executor = Executors.newSingleThreadExecutor();
+                var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment());
+            var evidence = recording.testClass("example.Detached");
+            recorder.begin(evidence, "test");
+            call();
+            recorder.end();
+            session.close();
+            assertReleased(context, session, recording, evidence);
+            byte[] published = Files.readAllBytes(recording.directory.resolve("example.Detached.jsonl"));
+            assertDoesNotThrow(this::call);
+            var pending = CompletableFuture.supplyAsync(() -> {
+                call();
+                return "completed";
+            }, TopolithRecordingExecutors.executor(context, executor));
+            assertEquals("completed", pending.get(3, TimeUnit.SECONDS));
+            executor.submit(() -> assertFalse(recorder.hasRecordingState())).get(3, TimeUnit.SECONDS);
+            assertReleased(context, session, recording, evidence);
+            assertArrayEquals(published, Files.readAllBytes(recording.directory.resolve("example.Detached.jsonl")));
+        }
+    }
 
     @Test
     void ac_test_40_transport_tokens_expire_when_session_closes() {
@@ -43,9 +196,10 @@ class ModuleCallRecordingLifecycleTest {
             call();
             assertEquals(1, recorder.contextAudit().fixture());
         }
-        // The first request still owns its restored scope; a new lookup must fail after close.
+        // A request may still own a restored scope; all post-finalization activity is ignored.
         try (pending; var ignored = recorder.restoreHttpToken(token)) { call(); }
-        assertEquals("invalid-token", recorder.contextAudit().reasons().getLast().reason().code());
+        assertEquals(0, recorder.contextAudit().eligibleStarts());
+        assertFalse(recorder.hasRecordingState());
     }
 
     @Test
@@ -287,17 +441,21 @@ class ModuleCallRecordingLifecycleTest {
 
     @Test
     void ac_test_49_early_session_close_fails_and_duplicate_close_does_not_hide_failure() throws Exception {
-        RecordingSession session = RecordingSession.open();
-        var recording = recorder.recording(environment());
-        var a = recording.testClass("example.A");
-        recorder.begin(a, "test");
-        unavailable(session::close);
-        recorder.end();
-        assertEquals("failed", manifest(recording.directory).path("status").asString());
-        assertEquals("participant-incomplete", lines(recording.directory, "example.A").getLast()
-                .path("reasons").get(0).path("code").asString());
-        session.close();
-        assertEquals("failed", manifest(recording.directory).path("status").asString());
+        try (var context = cachedContext(); var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment());
+            var evidence = recording.testClass("example.A");
+            recorder.begin(evidence, "test");
+            call();
+            unavailable(session::close);
+            assertReleased(context, session, recording, evidence);
+            recorder.end();
+            assertEquals("failed", manifest(recording.directory).path("status").asString());
+            assertEquals("participant-incomplete", lines(recording.directory, "example.A").getLast()
+                    .path("reasons").get(0).path("code").asString());
+            session.close();
+            assertReleased(context, session, recording, evidence);
+            assertEquals("failed", manifest(recording.directory).path("status").asString());
+        }
     }
 
     @Test
@@ -354,7 +512,7 @@ class ModuleCallRecordingLifecycleTest {
     }
 
     @Test
-    void ac_test_51_sealed_maven_run_rejects_late_registration_and_publication() throws Exception {
+    void ac_test_49_failed_seal_releases_cached_context_and_rejects_late_publication() throws Exception {
         Path directory = root.resolve("runs/sealed");
         Files.createDirectories(directory);
         Files.writeString(directory.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"sealed\"}\n");
@@ -362,20 +520,25 @@ class ModuleCallRecordingLifecycleTest {
                 + "\"status\":\"open\",\"coverage-scope\":\"maven-executions\",\"expected-classes\":[],"
                 + "\"files\":[],\"participants\":[],\"contexts\":[]}\n");
         var environment = environment().withProperty("topolith.test.record-calls.run-id", "sealed");
-        var session = RecordingSession.open();
-        var recording = recorder.recording(environment);
-        recording.testClass("example.A");
-        Path file = directory.resolve("manifest.json");
-        Files.writeString(file, Files.readString(file).replace("\"status\":\"open\"", "\"status\":\"complete\""));
-        byte[] sealed = Files.readAllBytes(file);
-        unavailable(() -> recording.testClass("example.B"));
-        unavailable(session::close);
-        assertArrayEquals(sealed, Files.readAllBytes(file));
-        assertFalse(Files.exists(directory.resolve("example.B.jsonl")));
-        try (var fresh = RecordingSession.open()) {
-            unavailable(() -> recorder.recording(environment));
+        try (var context = cachedContext(); var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment);
+            var evidence = recording.testClass("example.A");
+            recorder.begin(evidence, "test");
+            call();
+            recorder.end();
+            Path file = directory.resolve("manifest.json");
+            Files.writeString(file, Files.readString(file).replace("\"status\":\"open\"", "\"status\":\"complete\""));
+            byte[] sealed = Files.readAllBytes(file);
+            unavailable(() -> recording.testClass("example.B"));
+            unavailable(session::close);
+            assertReleased(context, session, recording, evidence);
+            assertArrayEquals(sealed, Files.readAllBytes(file));
+            assertFalse(Files.exists(directory.resolve("example.B.jsonl")));
+            try (var fresh = RecordingSession.open()) {
+                unavailable(() -> recorder.recording(environment));
+            }
+            assertArrayEquals(sealed, Files.readAllBytes(file));
         }
-        assertArrayEquals(sealed, Files.readAllBytes(file));
     }
 
     @Test
@@ -440,6 +603,23 @@ class ModuleCallRecordingLifecycleTest {
             for (var task : tasks) { task.get(3, TimeUnit.SECONDS); }
             assertEquals(0, recorder.contextAudit().eligibleStarts());
         }
+    }
+
+    private GenericApplicationContext cachedContext() {
+        var context = new GenericApplicationContext();
+        context.getBeanFactory().registerSingleton(RecordingSupport.RECORDER, recorder);
+        context.refresh();
+        return context;
+    }
+
+    private void assertReleased(GenericApplicationContext context, RecordingSession session,
+                                RecordingSession.Run recording, ModuleCallRecorder.Run evidence) {
+        assertTrue(context.isActive());
+        assertSame(recorder, context.getBean(RecordingSupport.RECORDER));
+        assertFalse(recorder.hasRecordingState(), "cached recorder retains recording state");
+        assertFalse(session.hasRecordingState(), "launcher session retains runs");
+        assertFalse(recording.hasRecordingState(), "run retains contexts or class evidence");
+        assertFalse(evidence.hasRecordingState(), "class retains evidence, audits or recorders");
     }
 
     private MockEnvironment environment() {

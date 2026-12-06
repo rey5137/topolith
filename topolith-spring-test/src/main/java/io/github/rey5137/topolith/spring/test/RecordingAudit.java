@@ -29,8 +29,10 @@ final class RecordingAudit {
     private long outstanding;
     private final Map<Object, java.util.function.BooleanSupplier> tracked = new java.util.IdentityHashMap<>();
     private boolean failed;
+    private boolean released;
 
     synchronized void start(String category, String code, Tuple tuple, String test, boolean gap) {
+        if (released) { return; }
         switch (category) {
             case "attributed" -> attributed++;
             case "unattributed" -> unattributed++;
@@ -50,9 +52,10 @@ final class RecordingAudit {
         }
     }
 
-    synchronized void reject() { failed = true; }
+    synchronized void reject() { if (!released) { failed = true; } }
 
     synchronized void failure(String category, String code, Tuple tuple, String test) {
+        if (released) { return; }
         reason(category, code, tuple, test);
         failed = true;
     }
@@ -61,10 +64,11 @@ final class RecordingAudit {
         reasons.merge(new Reason(category, code, tuple, test), 1L, Long::sum);
     }
 
-    synchronized void submitted() { outstanding++; }
-    synchronized void completed() { outstanding--; notifyAll(); }
+    synchronized void submitted() { if (!released) { outstanding++; } }
+    synchronized void completed() { if (!released) { outstanding--; notifyAll(); } }
 
     synchronized io.micrometer.context.ContextSnapshot.Scope track(java.util.function.BooleanSupplier cancelled) {
+        if (released) { return () -> { }; }
         Object key = new Object();
         tracked.put(key, cancelled);
         outstanding++;
@@ -80,6 +84,21 @@ final class RecordingAudit {
         while (tasks.hasNext()) {
             if (tasks.next().getAsBoolean()) { tasks.remove(); outstanding--; }
         }
+    }
+
+    synchronized void release() {
+        released = true;
+        tracked.clear();
+        reasons.clear();
+        attributed = unattributed = late = fixture = autonomous = linkageGaps = unlinkedAttributed = outstanding = 0;
+        failed = false;
+        notifyAll();
+    }
+
+    synchronized boolean hasState() {
+        return !tracked.isEmpty() || !reasons.isEmpty() || attributed != 0 || unattributed != 0 || late != 0
+                || fixture != 0 || autonomous != 0 || linkageGaps != 0 || unlinkedAttributed != 0
+                || outstanding != 0 || failed;
     }
 
     synchronized boolean await(long timeoutMillis) {

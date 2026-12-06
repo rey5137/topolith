@@ -97,7 +97,7 @@ class ModuleCallRecordingExclusiveContextTest {
     }
 
     @Test
-    void ac_test_46_owner_survives_launcher_session_changes_without_rebinding() {
+    void ac_test_46_exclusive_marker_survives_release_without_retaining_the_owner() {
         try (var fixture = new Fixture("example.Session")) {
             var environment = new MockEnvironment()
                     .withProperty("topolith.test.record-calls.directory", directory.toString());
@@ -108,12 +108,15 @@ class ModuleCallRecordingExclusiveContextTest {
                 TopolithRecordingActivities.exclusiveContext(fixture.context);
                 fixture.recorder.end();
             }
+            assertTrue(fixture.context.isActive());
+            assertFalse(fixture.recorder.hasRecordingState());
+            assertFalse(owner.hasRecordingState());
             var next = RecordingSession.open();
             try {
                 rejected(() -> fixture.recorder.recording(environment));
                 fixture.call("_host", "alpha", "late-session").stop();
-                assertEquals(1, owner.audit.snapshot().late());
-                assertEquals("example.Session#owner", owner.audit.snapshot().reasons().getFirst().reason().test());
+                assertEquals(0, owner.audit.snapshot().eligibleStarts());
+                assertTrue(owner.audit.snapshot().reasons().isEmpty());
                 assertEquals(0, owner.count());
             } finally { rejected(next::close); }
         }

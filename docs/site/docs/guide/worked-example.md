@@ -418,7 +418,7 @@ The payment cases are written once, against `PaymentApi`, in `samples/payment-te
 ```java
 /** The payment contract every sample host must satisfy (AC-TEST-05); shipped as this module's test-jar. */
 @Import(PaymentTenants.class)
-@TestPropertySource(properties = "topolith.context.mdc-keys=requestId")
+@TestPropertySource(properties = {"topolith.context.mdc-keys=requestId", "topolith.test.record-calls=true"})
 public abstract class AbstractPaymentTest {
     @Autowired
     protected PaymentApi paymentApi;

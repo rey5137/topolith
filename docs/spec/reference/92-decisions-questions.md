@@ -533,6 +533,23 @@ Each context advertises `exclusive-context` policy and capability after binding.
 policies as `exclusive-context`, `causal` or `mixed`; manifest contexts retain their individual policy.
 Source: M13.8 slice brief, 2026-12-06. AC-TEST-46, D-230, D-235, INV-2, INV-6.
 
+### D-239 — Always emit recording coverage (M13 gate, owner)
+
+JSON and Markdown extraction reports always include the defined `recording` representation, including static reports
+with `coverage: "not-requested"`. Without selection, format version, run id and audit are null, scope/status/policy
+are unknown and contexts are empty; Markdown renders nulls as unknown. This is additive within `report-version: 1`.
+Source: M13 gate group A owner decision, 2026-12-07. R-REP-01, R-REP-03, AC-REP-34.
+
+### D-240 — Incomplete inventory is unavailable coverage (M13 gate, owner)
+
+Missing or extra expected-class inventory members in otherwise well-formed evidence fail report ingestion with
+TL0084 and the fix to rerun the recording, including with foreign/open class evidence or unresolved audit gaps.
+Malformed structures and impossible counter reconciliation remain TL0083, including duplicate participant ids,
+competing class-file claims and class-owned attributed/late starts in context audits. An inventory mismatch does
+not hide malformed evidence. Both fail-on settings preserve this split; ingestion does not replace test-time
+verification (D-233).
+Source: M13 gate group A owner decision, 2026-12-07. R-REP-03, AC-REP-33, D-231, D-232.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

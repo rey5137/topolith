@@ -6,6 +6,7 @@ import java.util.List;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPathFactory;
 
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
 import org.apache.maven.plugin.MojoFailureException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +54,155 @@ class ReportMojoTest {
         mojo.recordedFormat = "v1";
         mojo.recordingDirectory = temp.resolve("target/topolith/calls").toString();
         return mojo;
+    }
+
+    private String capabilities() {
+        var values = new java.util.LinkedHashMap<String, Boolean>();
+        RecordingFiles.CAPABILITIES.forEach(key -> values.put(key, false));
+        return RecordingFiles.encode(values);
+    }
+
+    private String audit(int attributed, int late) {
+        return "{\"type\":\"audit\",\"run-id\":\"run\",\"status\":\"complete\",\"policy\":\"causal\","
+                + "\"capabilities\":" + capabilities() + ",\"eligible-starts\":" + (attributed + late)
+                + ",\"attributed\":" + attributed + ",\"late\":" + late + ",\"unattributed\":0,\"fixture\":0,"
+                + "\"autonomous\":0,\"linkage-gaps\":0,\"outstanding\":0,\"unlinked-attributed\":0,\"reasons\":[]}";
+    }
+
+    private ReportMojo recordedFixture() throws Exception {
+        ReportMojo mojo = fixture(false);
+        mojo.recordedFormat = "v2";
+        mojo.recordingRunId = "run";
+        mojo.recordingDirectory = temp.resolve("recordings").toString();
+        Path run = Path.of(mojo.recordingDirectory, "runs", "run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run\"}");
+        Files.writeString(run.resolve("manifest.json"), "{\"format-version\":2,\"run-id\":\"run\","
+                + "\"status\":\"complete\",\"coverage-scope\":\"launcher-session\",\"expected-classes\":null,"
+                + "\"files\":[\"Test.jsonl\"],\"participants\":[{\"id\":\"p\",\"status\":\"complete\","
+                + "\"files\":[\"Test.jsonl\"]}],\"contexts\":[]}");
+        Files.writeString(run.resolve("Test.jsonl"),
+                "{\"type\":\"header\",\"format-version\":2,\"run-id\":\"run\",\"test-class\":\"Test\"}\n"
+                        + audit(0, 0) + "\n");
+        mojo.execute();
+        assertTrue(Files.readString(temp.resolve("target/topolith/report/payment.json"))
+                .contains("\"coverage\": \"verified\""));
+        return mojo;
+    }
+
+    private void assertRecordedFailure(ReportMojo mojo, String code) throws Exception {
+        for (String failOn : List.of("none", "blocker")) {
+            mojo.failOn = failOn;
+            String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(message.startsWith(code + ": "), message);
+            for (String extension : List.of("json", "md")) {
+                String output = Files.readString(temp.resolve("target/topolith/report/payment." + extension));
+                assertTrue(output.contains(code), output);
+                assertFalse(output.contains("\"coverage\": \"verified\""), output);
+                assertFalse(output.contains(mojo.recordingDirectory), output);
+            }
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_rejects_class_owned_context_counts_under_both_settings() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        String original = Files.readString(manifest);
+        for (String audit : List.of(audit(1, 0), audit(0, 1))) {
+            for (int gaps : List.of(0, 1)) {
+                String context = "{\"id\":\"ctx\",\"policy\":\"causal\",\"capabilities\":" + capabilities()
+                        + ",\"audit\":" + audit.replace("\"linkage-gaps\":0", "\"linkage-gaps\":" + gaps) + "}";
+                Files.writeString(manifest, original.replace("\"contexts\":[]", "\"contexts\":[" + context + "]"));
+                assertRecordedFailure(mojo, "TL0083");
+            }
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_rejects_duplicate_participant_ids_under_both_settings() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        String original = Files.readString(manifest);
+        for (String participant : List.of(
+                "{\"id\":\"p\",\"status\":\"complete\",\"files\":[]}",
+                "{\"id\":\"p\",\"status\":\"open\",\"files\":[]}",
+                "{\"id\":\"p\",\"status\":\"complete\",\"files\":[\"Extra.jsonl\"]}")) {
+            Files.writeString(manifest, original.replace("}],\"contexts\":[]}",
+                    "}," + participant + "],\"contexts\":[]}"));
+            assertRecordedFailure(mojo, "TL0083");
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_rejects_competing_file_claims_under_both_settings() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        String original = Files.readString(manifest);
+        String duplicate = original.replace("}],\"contexts\":[]}",
+                "},{\"id\":\"q\",\"status\":\"complete\",\"files\":[\"Test.jsonl\"]}],\"contexts\":[]}");
+        for (String envelope : List.of(duplicate,
+                duplicate.replace("}],\"contexts\":[]}",
+                        "},{\"id\":\"r\",\"status\":\"open\",\"files\":[]}],\"contexts\":[]}"),
+                duplicate.replaceFirst("\\[\"Test.jsonl\"\\]", "[\"Extra.jsonl\",\"Test.jsonl\"]"))) {
+            Files.writeString(manifest, envelope);
+            assertRecordedFailure(mojo, "TL0083");
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_inventory_mismatches_are_unavailable_under_both_settings() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        String maven = Files.readString(manifest).replace("launcher-session", "maven-executions");
+        Files.writeString(manifest, maven.replace("\"expected-classes\":null", "\"expected-classes\":[\"Test\"]"));
+        mojo.execute();
+        assertTrue(Files.readString(temp.resolve("target/topolith/report/payment.json"))
+                .contains("\"coverage-scope\": \"maven-executions\""));
+        for (String expected : List.of("[\"Other\",\"Test\"]", "[]", "[\"Other\"]")) {
+            Files.writeString(manifest, maven.replace("\"expected-classes\":null", "\"expected-classes\":" + expected));
+            assertRecordedFailure(mojo, "TL0084");
+            assertTrue(Files.readString(temp.resolve("target/topolith/report/payment.json"))
+                    .contains("Rerun the recording."));
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_inventory_mismatch_with_incomplete_classes_is_unavailable() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path run = Path.of(mojo.recordingDirectory, "runs/run");
+        Path manifest = run.resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("launcher-session", "maven-executions")
+                .replace("\"expected-classes\":null", "\"expected-classes\":[\"Other\"]"));
+        Path file = run.resolve("Test.jsonl");
+        String original = Files.readString(file);
+        for (String evidence : List.of(original.replaceFirst("\"run-id\":\"run\"", "\"run-id\":\"foreign\""),
+                original.replace("\"status\":\"complete\"", "\"status\":\"open\""),
+                original.replace("\"eligible-starts\":0", "\"eligible-starts\":1")
+                        .replace("\"unattributed\":0", "\"unattributed\":1"))) {
+            Files.writeString(file, evidence);
+            assertRecordedFailure(mojo, "TL0084");
+        }
+    }
+
+    @Test
+    void ac_rep_33_goal_inventory_mismatch_does_not_hide_malformed_evidence() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path run = Path.of(mojo.recordingDirectory, "runs/run");
+        Path manifest = run.resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("launcher-session", "maven-executions")
+                .replace("\"expected-classes\":null", "\"expected-classes\":[\"Other\"]"));
+        Path file = run.resolve("Test.jsonl");
+        String original = Files.readString(file);
+        for (String evidence : List.of(original.substring(0, original.length() - 1),
+                original.replace("\"format-version\":2", "\"format-version\":3"),
+                original.replace("\"eligible-starts\":0", "\"eligible-starts\":1"))) {
+            Files.writeString(file, evidence);
+            assertRecordedFailure(mojo, "TL0083");
+        }
+        Files.writeString(file, original);
+        Files.writeString(manifest, Files.readString(manifest).replace("Test.jsonl", "../Test.jsonl"));
+        assertRecordedFailure(mojo, "TL0083");
     }
 
     @Test

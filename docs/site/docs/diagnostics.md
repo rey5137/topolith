@@ -134,13 +134,16 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 | `TL0080` | Event transport cannot prepare its outbound destination | failure | Check broker connectivity and destination configuration. |
 | `TL0081` | Unknown or absent report module | failure | Select a module present on the host class path; see the [extraction report guide](guide/extraction-report.md). |
 | `TL0082` | Report blocker with `fail-on=blocker` | failure | Resolve blockers or use `fail-on=none`; see the [extraction report guide](guide/extraction-report.md). |
-| `TL0083` | Unreadable report input | failure | Fix the named input; see [report](guide/extraction-report.md). |
-| `TL0084` | Recording coverage unavailable | failure | Fix setup or named calls; see [report][report]. |
+| `TL0083` | Unreadable or malformed report input | failure | Fix the named input; see [report](guide/extraction-report.md). |
+| `TL0084` | Recording coverage unavailable or inventory incomplete | failure | Fix setup or named calls and rerun recording; see [report][report]. |
 
 [report]: guide/extraction-report.md
 
 TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. An unreadable or malformed
 recorded file fails under either fail-on setting; fix the named `target/topolith/calls/*.jsonl` file or rerun its tests
 to regenerate it. The existing class/migration fix is to repair the migration or compile with a Java release the
-analyzer reads. TL0084 fails under either setting when a requested recording run is missing, unresolved,
-unfinalized or incomplete; inspect its audit and rerun the recording build after correcting its setup.
+analyzer reads. Duplicate participant ids, competing class-file claims, class-owned attributed/late starts in context
+audits and counters that cannot reconcile are malformed (TL0083), even alongside an inventory mismatch.
+TL0084 fails under either setting when a requested recording run is missing, unresolved, unfinalized or incomplete.
+Missing or extra expected-class inventory members in otherwise well-formed evidence are TL0084, including alongside
+foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspect its audit and correct its setup.

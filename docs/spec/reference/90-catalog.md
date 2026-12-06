@@ -94,17 +94,21 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0080 | Event transport cannot prepare its outbound destination (D-199) | failure | M11.5 (AC-EVT-28) |
 | TL0081 | Report module unknown or implementation absent (D-211) | failure | M12.5 (AC-REP-04) |
 | TL0082 | Report found a blocker under `topolith.report.fail-on=blocker` (D-211) | failure | M12.5 (AC-REP-05) |
-| TL0083 | Report input unreadable (D-225, D-229) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27) |
-| TL0084 | Recording coverage unavailable (D-232) | failure | M13.5 (AC-TEST-47), M13.9 (AC-REP-33) |
+| TL0083 | Report input unreadable or malformed (D-225, D-229, D-240) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27) |
+| TL0084 | Recording coverage unavailable, including incomplete inventory (D-232, D-240) | failure | M13.5 (AC-TEST-47), M13.9 (AC-REP-33) |
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
-file under either fail-on setting (R-REP-03, D-229).
+file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,
+competing class-file claims and class-owned attributed/late starts in context audits. Counters that cannot reconcile
+also fail with TL0083, even alongside an inventory mismatch (D-240).
 
 TL0084 fails recording setup/verification for missing required infrastructure, invalid configuration/token,
 conflicting or unresolved ownership, missing claimed ancestry or outstanding work at the deadline. Identified
 fixture/autonomous activity and known late starts alone are counted, not failures; no active-test-count inference
 is allowed. Requested missing/foreign/incomplete/unfinalized run evidence fails report ingestion under both fail-on
-settings (R-TEST-07, R-REP-03, D-232). Persist diagnostics before failing verification, never fail the observed
+settings (R-TEST-07, R-REP-03, D-232). Missing or extra expected-class inventory members in otherwise well-formed
+evidence are TL0084 with the fix to rerun the recording, including alongside foreign/open class evidence or unresolved
+audit gaps (D-240). Persist diagnostics before failing verification, never fail the observed
 business call. Unreadable/malformed files remain TL0083; this is one failure severity, not a warning (INV-10).
 M13.5 adds the `TopolithCode` constant and catalog-count test with AC-TEST-47; M13.4 registers the meaning only.
 

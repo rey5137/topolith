@@ -34,6 +34,8 @@ final class RecordingSession implements AutoCloseable {
         return active;
     }
 
+    synchronized boolean hasRecordingState() { return !runs.isEmpty(); }
+
     static long timeout(Environment environment) {
         String value = environment.getProperty("topolith.test.record-calls.verification-timeout-ms", "5000");
         try {
@@ -80,9 +82,11 @@ final class RecordingSession implements AutoCloseable {
                 catch (RuntimeException failed) {
                     if (failure == null) { failure = failed; }
                     else { failure.addSuppressed(failed); }
-                } finally { run.expireHttpTokens(); }
+                }
             }
         } finally {
+            runs.values().forEach(Run::release);
+            runs.clear();
             synchronized (RecordingSession.class) { active = previous; }
         }
         if (failure != null) { throw failure; }
@@ -191,11 +195,20 @@ final class RecordingSession implements AutoCloseable {
             if (!valid) { throw ModuleCallRecorder.unavailable("Recording verification failed for " + run.className); }
         }
 
-        void expireHttpTokens() {
+        void release() {
             List<ModuleCallRecorder> attached;
-            synchronized (this) { attached = List.copyOf(contexts.keySet()); }
-            attached.forEach(recorder -> recorder.expireHttpTokens(this));
+            List<ModuleCallRecorder.Run> owned;
+            synchronized (this) {
+                attached = List.copyOf(contexts.keySet());
+                owned = List.copyOf(classes.values());
+                contexts.clear();
+                classes.clear();
+            }
+            attached.forEach(recorder -> recorder.release(this));
+            owned.forEach(ModuleCallRecorder.Run::release);
         }
+
+        synchronized boolean hasRecordingState() { return !contexts.isEmpty() || !classes.isEmpty(); }
 
         void finish() {
             List<ModuleCallRecorder.Run> owned;

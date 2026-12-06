@@ -80,7 +80,7 @@ final class RecordingSession implements AutoCloseable {
                 catch (RuntimeException failed) {
                     if (failure == null) { failure = failed; }
                     else { failure.addSuppressed(failed); }
-                }
+                } finally { run.expireHttpTokens(); }
             }
         } finally {
             synchronized (RecordingSession.class) { active = previous; }
@@ -189,6 +189,12 @@ final class RecordingSession implements AutoCloseable {
                 publish();
             }
             if (!valid) { throw ModuleCallRecorder.unavailable("Recording verification failed for " + run.className); }
+        }
+
+        void expireHttpTokens() {
+            List<ModuleCallRecorder> attached;
+            synchronized (this) { attached = List.copyOf(contexts.keySet()); }
+            attached.forEach(recorder -> recorder.expireHttpTokens(this));
         }
 
         void finish() {

@@ -292,7 +292,8 @@ class ModuleCallRecordingSpringTest {
         var recorder = manager.getTestContext().getApplicationContext().getBean(ModuleCallRecorder.class);
         var threadState = (ThreadLocal<?>) ReflectionTestUtils.getField(recorder, "current");
         assertNotNull(threadState);
-        assertEquals("State[token=null, ancestor=null, activity=CLASS_FIXTURE]", threadState.get().toString());
+        assertEquals("State[token=null, ancestor=null, activity=CLASS_FIXTURE, conflict=false]",
+                threadState.get().toString());
         var listener = manager.getTestExecutionListeners().stream()
                 .filter(TopolithCallRecordingTestExecutionListener.class::isInstance).findFirst().orElseThrow();
         var classes = (Map<?, ?>) ReflectionTestUtils.getField(listener, "classes");

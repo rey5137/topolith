@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -28,6 +29,41 @@ class ModuleCallRecordingActivationTest {
         return new ApplicationContextRunner().withInitializer(context ->
                 new TopolithContextCustomizerFactory().createContextCustomizer(getClass(), List.of())
                         .customizeContext(context, null));
+    }
+
+    @Test
+    void ac_test_40_aot_generation_defers_recording_until_runtime() {
+        try (var context = new org.springframework.context.support.GenericApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+                    "recording", java.util.Map.of("topolith.test.record-calls", true)));
+            new TopolithContextCustomizerFactory().createContextCustomizer(getClass(), List.of())
+                    .customizeContext(context, null);
+            context.refreshForAotProcessing(new org.springframework.aot.hint.RuntimeHints());
+            assertTrue(context.containsBeanDefinition(
+                    TopolithContextCustomizerFactory.RecordingBootstrap.class.getName()));
+            assertFalse(context.containsBean(ModuleCallRecorder.class.getName()));
+            assertFalse(context.containsBean(RecordingHttpSupport.class.getName()));
+        }
+    }
+
+    @Test
+    void ac_test_40_invalid_redirect_guard_fails_setup_only_when_recording() {
+        runner().withPropertyValues("topolith.test.record-calls=true",
+                        "topolith.test.record-calls.redirect-guard=invalid")
+                .withBean(ObservationRegistry.class, ObservationRegistry::create).run(this::assertUnavailable);
+        runner().withPropertyValues("topolith.test.record-calls=false",
+                        "topolith.test.record-calls.redirect-guard=invalid")
+                .run(context -> assertNull(context.getStartupFailure()));
+    }
+
+    @Test
+    void ac_test_40_boolean_redirect_guard_values_are_accepted() {
+        for (String value : List.of("true", "false")) {
+            runner().withPropertyValues("topolith.test.record-calls=true",
+                            "topolith.test.record-calls.redirect-guard=" + value)
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create)
+                    .run(context -> assertNull(context.getStartupFailure()));
+        }
     }
 
     @Test
@@ -98,9 +134,28 @@ class ModuleCallRecordingActivationTest {
                 }).run(context -> {
                     assertNull(context.getStartupFailure());
                     assertFalse(context.containsBean(ModuleCallRecorder.class.getName()));
+                    assertFalse(context.containsBean(RecordingServletFilter.class.getName()));
+                    assertFalse(context.containsBean(RecordingHttpSupport.class.getName()));
+                    assertFalse(context.containsBean(RecordingMockMvc.class.getName()));
                     assertEquals(0, created.get());
                     assertFalse(Files.exists(output));
                 });
+    }
+
+    @Test
+    void ac_test_47_http_filter_is_installed_only_with_servlet_support() throws Exception {
+        runner().withPropertyValues("topolith.test.record-calls=true")
+                .withBean(ObservationRegistry.class, ObservationRegistry::create).run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertTrue(context.containsBean(RecordingServletFilter.class.getName()));
+                });
+        try (var loader = new FilteredClassLoader("org.springframework.boot.web.servlet")) {
+            runner().withClassLoader(loader).withPropertyValues("topolith.test.record-calls=true")
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create).run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertFalse(context.containsBean(RecordingServletFilter.class.getName()));
+                    });
+        }
     }
 
     @Test

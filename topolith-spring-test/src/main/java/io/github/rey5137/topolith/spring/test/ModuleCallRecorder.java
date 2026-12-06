@@ -39,12 +39,13 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     private final ThreadLocal<State> current = new ThreadLocal<>();
     private final ThreadLocal<Deque<State>> scopes = new ThreadLocal<>();
     private final Map<String, Invocation> invocations = new ConcurrentHashMap<>();
+    private final Map<String, State> httpTokens = new ConcurrentHashMap<>();
     private volatile RecordingAudit contextAudit = new RecordingAudit();
     private final ContextSnapshotFactory snapshots;
 
     enum Activity {
         NORMAL(null), STARTUP("startup"), CLASS_FIXTURE("class-fixture"),
-        AUTONOMOUS_SCHEDULED("autonomous-scheduled"), AUTONOMOUS_BROKER("autonomous-broker");
+        LOOPBACK(null), AUTONOMOUS_SCHEDULED("autonomous-scheduled"), AUTONOMOUS_BROKER("autonomous-broker");
 
         private final String code;
         Activity(String code) { this.code = code; }
@@ -89,7 +90,18 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         recorder.starting = true;
         RecordingSession.current();
         RecordingSession.timeout(context.getEnvironment());
+        String redirectGuard = context.getEnvironment().getProperty("topolith.test.record-calls.redirect-guard");
+        if (redirectGuard != null && !redirectGuard.equalsIgnoreCase("true")
+                && !redirectGuard.equalsIgnoreCase("false")) {
+            throw unavailable("Invalid recording redirect-guard: expected true or false");
+        }
         beans.registerSingleton(ModuleCallRecorder.class.getName(), recorder);
+        ClassLoader loader = context.getClassLoader();
+        if (ClassUtils.isPresent("jakarta.servlet.Filter", loader)
+                && ClassUtils.isPresent("org.springframework.boot.web.servlet.FilterRegistrationBean", loader)) {
+            RecordingServletFilter.install(beans, recorder);
+        }
+        RecordingHttpSupport.install(context, recorder);
         context.addApplicationListener(event -> {
             if (event instanceof ContextRefreshedEvent refreshed && refreshed.getApplicationContext() == context) {
                 var registries = beans.getBeansOfType(ObservationRegistry.class);
@@ -115,12 +127,17 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         RecordingSession.Run active = RecordingSession.current().attach(environment, this);
         if (active != recording) {
             invocations.clear();
+            httpTokens.clear();
             if (recording != null) { contextAudit = new RecordingAudit(); }
             recording = active;
             active.context(this);
         }
         starting = false;
         return active;
+    }
+
+    synchronized void expireHttpTokens(RecordingSession.Run run) {
+        if (recording == run) { httpTokens.clear(); }
     }
 
     RecordingAudit audit() { return contextAudit; }
@@ -142,7 +159,9 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         State state = current.get();
         Invocation invocation = state == null || state.token == null ? null : invocations.get(state.token);
         if (invocation != null) {
-            synchronized (invocation.run) { invocation.active = false; }
+            synchronized (invocation.run) {
+                invocation.active = false;
+            }
         }
         current.remove();
     }
@@ -150,6 +169,47 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     ContextSnapshot capture() { return snapshots.captureAll(); }
 
     ContextSnapshot.Scope restoreToken(String token) { return restore(new State(token, null, Activity.NORMAL)); }
+
+    String httpToken() {
+        State state = current.get();
+        if (state == null) { return null; }
+        Invocation invocation = state.token == null ? null : invocations.get(state.token);
+        if (invocation == null && state.activity == Activity.NORMAL) { return null; }
+        String token = UUID.randomUUID().toString();
+        if (invocation == null) {
+            httpTokens.put(token, new State(null, null, state.activity, state.conflict));
+        } else {
+            synchronized (invocation.run) {
+                if (!invocation.active) { return null; }
+                httpTokens.put(token, new State(state.token, null, state.activity, state.conflict));
+            }
+        }
+        return token;
+    }
+
+    void releaseHttpToken(String token) { if (token != null) { httpTokens.remove(token); } }
+
+    ContextSnapshot.Scope restoreHttpToken(String token) {
+        return restoreHttpTokens(token == null ? List.of() : List.of(token));
+    }
+
+    ContextSnapshot.Scope restoreHttpTokens(List<String> tokens) {
+        if (tokens.isEmpty()) { return () -> { }; }
+        State owner = null;
+        boolean invalid = false;
+        boolean conflict = false;
+        for (String token : tokens) {
+            State candidate = httpTokens.get(token);
+            if (candidate == null) { invalid = true; continue; }
+            if (owner == null) { owner = candidate; }
+            else if (!owner.equals(candidate)) { conflict = true; }
+        }
+        State previous = current.get();
+        conflict |= previous != null && previous.token != null && owner != null && owner.token != null
+                && !previous.token.equals(owner.token);
+        if (invalid) { return restore(new State("invalid-http-token", null, Activity.NORMAL, conflict)); }
+        return restore(new State(owner.token, null, owner.activity, conflict || owner.conflict));
+    }
 
     ContextSnapshot.Scope identify(Activity activity) { return restore(new State(null, null, activity)); }
 
@@ -203,7 +263,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         }
         List<Start> sources = new ArrayList<>(ancestors);
         boolean gap = false;
-        boolean excluded = !eligible(context);
+        boolean excluded = !eligible(context) || state != null && state.activity == Activity.LOOPBACK;
         for (var ancestor : observed) {
             excluded |= !eligible(ancestor);
             Start start = ancestor.get(startKey);
@@ -221,7 +281,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         Invocation explicit = state == null || state.token == null ? null : invocations.get(state.token);
         Invocation invocation = explicit;
         boolean invalid = state != null && state.token != null && explicit == null;
-        boolean conflict = false;
+        boolean conflict = state != null && state.conflict;
         for (Start ancestor : sources) {
             if (ancestor.invocation == null) { continue; }
             if (invocation == null) { invocation = ancestor.invocation; }
@@ -290,7 +350,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         // ArrayDeque cannot store null; a state without sources represents the empty scope.
         stack.push(previous == null ? new State(null, null, Activity.NORMAL) : previous);
         current.set(new State(previous == null ? null : previous.token, start,
-                previous == null ? Activity.NORMAL : previous.activity));
+                previous == null ? Activity.NORMAL : previous.activity, previous != null && previous.conflict));
     }
 
     @Override
@@ -381,7 +441,9 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     private record Key(String test, String caller, String callee, String contract, String method) { }
-    private record State(String token, Start ancestor, Activity activity) { }
+    private record State(String token, Start ancestor, Activity activity, boolean conflict) {
+        State(String token, Start ancestor, Activity activity) { this(token, ancestor, activity, false); }
+    }
     private record Start(Invocation invocation, int ordinal, String caller, String callee,
                          List<Start> ancestors, boolean excluded, boolean gap) {
         List<Start> chain() {

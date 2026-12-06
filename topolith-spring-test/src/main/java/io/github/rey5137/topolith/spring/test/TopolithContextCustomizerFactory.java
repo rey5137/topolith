@@ -14,10 +14,15 @@ import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import org.springframework.aot.AotDetector;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextRefreshedEvent;
@@ -146,6 +151,20 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
         }
     }
 
+    /** Bean post-processors start only at runtime, after AOT generation has finished. */
+    static final class RecordingBootstrap implements BeanPostProcessor, ApplicationContextAware, PriorityOrdered {
+        @Override
+        public int getOrder() { return HIGHEST_PRECEDENCE; }
+
+        @Override
+        public void setApplicationContext(ApplicationContext application) {
+            var context = (ConfigurableApplicationContext) application;
+            ModuleCallRecorder.install(context);
+            context.getBeanFactory().addBeanPostProcessor(
+                    context.getBean(ModuleCallRecorder.class.getName(), ModuleCallRecorder.class));
+        }
+    }
+
     /** An empty selection covers every internal module. */
     private record Customizer(Map<String, Mode> modes, Set<String> byValue) implements ContextCustomizer {
         @Override
@@ -163,7 +182,10 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
                                         + " and the JUnit Platform launcher",
                                 "Add the recording infrastructure before enabling topolith.test.record-calls."));
                     }
-                    ModuleCallRecorder.install(context);
+                    if (!AotDetector.useGeneratedArtifacts()) {
+                        ((DefaultListableBeanFactory) factory).registerBeanDefinition(
+                                RecordingBootstrap.class.getName(), new RootBeanDefinition(RecordingBootstrap.class));
+                    }
                 }
             });
             ByValue.install(context, byValue);

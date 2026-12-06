@@ -30,6 +30,25 @@ class ModuleCallRecordingLifecycleTest {
     ModuleCallRecordingLifecycleTest() { registry.observationConfig().observationHandler(recorder); }
 
     @Test
+    void ac_test_40_transport_tokens_expire_when_session_closes() {
+        String token;
+        io.micrometer.context.ContextSnapshot.Scope pending;
+        try (var session = RecordingSession.open()) {
+            var recording = recorder.recording(environment());
+            recording.testClass("example.Transport");
+            try (var fixture = recorder.identify(ModuleCallRecorder.Activity.CLASS_FIXTURE)) {
+                token = recorder.httpToken();
+            }
+            pending = recorder.restoreHttpToken(token);
+            call();
+            assertEquals(1, recorder.contextAudit().fixture());
+        }
+        // The first request still owns its restored scope; a new lookup must fail after close.
+        try (pending; var ignored = recorder.restoreHttpToken(token)) { call(); }
+        assertEquals("invalid-token", recorder.contextAudit().reasons().getLast().reason().code());
+    }
+
+    @Test
     void ac_test_49_zero_calls_publish_ordered_v2_header_and_audit_with_provenance() throws Exception {
         Path directory;
         try (var session = RecordingSession.open()) {

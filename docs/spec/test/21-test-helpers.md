@@ -283,17 +283,36 @@ owner, and labels attribution `exclusive-context` rather than `causal`. Late cal
 External inputs must be isolated by the test. Ownership of opaque context activity neither proves causality nor
 invents a root or parent. Independent owned contexts may run concurrently.
 
-**Propagation (D-235).** A private context registry/snapshot factory captures only recorder identity and immutable
-ancestry, never the global accessor registry, transaction, security, tenant or MDC state. Restore within bounded
-execution scopes and clear them on completion, error and cancellation. Do not enable global automatic propagation
-or change production observation parents, results, exceptions, delivery, rollback or transaction suspension (INV-6).
+**Propagation (D-235, D-236).** A private context registry/snapshot factory captures only recorder identity and
+immutable ancestry, never the global accessor registry, transaction, security, tenant or MDC state. Restore within
+bounded execution scopes and clear them on completion, error and cancellation. Do not enable global automatic
+propagation or change production observation parents, results, exceptions, delivery, rollback or transaction suspension
+(INV-6).
 
-- Managed `TestRestTemplate`, `WebTestClient` and `MockMvc` capture identity per request, not at cached-client
-  construction. Send `X-Topolith-Test-Recording` only to the test host; MockMvc may use a request attribute. The
-  test-server filter validates context-bound short-lived opaque tokens, consumes the header before application
+- Managed `TestRestTemplate`, `RestTestClient`, `WebTestClient` and `MockMvc` capture identity per request,
+  not at cached-client construction. Send `X-Topolith-Test-Recording` only to the test host initially; MockMvc may
+  use a request attribute.
+  The test-server filter validates context-bound short-lived opaque tokens, consumes the header before application
   handling, supports asynchronous servlet dispatch and clears scope on completion/error. Topolith's own outbound
   clients strip it and never forward it, including redirects to another destination. Unmanaged clients require an
-  explicit adapter. The header contains no credentials, payload, trace id or parent link.
+  explicit `@Incubating TopolithRecordingHttpClients` adapter: `restTemplate(context, testHost, client, redirectGuard)`,
+  `restClient(context, testHost, builder, redirectGuard)` and `webClient(context, testHost, builder, redirectGuard)`.
+  `testHost` is the test server's origin URI; `redirectGuard` opts in for that client alongside the global setting.
+  With recording off they return the same client/builder unchanged. Class-fixture requests carry their identified
+  activity; absent tokens preserve the thread's existing recorder state. Tokens for finished invocations resolve as
+  `late` and are released only after client exchanges or session close. The header contains no credentials,
+  payload, trace id or parent link. An opt-in redirect guard per client or globally via
+  `topolith.test.record-calls.redirect-guard=true` retains the client's redirect policy, TLS and timeouts while
+  ensuring only the test host receives the header through redirects. Apache HttpClient 5 and Reactor Netty use
+  native execution/redirect hooks on the existing clients, behind class-presence guards; no transport is rebuilt
+  from scratch. JDK and Simple retain their settings; Simple never follows a change of scheme. The default is `false`;
+  invalid values fail setup TL0084. Unguarded clients retain their transports, which may forward the header, and produce
+  one WARN per test
+  context naming the clients and how to opt in, repeated only when new unguarded clients appear. HTTPS retains the
+  client's TLS transport and warns that the guard is skipped. Unsupported transports (including Jetty and custom
+  factories/connectors) work unchanged, skip the guard and are named in the WARN, never TL0084. Native derived
+  `TestRestTemplate` clients inherit recording from their builder. Mock-bound clients are exempt; no warning is logged
+  when all network clients are guarded.
 - Decorate supported Spring executors at submission, composing existing decorators, including the executor actually
   selected by `@Async`. A privately constructed `AsyncConfigurer` executor needs the explicit adapter. Offer captured
   task/function wrappers or an explicit executor for `CompletableFuture`; raw common-pool work is still captured and
@@ -475,10 +494,16 @@ mistaken for current evidence. Legacy v1 coverage is unknown (R-REP-03).
 - AC-TEST-39 (M13.2, amended M13.5): I/O failure names the file, fails the test and leaves no successful partial run
   or temporary write. Interrupted output is incomplete; abandoned temporaries are cleaned only after their owner
   stops. Concurrent class writers coordinate or fail, never overwrite, and reruns cannot ingest stale files.
-- AC-TEST-40 (M13.6): RANDOM_PORT requests through each managed client and the unmanaged-client adapter record the
+- AC-TEST-40 (M13.6): RANDOM_PORT requests through managed `TestRestTemplate`, `RestTestClient`, `WebTestClient`,
+  `MockMvc` and the unmanaged-client adapter record the
   exact originating invocation, including simultaneous requests, cached clients and async servlet dispatch.
-  Missing/invalid/conflicting tokens retain audited starts and fail as specified. Only the test host receives the
-  header; application handlers and Topolith outbound clients never receive/forward it, including redirects.
+  Missing/invalid/conflicting tokens retain audited starts and fail as specified. With the redirect guard, a cross-host
+  redirect never carries the header on JDK, Simple, Apache HttpClient 5 and Reactor Netty; the client's TLS, redirect
+  policy and timeouts are preserved. Simple never follows a change of scheme. Unsupported transports work unchanged
+  and are named in the WARN, never TL0084. Native derived templates inherit recording. HTTPS retains the
+  client's TLS transport, skips the guard and warns. Without the guard, WARNs name each unguarded client,
+  including clients added later.
+  Application handlers and Topolith outbound clients never receive/forward the header, including redirects.
 - AC-TEST-41 (M13.7): `@Async`, executor `execute`/`submit` and wrapped CompletableFuture work capture at submission,
   preserve ownership/ancestry and a root's eleven descendant starts after its parent stops. Existing decorators run;
   private executors use the explicit adapter. Raw common-pool starts are retained as gaps and fail verification.

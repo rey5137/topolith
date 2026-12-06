@@ -32,6 +32,7 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             "org.springframework.test.web.reactive.server.WebTestClient",
             "jakarta.servlet.Filter",
             "org.springframework.web.servlet.DispatcherServlet",
+            "org.springframework.test.web.servlet.setup.ConfigurableMockMvcBuilder",
             "org.springframework.boot.web.servlet.FilterRegistrationBean",
             "org.apache.hc.client5.http.classic.HttpClient",
             "reactor.netty.http.client.HttpClient",

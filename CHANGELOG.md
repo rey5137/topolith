@@ -6,8 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-- Added an opt-in test call recorder for internal observations and recorded chatty-call, bounce-back and measured-volume
-  evidence in extraction reports.
+- Added opt-in test call recording with explicit attribution, v2 run files and audits, Maven prepare/finalize goals,
+  HTTP, async and reactive adapters, and coverage output in extraction reports. TL0084 reports incomplete or
+  unresolved recording coverage; reports include chatty-call, bounce-back and measured-volume evidence.
 
 - Added `topolith-tooling` with the incubating extraction report API and Markdown and JSON writers, plus the
   `topolith:report` Maven goal. Reports identify extraction blockers, costs and informational findings; TL0081 and

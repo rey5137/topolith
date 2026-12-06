@@ -142,4 +142,5 @@ should not route `/*/.topolith/**`. An events-only listener also checks its publ
 TL0083 fails the report for unreadable classes or migrations with `fail-on=blocker`. An unreadable or malformed
 recorded file fails under either fail-on setting; fix the named `target/topolith/calls/*.jsonl` file or rerun its tests
 to regenerate it. The existing class/migration fix is to repair the migration or compile with a Java release the
-analyzer reads.
+analyzer reads. TL0084 fails under either setting when a requested recording run is missing, unresolved,
+unfinalized or incomplete; inspect its audit and rerun the recording build after correcting its setup.

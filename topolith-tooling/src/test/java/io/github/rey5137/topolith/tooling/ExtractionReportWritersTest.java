@@ -15,6 +15,37 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ExtractionReportWritersTest {
     @Test
+    void ac_rep_34_recording_details_match_across_formats() {
+        var context = Map.<String, Object>of("id", "ctx", "policy", "exclusive-context",
+                "capabilities", Map.of("http", true));
+        var reason = Map.<String, Object>of("category", "fixture", "code", "class-fixture", "count", 2);
+        var audit = Map.<String, Object>of("fixture", 2, "reasons", List.of(reason));
+        var recording = new ExtractionReport.Recording(2, "run", "verified", "launcher-session", "complete",
+                "exclusive-context", List.of(context), audit);
+        var report = new ExtractionReport("payment", new ExtractionReport.InputsSummary(0, 0, 0, 0, 0, 0,
+                List.of(), 1, 1), List.of(), recording);
+        String markdown = ReportWriters.markdown(report);
+        var json = parseJson(ReportWriters.json(report));
+        var recorded = (Map<?, ?>) json.get("recording");
+        assertEquals("verified", recorded.get("coverage"));
+        assertEquals("complete", recorded.get("status"));
+        assertEquals("exclusive-context", recorded.get("policy"));
+        assertEquals(List.of(context), recorded.get("contexts"));
+        assertEquals(audit, recorded.get("audit"));
+        for (String value : List.of("verified", "complete", "exclusive\\-context", "launcher\\-session",
+                "contexts[0].capabilities.http", "audit.fixture", "class\\-fixture")) {
+            assertTrue(markdown.contains(value), value);
+        }
+        assertTrue(markdown.contains("independent execution inventory"));
+        assertTrue(markdown.contains("not causal attribution"));
+        var legacy = new ExtractionReport("payment", report.inputs(), List.of(),
+                new ExtractionReport.Recording(1, null, "unknown", "unknown", "unknown", "unknown",
+                        List.of(), null));
+        assertTrue(ReportWriters.markdown(legacy).contains("| coverage | unknown |"));
+        assertEquals("unknown", ((Map<?, ?>) parseJson(ReportWriters.json(legacy)).get("recording")).get("coverage"));
+    }
+
+    @Test
     void ac_rep_02_markdown_and_json_have_equivalent_content_and_stable_order() {
         for (List<Finding> findings : List.of(List.<Finding>of(), List.of(
                 new Finding(Kind.SHARED_TABLE, Severity.INFO, Map.of(), List.of(), List.of(), "info", "inspect"),
@@ -30,6 +61,7 @@ class ExtractionReportWritersTest {
             String markdown = ReportWriters.markdown(report);
             Map<String, Object> parsedJson = parseJson(json);
             Map<String, Object> parsedMarkdown = parseMarkdown(markdown);
+            parsedJson.remove("recording");
             assertEquals(Map.of("report-version", 1, "module-id", "payment",
                     "inputs", Map.of("modules", 2, "apis", 3, "baselines", 4, "migrations", 5,
                             "classes", 6, "skipped-classes", 1,
@@ -57,6 +89,7 @@ class ExtractionReportWritersTest {
         assertEquals(value, json.get("module-id"));
         assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
                 json.get("findings"));
+        json.remove("recording");
         assertEquals(json, parseMarkdown(ReportWriters.markdown(report)));
         assertTrue(ReportWriters.json(report).contains("\\u0000\\u001f"));
         assertTrue(ReportWriters.markdown(report).contains("&amp;&lt;&gt;"));
@@ -159,7 +192,8 @@ class ExtractionReportWritersTest {
         ExtractionReport equal = new ExtractionReport("order", report.inputs(), List.of());
         assertEquals(equal, report);
         assertEquals(equal.hashCode(), report.hashCode());
-        assertEquals(java.util.Objects.hash(report.moduleId(), report.inputs(), report.findings(), limits),
+        assertEquals(java.util.Objects.hash(report.moduleId(), report.inputs(), report.findings(),
+                report.recording(), limits),
                 report.hashCode());
         assertEquals(1, parseJson(ReportWriters.json(report)).get("report-version"));
     }
@@ -174,7 +208,6 @@ class ExtractionReportWritersTest {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> inputs = new LinkedHashMap<>();
         List<String> unreadable = new ArrayList<>();
-        inputs.put("unreadable", unreadable);
         List<Map<String, Object>> findings = new ArrayList<>();
         Map<String, Object> finding = null;
         for (String line : text.split("\n")) {
@@ -186,6 +219,7 @@ class ExtractionReportWritersTest {
                     + "|recorded-files|recorded-tests) \\| [0-9]+ \\|")) {
                 String[] cells = line.split("\\|");
                 inputs.put(cells[1].strip(), Integer.parseInt(cells[2].strip()));
+                if (cells[1].strip().equals("skipped-classes")) inputs.put("unreadable", unreadable);
             } else if (line.startsWith("| unreadable | ")) {
                 unreadable.add(decodeMarkdown(line.substring(15, line.length() - 2)));
             } else if (line.startsWith("#### ")) {
@@ -312,6 +346,15 @@ class ExtractionReportWritersTest {
                 }
                 offset++;
                 result = string.toString();
+            } else if (token == 'n') {
+                assertEquals("ull", text.substring(offset, offset + 3));
+                offset += 3;
+                result = null;
+            } else if (token == 't' || token == 'f') {
+                String rest = token == 't' ? "rue" : "alse";
+                assertEquals(rest, text.substring(offset, offset + rest.length()));
+                offset += rest.length();
+                result = token == 't';
             } else {
                 assertTrue(Character.isDigit(token));
                 int start = offset - 1;

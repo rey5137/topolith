@@ -51,6 +51,7 @@ final class RecordingServletFilter implements Filter {
         registration.setAsyncSupported(true);
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         beans.registerSingleton(RecordingServletFilter.class.getName(), registration);
+        recorder.capability("http-servlet");
     }
 
     @Override

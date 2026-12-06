@@ -32,6 +32,58 @@ class ModuleCallRecordingActivationTest {
     }
 
     @Test
+    void ac_rep_34_servlet_and_test_rest_template_capabilities_are_available() {
+        runner().withPropertyValues("topolith.test.record-calls=true")
+                .withBean(ObservationRegistry.class, ObservationRegistry::create).run(context -> {
+                    assertNull(context.getStartupFailure());
+                    var capabilities = context.getBean(ModuleCallRecorder.class).capabilities();
+                    assertTrue(capabilities.get("http-servlet"));
+                    assertTrue(capabilities.get("test-rest-template"));
+                });
+    }
+
+    @Test
+    void ac_rep_34_missing_reactive_stack_is_unavailable() throws Exception {
+        try (var loader = new FilteredClassLoader("org.springframework.web.reactive")) {
+            runner().withClassLoader(loader).withPropertyValues("topolith.test.record-calls=true")
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create).run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertFalse(context.getBean(ModuleCallRecorder.class).capabilities().get("http-reactive"));
+                    });
+        }
+    }
+
+    @Test
+    void ac_rep_34_published_audits_retain_servlet_capabilities() throws Exception {
+        Path[] runDirectory = new Path[1];
+        try (var loader = new FilteredClassLoader("org.springframework.web.reactive");
+                var session = RecordingSession.open()) {
+            runner().withClassLoader(loader).withPropertyValues("topolith.test.record-calls=true",
+                            "topolith.test.record-calls.directory=" + directory)
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create).run(context -> {
+                        assertNull(context.getStartupFailure());
+                        var recorder = context.getBean(ModuleCallRecorder.class);
+                        var recording = recorder.recording(context.getEnvironment());
+                        runDirectory[0] = recording.directory;
+                        var test = recording.testClass("example.Servlet");
+                        recorder.begin(test, "request");
+                        recorder.end();
+                        recording.verify(test);
+                    });
+        }
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var lines = Files.readAllLines(runDirectory[0].resolve("example.Servlet.jsonl"));
+        var audit = json.readTree(lines.getLast()).path("capabilities");
+        var manifest = json.readTree(Files.readString(runDirectory[0].resolve("manifest.json")));
+        var capabilities = manifest.path("contexts").get(0).path("capabilities");
+        for (var value : List.of(audit, capabilities)) {
+            assertTrue(value.path("http-servlet").asBoolean());
+            assertTrue(value.path("test-rest-template").asBoolean());
+            assertFalse(value.path("http-reactive").asBoolean());
+        }
+    }
+
+    @Test
     void ac_test_40_aot_generation_defers_recording_until_runtime() {
         try (var context = new org.springframework.context.support.GenericApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(

@@ -21,6 +21,10 @@ public final class ReportWriters {
         row(out, "recorded-files", Integer.toString(inputs.recordedFiles()));
         row(out, "recorded-tests", Integer.toString(inputs.recordedTests()));
         for (String name : inputs.unreadable()) row(out, "unreadable", name);
+        if (!"not-requested".equals(report.recording().coverage())) {
+            out.append("\n## Recording\n\n| Field | Value |\n| --- | --- |\n");
+            flatten(out, "", recording(report));
+        }
         out.append("\n## Findings\n\n");
         if (report.findings().isEmpty()) out.append("No findings.\n");
         ExtractionReport.Severity severity = null;
@@ -95,8 +99,59 @@ public final class ReportWriters {
             out.append(", \"message\": ").append(jsonString(finding.message()));
             out.append(", \"fix\": ").append(jsonString(finding.fix())).append('}');
         }
-        return out.append("],\n  \"not-visible\": ").append(jsonStrings(report.notVisible()))
-                .append("\n}\n").toString();
+        out.append("],\n  \"not-visible\": ").append(jsonStrings(report.notVisible()));
+        if (!"not-requested".equals(report.recording().coverage())) {
+            out.append(",\n  \"recording\": ").append(jsonValue(recording(report)));
+        }
+        return out.append("\n}\n").toString();
+    }
+
+    private static java.util.Map<String, Object> recording(ExtractionReport report) {
+        var source = report.recording();
+        var values = new java.util.LinkedHashMap<String, Object>();
+        values.put("format-version", source.formatVersion());
+        values.put("run-id", source.runId());
+        values.put("coverage", source.coverage());
+        values.put("coverage-scope", source.coverageScope());
+        values.put("status", source.status());
+        values.put("policy", source.policy());
+        values.put("contexts", source.contexts());
+        values.put("audit", source.audit());
+        return values;
+    }
+
+    private static void flatten(StringBuilder out, String prefix, Object value) {
+        if (value instanceof java.util.Map<?, ?> map) {
+            for (var entry : ordered(map)) {
+                flatten(out, prefix.isEmpty() ? entry.getKey().toString() : prefix + "." + entry.getKey(),
+                        entry.getValue());
+            }
+        } else if (value instanceof java.util.List<?> list) {
+            if (list.isEmpty()) row(out, prefix, "[]");
+            for (int i = 0; i < list.size(); i++) flatten(out, prefix + "[" + i + "]", list.get(i));
+        } else {
+            row(out, prefix, value == null ? "unknown" : value.toString());
+        }
+    }
+
+    private static String jsonValue(Object value) {
+        if (value == null) return "null";
+        if (value instanceof String text) return jsonString(text);
+        if (value instanceof java.util.Map<?, ?> map) {
+            return ordered(map).stream().map(entry -> jsonString(entry.getKey().toString()) + ": "
+                    + jsonValue(entry.getValue())).collect(java.util.stream.Collectors.joining(", ", "{", "}"));
+        }
+        if (value instanceof java.util.List<?> list) {
+            return list.stream().map(ReportWriters::jsonValue)
+                    .collect(java.util.stream.Collectors.joining(", ", "[", "]"));
+        }
+        return value.toString();
+    }
+
+    private static java.util.List<? extends java.util.Map.Entry<?, ?>> ordered(java.util.Map<?, ?> map) {
+        if (map instanceof java.util.LinkedHashMap<?, ?>) return java.util.List.copyOf(map.entrySet());
+        return map.entrySet().stream().sorted(java.util.Comparator.comparing(entry -> entry.getKey().toString()))
+                .toList();
     }
 
     private static String jsonStrings(java.util.List<String> values) {

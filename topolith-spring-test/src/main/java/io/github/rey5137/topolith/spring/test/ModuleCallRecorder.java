@@ -106,6 +106,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
             throw unavailable("Invalid recording redirect-guard: expected true or false");
         }
         beans.registerSingleton(ModuleCallRecorder.class.getName(), recorder);
+        recorder.capability("spring-executor");
+        recorder.capability("completable-future");
         ClassLoader loader = context.getClassLoader();
         if (ClassUtils.isPresent("jakarta.servlet.Filter", loader)
                 && ClassUtils.isPresent("org.springframework.boot.web.servlet.FilterRegistrationBean", loader)) {

@@ -57,6 +57,7 @@ nav:
       - How it fits together: architecture.md
   - Concepts:
       - Modes: modes.md
+      - Topology as configuration: topology.md
       - External mode: external-mode.md
       - Semantic parity: parity.md
       - Gateway audiences: audiences.md

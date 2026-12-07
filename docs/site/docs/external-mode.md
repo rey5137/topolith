@@ -36,26 +36,18 @@ property source must preserve case (environment variables do not).
 
 ## Choosing the endpoint
 
-Set exactly one of `remote.url` (a fixed endpoint) or `remote.service-id` (discovery), never both:
+The hybrid host's [topology file](topology.md) uses `service` to resolve the payment service's address:
 
-<!-- snippet: samples/hosts/hybrid/src/main/resources/application.yml#hybrid-modes -->
+<!-- snippet: samples/topology.yml#hybrid-modes -->
 ```yaml
-topolith:
+hybrid:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: external
-      remote:
-        # payment-service's port (8081); HybridPaymentTest overrides it with the container's mapped port
-        url: http://localhost:8081
-        connect-timeout: 2s
-        read-timeout: 5s
+    user: {mode: internal, expose: true}
+    payment: {mode: external, service: payment-service}
 ```
 
-The `connect-timeout` and `read-timeout` values shown are the defaults.
+Set exactly one of `remote.url` (a fixed endpoint) or `remote.service-id` (discovery) in host configuration
+when configuring an external module directly.
 
 - `remote.url` is combined with the provider's fixed `/<id>` prefix and becomes the group's base URL.
 - `remote.service-id` resolves `lb://<service-id>/<id>` through Spring Cloud LoadBalancer and any `DiscoveryClient`.
@@ -70,6 +62,18 @@ Every group has timeouts, with defaults of 2 seconds to connect and 5 seconds to
 `remote.connect-timeout` and `remote.read-timeout`. Boot's `spring.http.serviceclient.<id>.*` and
 `spring.http.clients.*` timeouts also replace the defaults, but setting both a Topolith and a Boot timeout for the same
 group to different values fails with `TL0003`. See the [configuration reference](guide/configuration.md).
+
+The hybrid host keeps its timeouts in application YAML:
+
+<!-- snippet: samples/hosts/hybrid/src/main/resources/application.yml#hybrid-timeouts -->
+```yaml
+topolith:
+  modules:
+    payment:
+      remote:
+        connect-timeout: 2s
+        read-timeout: 5s
+```
 
 ## Errors
 

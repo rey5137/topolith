@@ -9,6 +9,9 @@ Set `topolith.module` to the id of a module whose implementation is on the host 
 when at least one blocker exists. An unknown or absent module fails with `TL0081`; blockers under `blocker` fail with
 `TL0082` after the files are written.
 
+Set `topolith.target` to use a deployable from the [topology file](../topology.md#report-on-a-target-deployable)
+for the moved module's peer placement. The target must list the moved module as internal (`TL0088`).
+
 Run the goal on the host project only: from a multi-module checkout pass `-pl <host>` (with `-am` if its modules are not
 installed) or `-f <host>/pom.xml`. The goal skips `pom` packaging with an info message. It reads the host's compiled
 classes, so run `compile` first (`./mvnw compile topolith:report ...`); a missing `target/classes` fails with a hint to

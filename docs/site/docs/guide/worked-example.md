@@ -248,19 +248,15 @@ adds the module JARs it runs, and sets one mode per module.
 
 The monolith depends on `user-module` and `payment-module`, and sets both internal:
 
-<!-- snippet: samples/hosts/monolith/src/main/resources/application.yml#monolith-modes -->
+<!-- snippet: samples/topology.yml#monolith-modes -->
 ```yaml
-topolith:
+monolith:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: internal
+    user: {mode: internal, expose: true}
+    payment: internal
 ```
 
-`user.expose.enabled` publishes `/user/**` to outside clients. Payment is not exposed, so in the monolith
+`expose: true` publishes `/user/**` to outside clients. Payment is not exposed, so in the monolith
 `POST /payment/charges` answers 404, and only `user` can reach payment.
 
 ### Hybrid: user here, payment in its own service
@@ -286,39 +282,28 @@ The hybrid host puts `payment-api` on its classpath, but not `payment-module`:
 </dependency>
 ```
 
-It marks payment external and gives its address:
+It marks payment external and takes its address from the `payment-service` deployable:
 
-<!-- snippet: samples/hosts/hybrid/src/main/resources/application.yml#hybrid-modes -->
+<!-- snippet: samples/topology.yml#hybrid-modes -->
 ```yaml
-topolith:
+hybrid:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: external
-      remote:
-        # payment-service's port (8081); HybridPaymentTest overrides it with the container's mapped port
-        url: http://localhost:8081
-        connect-timeout: 2s
-        read-timeout: 5s
+    user: {mode: internal, expose: true}
+    payment: {mode: external, service: payment-service}
 ```
 
 On the other side, `payment-service` runs the payment module alone and exposes its routes:
 
-<!-- snippet: samples/payment/payment-service/src/main/resources/config/payment-service/application.yml#payment-service-modes -->
+<!-- snippet: samples/topology.yml#payment-service-modes -->
 ```yaml
-topolith:
-  standalone: payment
+payment-service:
+  url: http://localhost:8081
   modules:
-    payment:
-      expose:
-        enabled: true
+    payment: {mode: internal, expose: true}
 ```
 
-`topolith.standalone: payment` makes payment the internal module by default, so a standalone service does not list
-every other module. `user-service` is the mirror image: `user` runs here, and payment is external:
+`payment-service` also declares `topolith.standalone: payment` in its application YAML. `user-service` declares
+its placement directly in application YAML. It runs `user` locally and calls payment over HTTP:
 
 <!-- snippet: samples/user/user-service/src/main/resources/config/user-service/application.yml#user-service-modes -->
 ```yaml
@@ -340,14 +325,12 @@ To find payment through Consul instead of a fixed URL, see [External mode](../ex
 
 ### Payment host: user switched off
 
-<!-- snippet: samples/hosts/payment-host/src/main/resources/application.yml#payment-host-modes -->
+<!-- snippet: samples/topology.yml#payment-host-modes -->
 ```yaml
-topolith:
+payment-host:
   modules:
-    payment:
-      mode: internal
-    user:
-      mode: none
+    payment: internal
+    user: none
 ```
 
 `user-module` is still on this host's classpath, but `none` leaves no trace of it: no beans, no `/user` routes, no

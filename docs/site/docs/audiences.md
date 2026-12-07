@@ -37,11 +37,6 @@ The [gateway sample](samples.md#gateway-host) uses this configuration:
 <!-- snippet: samples/hosts/gateway/src/main/resources/application.yml#gateway-audiences -->
 ```yaml
 topolith:
-  modules:
-    user:
-      mode: loopback
-    payment:
-      mode: internal
   audiences:
     mobile:
       path: /source/mobile

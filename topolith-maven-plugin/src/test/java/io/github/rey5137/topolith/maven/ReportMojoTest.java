@@ -7,7 +7,11 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPathFactory;
 
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.DefaultMavenExecutionResult;
+import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.project.MavenProject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassWriter;
@@ -344,6 +348,118 @@ class ReportMojoTest {
         assertTrue(md.contains("report-version: 1"));
         assertTrue(json.contains("\"report-version\": 1"));
         assertTrue(json.contains("payment"));
+    }
+
+    @Test
+    void ac_topo_19_uses_target_and_shared_file_parameters() throws Exception {
+        try (var stream = ReportMojo.class.getResourceAsStream("/META-INF/maven/plugin.xml")) {
+            var factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            var descriptor = factory.newDocumentBuilder().parse(stream);
+            var xpath = XPathFactory.newInstance().newXPath();
+            var config = "/plugin/mojos/mojo[goal='report']/configuration/";
+            assertEquals("${topolith.target}", xpath.evaluate(config + "target", descriptor));
+            assertEquals("${topolith.topology.file}", xpath.evaluate(config + "topologyFile", descriptor));
+        }
+        var root = new MavenProject();
+        root.setFile(temp.resolve("pom.xml").toFile());
+        var host = new MavenProject();
+        host.setFile(temp.resolve("host/pom.xml").toFile());
+        var mojo = fixture(true);
+        mojo.session = new MavenSession(null, null, new DefaultMavenExecutionRequest(),
+                new DefaultMavenExecutionResult());
+        mojo.session.setProjects(List.of(root, host));
+        mojo.session.setCurrentProject(host);
+        Files.writeString(temp.resolve("topology.yml"), """
+                version: 1
+                deployables:
+                  together:
+                    modules: {payment: {mode: internal}, user: {mode: internal}}
+                """);
+        Path json = temp.resolve("target/topolith/report/payment.json");
+        Path markdown = temp.resolve("target/topolith/report/payment.md");
+        mojo.execute();
+        String defaultJson = Files.readString(json);
+        String defaultMarkdown = Files.readString(markdown);
+        assertTrue(defaultJson.contains("FROZEN_NON_API_REFERENCE"), defaultJson);
+        mojo.target = "together";
+        mojo.execute();
+        assertFalse(Files.readString(json).contains("FROZEN_NON_API_REFERENCE"));
+        mojo.topologyFile = temp.resolve("override.yml").toFile();
+        Files.writeString(mojo.topologyFile.toPath(), """
+                version: 1
+                deployables:
+                  together:
+                    modules: {payment: {mode: internal}}
+                """);
+        mojo.execute();
+        assertEquals(defaultJson, Files.readString(json));
+        assertEquals(defaultMarkdown, Files.readString(markdown));
+        mojo.target = null;
+        mojo.topologyFile = temp.resolve("absent.yml").toFile();
+        mojo.execute();
+        assertEquals(defaultJson, Files.readString(json));
+        assertEquals(defaultMarkdown, Files.readString(markdown));
+    }
+
+    @Test
+    void ac_topo_19_target_must_run_the_selected_module_internally() throws Exception {
+        var mojo = fixture(false);
+        mojo.topologyFile = temp.resolve("topology.yml").toFile();
+        Files.writeString(mojo.topologyFile.toPath(), """
+                version: 1
+                deployables:
+                  absent: {modules: {}}
+                  inactive: {modules: {payment: {mode: none}}}
+                """);
+        for (String target : List.of("absent", "inactive")) {
+            mojo.target = target;
+            String failure = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+            assertTrue(failure.contains("TL0088"), failure);
+            assertTrue(failure.contains("report target '" + target + "'"), failure);
+            assertTrue(failure.contains("set its mode to internal"), failure);
+        }
+        mojo.target = "unknown";
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("TL0085"));
+    }
+
+    @Test
+    void ac_topo_19_unknown_target_does_not_persist_its_absolute_path() throws Exception {
+        var mojo = fixture(false);
+        recordingWithTarget(mojo);
+        mojo.target = "unknown";
+        String failure = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(failure.contains("TL0085"), failure);
+        for (String extension : List.of("json", "md")) {
+            String report = Files.readString(temp.resolve("target/topolith/report/payment." + extension));
+            assertTrue(report.contains("TL0085"), report);
+            assertTrue(report.contains("selected deployable 'unknown' is absent"), report);
+            assertFalse(report.contains(temp.toString()), report);
+        }
+    }
+
+    @Test
+    void ac_topo_19_incomplete_recording_keeps_the_target_peer_placement() throws Exception {
+        var mojo = fixture(true);
+        recordingWithTarget(mojo);
+        mojo.failOn = "blocker";
+        String failure = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(failure.contains("TL0084"), failure);
+        assertFalse(failure.contains("TL0082"), failure);
+        String report = Files.readString(temp.resolve("target/topolith/report/payment.json"));
+        assertFalse(report.contains("FROZEN_NON_API_REFERENCE"), report);
+    }
+
+    private void recordingWithTarget(ReportMojo mojo) throws Exception {
+        mojo.recordedFormat = "v2";
+        mojo.recordingRunId = "run";
+        mojo.target = "together";
+        mojo.topologyFile = temp.resolve("topology.yml").toFile();
+        Files.writeString(mojo.topologyFile.toPath(), """
+                version: 1
+                deployables:
+                  together: {modules: {payment: internal, user: internal}}
+                """);
     }
 
     @Test

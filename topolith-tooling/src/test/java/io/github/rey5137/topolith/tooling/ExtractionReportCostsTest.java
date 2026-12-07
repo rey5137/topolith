@@ -241,6 +241,30 @@ class ExtractionReportCostsTest {
     }
 
     @Test
+    void ac_topo_19_colocated_peers_lose_remote_costs_but_host_calls_still_cross() throws IOException {
+        fixture();
+        Path topology = temp.resolve("topology.yml");
+        Files.writeString(topology, """
+                version: 1
+                deployables:
+                  together:
+                    modules: {order: {mode: internal}, payment: {mode: internal}}
+                  separate:
+                    modules: {order: {mode: internal}, payment: {mode: external, remote: {service-id: payments}}}
+                """);
+        var options = ExtractionReport.Options.defaults();
+        var classPath = List.of(temp.resolve("host"));
+        var colocated = ExtractionReport.analyze(classPath, "order", options.withTarget(topology, "together"));
+        assertEquals(List.of(ROOT + "Host"), kind(colocated, Kind.REMOTE_CALL_SITE).stream()
+                .map(finding -> finding.evidence().get("caller")).toList());
+        assertTrue(kind(colocated, Kind.EVENT_BOUNDARY).isEmpty());
+        assertFalse(kind(colocated, Kind.REQUIRED_PEER).isEmpty());
+        var separated = ExtractionReport.analyze(classPath, "order", options.withTarget(topology, "separate"));
+        assertEquals(4, kind(separated, Kind.REMOTE_CALL_SITE).size());
+        assertEquals(2, kind(separated, Kind.EVENT_BOUNDARY).size());
+    }
+
+    @Test
     void ac_rep_11_method_and_class_transactions_in_both_directions_need_compensation() throws IOException {
         var findings = kind(fixture(), Kind.TRANSACTIONAL_BOUNDARY);
         assertEquals(Set.of(CALLER + "#txSpring", CALLER + "#txJakarta", CALLER + "#txLambda",

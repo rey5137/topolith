@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.ConfigurableEnvironment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,5 +33,15 @@ class PaymentServiceSmokeTest {
     @Test
     void ac_build_08_standalone_service_runs_its_own_module_internal() {
         assertEquals(Mode.INTERNAL, context.getBean(Topology.class).mode("payment"));
+    }
+
+    @Test
+    void ac_topo_20_standalone_service_uses_its_generated_deployable() {
+        ConfigurableEnvironment environment = (ConfigurableEnvironment) context.getEnvironment();
+        var generated = environment.getPropertySources().get("topolithGeneratedTopology");
+        assertNotNull(generated);
+        assertEquals("payment-service", generated.getProperty("topolith.topology.deployable"));
+        assertEquals("internal", generated.getProperty("topolith.modules.payment.mode"));
+        assertEquals("true", generated.getProperty("topolith.modules.payment.expose.enabled"));
     }
 }

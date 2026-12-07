@@ -372,6 +372,33 @@ class RecordedReportTest {
     }
 
     @Test
+    void ac_topo_19_colocated_recorded_calls_do_not_add_remote_volume_chat_or_bounces() throws Exception {
+        String chain = "[{\"chain\":[\"payment\",\"order\",\"payment\"],\"count\":1}]";
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 2, 0, chain));
+        assertEquals(3, read(1).findings().size());
+        var model = ClassPathModel.read(List.of());
+        var colocated = RecordedEvidence.read(directory, "order", 1, model, new CallSiteIndex(model),
+                java.util.Set.of("payment"));
+        assertEquals(1, colocated.tests());
+        assertTrue(colocated.unreadable().isEmpty());
+        assertTrue(colocated.findings().isEmpty());
+    }
+
+    @Test
+    void ac_topo_19_bounce_back_crosses_at_a_colocated_peer() throws Exception {
+        String chain = "[{\"chain\":[\"payment\",\"order\",\"user\",\"order\",\"payment\"],\"count\":1}]";
+        Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 1, 0, chain));
+        var model = ClassPathModel.read(List.of());
+        var recorded = RecordedEvidence.read(directory, "payment", 10, model, new CallSiteIndex(model),
+                java.util.Set.of("order"));
+        assertTrue(recorded.unreadable().isEmpty());
+        assertEquals(List.of(ExtractionReport.Kind.BOUNCE_BACK), recorded.findings().stream()
+                .map(ExtractionReport.Finding::kind).toList());
+        assertEquals("payment -> order -> user -> order -> payment", recorded.findings().getFirst()
+                .evidence().get("chain"));
+    }
+
+    @Test
     void ac_rep_26_unmatched_volume_names_group_and_transaction_count() throws Exception {
         Files.writeString(directory.resolve("Test.jsonl"), row("order", "payment", 2, 0, "[]"));
         var finding = read(10).findings().getFirst();

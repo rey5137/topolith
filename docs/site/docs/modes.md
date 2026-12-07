@@ -2,6 +2,7 @@
 
 Every host declares a mode for every module it knows, in `topolith.modules.<id>.mode`. A module is known when a module
 descriptor or an API descriptor on the classpath carries its id. Values are trimmed and case-insensitive.
+Use [Topology as configuration](topology.md) to generate these properties from a shared `topology.yml` file.
 
 ```mermaid
 stateDiagram-v2
@@ -34,14 +35,10 @@ For a loopback module, `topolith.modules.<id>.loopback.latency` delays responses
 
 A missing or invalid mode fails startup with `TL0001`. The only default is for a standalone `*-service`:
 
-<!-- snippet: samples/payment/payment-service/src/main/resources/config/payment-service/application.yml#payment-service-modes -->
+<!-- snippet: samples/payment/payment-service/src/main/resources/config/payment-service/application.yml#standalone -->
 ```yaml
 topolith:
   standalone: payment
-  modules:
-    payment:
-      expose:
-        enabled: true
 ```
 
 `topolith.standalone=<id>` makes that one module default to `internal`. Setting it while another module with a

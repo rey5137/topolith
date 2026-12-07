@@ -47,14 +47,18 @@ public final class GenerateMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project.packaging}", readonly = true, required = true)
     String packaging = "jar";
 
+    static Path topologyPath(MavenSession session, File override) {
+        return override == null ? session.getTopLevelProject().getBasedir().toPath().resolve("topology.yml")
+                : override.toPath();
+    }
+
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
         if ("pom".equals(packaging)) {
             getLog().info("Skipping topology generation: pom packaging has no classes; run with -pl <host>.");
             return;
         }
-        Path file = topologyFile == null ? session.getTopLevelProject().getBasedir().toPath().resolve("topology.yml")
-                : topologyFile.toPath();
+        Path file = topologyPath(session, topologyFile);
         try {
             Files.deleteIfExists(classesDirectory.toPath().resolve("META-INF/topolith/topology.properties"));
             TopologyFile topology = TopologyFile.read(file);

@@ -1,0 +1,34 @@
+# snippet:start sample-topology
+version: 1
+deployables:
+  # snippet:start monolith-modes
+  monolith:
+    modules:
+      user: {mode: internal, expose: true}
+      payment: internal
+  # snippet:end monolith-modes
+  # snippet:start hybrid-modes
+  hybrid:
+    modules:
+      user: {mode: internal, expose: true}
+      payment: {mode: external, service: payment-service}
+  # snippet:end hybrid-modes
+  # snippet:start payment-host-modes
+  payment-host:
+    modules:
+      payment: internal
+      user: none
+  # snippet:end payment-host-modes
+  # snippet:start gateway-modes
+  gateway:
+    modules:
+      user: loopback
+      payment: internal
+  # snippet:end gateway-modes
+  # snippet:start payment-service-modes
+  payment-service:
+    url: http://localhost:8081
+    modules:
+      payment: {mode: internal, expose: true}
+  # snippet:end payment-service-modes
+# snippet:end sample-topology

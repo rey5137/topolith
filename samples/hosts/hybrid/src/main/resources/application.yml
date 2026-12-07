@@ -21,18 +21,11 @@ spring:
     consul:
       # The fixed URL is the default; the Consul test enables discovery (D-69).
       enabled: false
-# snippet:start hybrid-modes
+# snippet:start hybrid-timeouts
 topolith:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
     payment:
-      mode: external
       remote:
-        # payment-service's port (8081); HybridPaymentTest overrides it with the container's mapped port
-        url: http://localhost:8081
         connect-timeout: 2s
         read-timeout: 5s
-# snippet:end hybrid-modes
+# snippet:end hybrid-timeouts

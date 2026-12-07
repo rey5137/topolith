@@ -3,13 +3,3 @@ spring:
     name: sample-monolith
   datasource:
     url: jdbc:h2:mem:monolith;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
-# snippet:start monolith-modes
-topolith:
-  modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: internal
-# snippet:end monolith-modes

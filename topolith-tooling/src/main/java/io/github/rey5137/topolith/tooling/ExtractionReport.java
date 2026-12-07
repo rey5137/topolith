@@ -5,14 +5,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
@@ -20,6 +23,7 @@ import io.github.rey5137.topolith.tooling.internal.BlockerFindings;
 import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
 import io.github.rey5137.topolith.tooling.internal.CostFindings;
 import io.github.rey5137.topolith.tooling.internal.RecordedEvidence;
+import io.github.rey5137.topolith.tooling.internal.topology.TopologyFile;
 
 /** The build-time extraction analysis entry point (R-REP-01). */
 @Incubating
@@ -157,22 +161,36 @@ public final class ExtractionReport {
      * Analysis switches; later switches are added as components and set through {@code defaults().withX(...)}
      * (D-223).
      */
-    public record Options(Path recordedCalls, int chattyThreshold, Path recordingRoot, String runId) {
+    public record Options(Path recordedCalls, int chattyThreshold, Path recordingRoot, String runId,
+                          Path topologyFile, String target) {
+        public Options(Path recordedCalls, int chattyThreshold, Path recordingRoot, String runId) {
+            this(recordedCalls, chattyThreshold, recordingRoot, runId, null, null);
+        }
         public Options(Path recordedCalls, int chattyThreshold) { this(recordedCalls, chattyThreshold, null, null); }
         public Options() { this(null, 10); }
         public Options {
             if ((recordingRoot == null) != (runId == null) || (recordedCalls != null && runId != null)) {
                 throw new IllegalArgumentException("Select either legacy files or a recording root and run id");
             }
+            if ((topologyFile == null) != (target == null)) {
+                throw new IllegalArgumentException("Select both a topology file and a target deployable");
+            }
             if (chattyThreshold < 0) throw new IllegalArgumentException("chattyThreshold must be non-negative");
         }
         public static Options defaults() { return new Options(); }
-        public Options withRecordedCalls(Path path) { return new Options(path, chattyThreshold, null, null); }
+        public Options withRecordedCalls(Path path) {
+            return new Options(path, chattyThreshold, null, null, topologyFile, target);
+        }
         public Options withRecordingRun(Path root, String id) {
-            return new Options(null, chattyThreshold, Objects.requireNonNull(root), Objects.requireNonNull(id));
+            return new Options(null, chattyThreshold, Objects.requireNonNull(root), Objects.requireNonNull(id),
+                    topologyFile, target);
         }
         public Options withChattyThreshold(int value) {
-            return new Options(recordedCalls, value, recordingRoot, runId);
+            return new Options(recordedCalls, value, recordingRoot, runId, topologyFile, target);
+        }
+        public Options withTarget(Path file, String deployable) {
+            return new Options(recordedCalls, chattyThreshold, recordingRoot, runId,
+                    Objects.requireNonNull(file), Objects.requireNonNull(deployable));
         }
     }
 
@@ -201,6 +219,25 @@ public final class ExtractionReport {
         return 1;
     }
 
+    private static Set<String> colocatedPeers(String moduleId, Options options) {
+        Set<String> peers = new HashSet<>();
+        if (options.target() == null) return peers;
+        TopologyFile topology = TopologyFile.read(options.topologyFile());
+        var modules = topology.deployable(options.target()).modules();
+        var moved = modules.get(moduleId);
+        if (moved == null || moved.mode() != Mode.INTERNAL) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0088,
+                    "Topology file '" + options.topologyFile() + "': report target '" + options.target()
+                            + "' does not run module '" + moduleId + "' internally.",
+                    "Select a deployable that runs '" + moduleId
+                            + "' internally, or set its mode to internal in the target deployable."));
+        }
+        modules.forEach((id, entry) -> {
+            if (!moduleId.equals(id) && entry.mode() == Mode.INTERNAL) peers.add(id);
+        });
+        return peers;
+    }
+
     public static ExtractionReport analyze(List<Path> classPath, String moduleId, Options options) throws IOException {
         Objects.requireNonNull(moduleId, "moduleId");
         Objects.requireNonNull(options, "options");
@@ -219,14 +256,16 @@ public final class ExtractionReport {
                             + (index.skippedClasses() == 0 ? ""
                             : " Compile with a Java release ASM can read, or upgrade Topolith.")));
         }
-        var findings = new ArrayList<>(BlockerFindings.analyze(model, matches.getFirst(), index));
-        findings.addAll(CostFindings.analyze(model, matches.getFirst(), index));
+        Set<String> peers = colocatedPeers(moduleId, options);
+        var findings = new ArrayList<>(BlockerFindings.analyze(model, matches.getFirst(), index, peers));
+        findings.addAll(CostFindings.analyze(model, matches.getFirst(), index, peers));
         var unreadable = new TreeSet<>(index.unreadableClasses());
         unreadable.addAll(model.unreadableMigrations());
         var recorded = options.runId() == null
-                ? RecordedEvidence.read(options.recordedCalls(), moduleId, options.chattyThreshold(), model, index)
+                ? RecordedEvidence.read(options.recordedCalls(), moduleId, options.chattyThreshold(),
+                        model, index, peers)
                 : RecordedEvidence.readRun(options.recordingRoot(), options.runId(), moduleId,
-                        options.chattyThreshold(), model, index);
+                        options.chattyThreshold(), model, index, peers);
         unreadable.addAll(recorded.unreadable());
         findings.addAll(recorded.findings());
         var report = new ExtractionReport(moduleId, new InputsSummary(model.modules().size(), model.apis().size(),

@@ -96,49 +96,34 @@ in addition to JPA and JDBC. A module's own registration takes precedence. MyBat
 
 ## Examples
 
+The host examples use the shared [topology file](../topology.md) to generate their module settings.
+
 ### Monolith Host (`internal` modules)
 
-<!-- snippet: samples/hosts/monolith/src/main/resources/application.yml#monolith-modes -->
+<!-- snippet: samples/topology.yml#monolith-modes -->
 ```yaml
-topolith:
+monolith:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: internal
+    user: {mode: internal, expose: true}
+    payment: internal
 ```
 
 ### Hybrid Host (`internal` and `external` modules)
 
-<!-- snippet: samples/hosts/hybrid/src/main/resources/application.yml#hybrid-modes -->
+<!-- snippet: samples/topology.yml#hybrid-modes -->
 ```yaml
-topolith:
+hybrid:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: external
-      remote:
-        # payment-service's port (8081); HybridPaymentTest overrides it with the container's mapped port
-        url: http://localhost:8081
-        connect-timeout: 2s
-        read-timeout: 5s
+    user: {mode: internal, expose: true}
+    payment: {mode: external, service: payment-service}
 ```
 
 ### Standalone Service (`topolith.standalone`)
 
-<!-- snippet: samples/payment/payment-service/src/main/resources/config/payment-service/application.yml#payment-service-modes -->
+<!-- snippet: samples/payment/payment-service/src/main/resources/config/payment-service/application.yml#standalone -->
 ```yaml
 topolith:
   standalone: payment
-  modules:
-    payment:
-      expose:
-        enabled: true
 ```
 
 ## Audience and gateway properties

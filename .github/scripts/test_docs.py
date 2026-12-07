@@ -19,6 +19,7 @@ RFC = ROOT / 'rfc' / '0001-architecture.md'
 GETTING_STARTED = GUIDE / 'getting-started.md'
 LEGACY_ADOPTION = GUIDE / 'legacy-adoption.md'
 CONFIGURATION = GUIDE / 'configuration.md'
+TOPOLOGY = SITE_DOCS / 'topology.md'
 
 SHELL_LANGS = {'bash', 'sh', 'shell', 'console', 'text', 'mermaid'}
 MARKER_RE = re.compile(r'^<!--\s*snippet:\s*([^#\s]+)#([A-Za-z0-9_.-]+)\s*-->$')
@@ -181,6 +182,8 @@ def is_any_snippet_comment(path_str, line):
 def allowed_sample_path(rel_path):
     if not rel_path.startswith('samples/'):
         return False
+    if rel_path == 'samples/topology.yml':
+        return True
     if rel_path.endswith('/pom.xml'):
         return True
     if rel_path == 'samples/hosts/monolith/src/aot/resources/application.properties':
@@ -292,7 +295,7 @@ class DocsTest(unittest.TestCase):
         for page in pages:
             name = str(page.relative_to(SITE_DOCS))
             snippets = verify_markdown_snippets(page.read_text(), name)
-            if page in (GETTING_STARTED, LEGACY_ADOPTION, CONFIGURATION):
+            if page in (GETTING_STARTED, LEGACY_ADOPTION, CONFIGURATION, TOPOLOGY):
                 self.assertGreater(len(snippets), 0, f'{name} has no verified snippets')
             total += len(snippets)
         self.assertGreaterEqual(total, 5)
@@ -311,14 +314,14 @@ class DocsTest(unittest.TestCase):
 
         with self.assertRaisesRegex(AssertionError, 'missing snippet:start'):
             verify_markdown_snippets(
-                '<!-- snippet: samples/hosts/monolith/src/main/resources/application.yml#no-such-tag -->\n'
+                '<!-- snippet: samples/topology.yml#no-such-tag -->\n'
                 '```yaml\ntopolith: {}\n```\n',
                 'missing-tag.md',
             )
 
         with self.assertRaisesRegex(AssertionError, 'does not match source'):
             verify_markdown_snippets(
-                '<!-- snippet: samples/hosts/monolith/src/main/resources/application.yml#monolith-modes -->\n'
+                '<!-- snippet: samples/topology.yml#monolith-modes -->\n'
                 '```yaml\ntopolith:\n  modules:\n    user:\n      mode: none\n```\n',
                 'mismatch.md',
             )
@@ -357,6 +360,18 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(pages, set(nav_pages), 'pages and nav entries differ')
         for page in ('index.md', 'guide/getting-started.md', 'guide/legacy-adoption.md', 'guide/configuration.md'):
             self.assertIn(page, pages)
+
+    def test_ac_topo_21_topology_guide_and_unreleased_changelog_cover_configuration(self):
+        guide = TOPOLOGY.read_text()
+        for entry in ('samples/topology.yml#sample-topology', 'topolith:generate', 'process-classes', 'TL0090',
+                      'outside overrides', 'defaultProperties', '/actuator/topolith', 'topolith.target',
+                      'TL0085', 'TL0088', 'diagnostics.md#topology-diagnostics'):
+            self.assertIn(entry, guide)
+        for filename in ('samples.md', 'modes.md'):
+            self.assertIn('(topology.md)', (SITE_DOCS / filename).read_text())
+        unreleased = (ROOT / 'CHANGELOG.md').read_text().split('## [Unreleased]', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('topology.yml', unreleased)
+        self.assertIn('topolith:generate', unreleased)
 
     def test_ac_build_16_diagnostics_page_lists_exactly_the_catalog_codes(self):
         catalog_codes = set(TL_CODE_RE.findall(CATALOG.read_text()))

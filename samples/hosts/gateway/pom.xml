@@ -85,6 +85,22 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>io.github.rey5137</groupId>
+                <artifactId>topolith-maven-plugin</artifactId>
+                <version>${project.version}</version>
+                <configuration>
+                    <deployable>gateway</deployable>
+                    <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <executions>

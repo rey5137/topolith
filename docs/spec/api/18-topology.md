@@ -141,7 +141,8 @@ Implements INV-4, D-217, D-241 and D-242.
 - AC-TOPO-18 (M14.4): A generated `none` entry has only its mode key and causes no bean, auto-configuration, entity,
   repository, migration, route, listener or scheduled-task activation, including when its implementation is present.
 - AC-TOPO-19 (M14.5): `topolith:report -Dtopolith.target=<deployable>` reads that deployable from the same topology
-  model and uses its topology for the extraction target described by R-REP-01.
+  model as generation, treats its internal peers as co-located, and requires the moved module to be internal
+  (TL0088). Omitting the target preserves both reports byte for byte (R-REP-01, D-246).
 - AC-TOPO-20 (M14.5): `samples/topology.yml` drives monolith, hybrid, payment-host, gateway and payment-service;
   their application YAML retains the other settings, and sample suites, native CI and the mode matrix pass.
 - AC-TOPO-21 (M14.5): The docs site explains the file, goal, conflicts and overrides, and CHANGELOG records the feature.

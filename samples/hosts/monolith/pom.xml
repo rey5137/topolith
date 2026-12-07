@@ -101,6 +101,24 @@
     </dependencies>
     <build>
         <plugins>
+            <!-- snippet:start topology-generate -->
+            <plugin>
+                <groupId>io.github.rey5137</groupId>
+                <artifactId>topolith-maven-plugin</artifactId>
+                <version>${project.version}</version>
+                <configuration>
+                    <deployable>monolith</deployable>
+                    <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- snippet:end topology-generate -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-dependency-plugin</artifactId>

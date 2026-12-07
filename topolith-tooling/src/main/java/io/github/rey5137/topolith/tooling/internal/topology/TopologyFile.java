@@ -36,23 +36,31 @@ public record TopologyFile(Path file, int version, Map<String, Deployable> deplo
     /** Resolved module settings for resource generation (R-TOPO-01, D-244). */
     public Map<String, String> resolvedProperties(String name) {
         var properties = new LinkedHashMap<String, String>();
+        resolvedModules(name).forEach((id, settings) -> settings.forEach((key, value) ->
+                properties.put("topolith.modules." + id + "." + key, value)));
+        return Collections.unmodifiableMap(properties);
+    }
+
+    Map<String, Map<String, String>> resolvedModules(String name) {
+        var modules = new LinkedHashMap<String, Map<String, String>>();
         for (var entry : deployable(name).modules().entrySet()) {
-            String prefix = "topolith.modules." + entry.getKey() + ".";
+            var settings = new LinkedHashMap<String, String>();
+            modules.put(entry.getKey(), settings);
             Module module = entry.getValue();
-            properties.put(prefix + "mode", module.mode().id());
+            settings.put("mode", module.mode().id());
             if (module.mode() == Mode.NONE) continue;
-            if (module.expose() != null) properties.put(prefix + "expose.enabled", module.expose().toString());
+            if (module.expose() != null) settings.put("expose.enabled", module.expose().toString());
             Remote remote = module.remote();
             if (module.service() != null) {
                 Deployable target = deployables.get(module.service());
                 remote = target.url() != null ? new Remote(target.url(), null) : new Remote(null, target.serviceId());
             }
             if (remote != null) {
-                if (remote.url() != null) properties.put(prefix + "remote.url", remote.url());
-                if (remote.serviceId() != null) properties.put(prefix + "remote.service-id", remote.serviceId());
+                if (remote.url() != null) settings.put("remote.url", remote.url());
+                if (remote.serviceId() != null) settings.put("remote.service-id", remote.serviceId());
             }
         }
-        return Collections.unmodifiableMap(properties);
+        return modules;
     }
 
     void checkServices(Map<String, List<String>> discoveryGroups) {
@@ -88,7 +96,7 @@ public record TopologyFile(Path file, int version, Map<String, Deployable> deplo
         }
     }
 
-    private static boolean serves(Module module) {
+    static boolean serves(Module module) {
         return module != null && module.mode() == Mode.INTERNAL && Boolean.TRUE.equals(module.expose());
     }
 

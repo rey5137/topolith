@@ -198,8 +198,17 @@ class TopologyFileTest {
             assertInvalid(write("version: 1\ndeployables: {host: {modules: {}, port: " + value + "}}"),
                     "host", "port");
         }
-        assertEquals(0, read("version: 1\ndeployables: {host: {modules: {}, port: 0}}")
-                .deployable("host").port());
+    }
+
+    @Test
+    void ac_topo_04_port_must_be_in_range() throws Exception {
+        String topology = "version: 1\ndeployables: {host: {modules: {}, port: %s}}";
+        for (String port : List.of("-1", "0", "65536", "2147483648", "9223372036854775808")) {
+            assertInvalid(write(topology.formatted(port)), "host", "port must be between 1 and 65535");
+        }
+        for (int port : List.of(1, 65535)) {
+            assertEquals(port, read(topology.formatted(port)).deployable("host").port());
+        }
     }
 
     @Test

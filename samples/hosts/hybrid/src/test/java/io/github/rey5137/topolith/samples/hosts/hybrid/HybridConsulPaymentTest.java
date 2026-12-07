@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @AutoConfigureTestRestTemplate
 @Import(PaymentObservations.class)
 class HybridConsulPaymentTest extends AbstractPaymentTest {
-    private static final String SERVICE_ID = "payment-service";
+    static final String SERVICE_ID = "payment-service";
     private static final int PAYMENT_PORT = PaymentServiceContainers.freePort();
 
     private static Network network;

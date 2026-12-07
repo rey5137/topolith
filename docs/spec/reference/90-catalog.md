@@ -103,6 +103,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0089 | Internal module requires a none module (D-243) | failure | M14.3 (AC-TOPO-10) |
 | TL0090 | Packaged configuration conflicts with topology (D-241, D-243, D-248) | failure | M14.4 (AC-TOPO-13) |
 | TL0091 | Generated topology has an unexpected or ambiguous origin (D-247) | failure | M14 gate (AC-TOPO-16) |
+| TL0092 | Invalid deployable name, Service name, selector or shared port (D-251, D-252) | failure | AC-TOPO-25 |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
@@ -114,6 +115,9 @@ TL0090 names the generated key, both values and both origins for a packaged conf
 TL0091 names all origins when any copy comes from a foreign jar or multiple eligible copies exist. Keep one
 generated topology on the host's class path. Missing modes without a generated resource retain startup TL0001
 (R-MODE-01).
+
+TL0092 names the selected deployable, invalid value and naming rule for an opt-in Kubernetes output (R-TOPO-05).
+For a shared Service port mismatch it names the service id and every deployable and its resolved port.
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,

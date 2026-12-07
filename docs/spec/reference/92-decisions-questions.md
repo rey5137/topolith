@@ -256,6 +256,8 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-248 | **Packaged conflict validation timing** | See D-248 below | M14 gate, 2026-12-07; owner |
 | D-249 | **Referenced discovery groups** | Every member serves each referenced module | M14 gate, 2026-12-07; owner |
 | D-250 | **Separate report target** | Four-component options and report version 1 | M14 gate, 2026-12-07; owner |
+| D-251 | **Shared Service selector** | One Service spans deployables sharing an id | M15.1, 2026-12-07; owner |
+| D-252 | **TL0092 for invalid Kubernetes names** | Report the violated rule | M15.1, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -696,6 +698,23 @@ When target selection fails with TL0085 or TL0088, Maven fails and writes both r
 diagnostic and empty findings. The diagnostic omits target values that are not plain deployable names (R-REP-03).
 Recording scope and status come only from a version 2 manifest with the requested run ID. `report-version` stays 1.
 Source: M14 gate, 2026-12-07; owner. R-REP-01, R-REP-03, AC-TOPO-19.
+
+### D-251 — Selected deployable and shared Service selector
+
+Opt-in generation writes a Service and values fragment only for the selected deployable when it exposes an internal
+module. A selection serving no modules loses any stale pair. The Service name is the resolved service id even for
+a deployable with a URL. A unique id selects pods by deployable name. Serving deployables sharing a resolved id
+emit an identical Service and the adopter labels their pods with `app.kubernetes.io/name: <service-id>`.
+With the option on, every member of a shared id must have the same resolved port (explicit or 8080). Mismatches
+fail with TL0092 naming the id and every member and port.
+Source: M15.1, 2026-12-07; owner. R-TOPO-05, AC-TOPO-22, AC-TOPO-23, AC-TOPO-25, D-218, D-249.
+
+### D-252 — Invalid Kubernetes names fail generation
+
+Opt-in generation fails with TL0092 if the selected deployable name fails Kubernetes label-value validation, even
+for a shared id or a deployable serving no modules. An emitted Service name must pass DNS-1035 and its selector
+must pass label-value validation. The diagnostic names the selected deployable, offending value and violated rule.
+Source: M15.1, 2026-12-07; owner. R-TOPO-05, AC-TOPO-25, INV-10.
 
 ### D-225 — Unreadable inputs
 

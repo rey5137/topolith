@@ -38,6 +38,12 @@ public final class GenerateMojo extends AbstractMojo {
     @Parameter(property = "topolith.deployable", defaultValue = "${project.artifactId}", required = true)
     String deployable;
 
+    @Parameter(property = "topolith.kubernetes", defaultValue = "false")
+    boolean kubernetes;
+
+    @Parameter(defaultValue = "${project.build.directory}", readonly = true, required = true)
+    File buildDirectory;
+
     @Parameter(defaultValue = "${project.build.outputDirectory}", readonly = true, required = true)
     File classesDirectory;
 
@@ -73,7 +79,9 @@ public final class GenerateMojo extends AbstractMojo {
             TopologyFile topology = TopologyFile.read(file);
             topology.deployable(deployable);
             var classPath = runtimeClassPath(classes, runtimeClasspathElements, Files.exists(classes));
-            Path output = TopologyGeneration.write(topology, deployable, ClassPathModel.read(classPath), classes);
+            Path topolithDirectory = kubernetes ? buildDirectory.toPath().resolve("topolith") : null;
+            Path output = TopologyGeneration.write(topology, deployable, ClassPathModel.read(classPath), classes,
+                    topolithDirectory);
             getLog().info("Generated topology for '" + deployable + "': " + output);
         } catch (TopolithException failure) {
             throw new MojoFailureException(failure.getMessage(), failure);

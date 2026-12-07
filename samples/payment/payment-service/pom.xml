@@ -74,6 +74,7 @@
                 <version>${project.version}</version>
                 <configuration>
                     <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+                    <kubernetes>true</kubernetes>
                 </configuration>
                 <executions>
                     <execution>

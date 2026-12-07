@@ -15,6 +15,11 @@
     <dependencies>
         <dependency>
             <groupId>io.github.rey5137</groupId>
+            <artifactId>topolith-tooling</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-events</artifactId>
         </dependency>
         <dependency>
@@ -144,6 +149,7 @@
                 <configuration>
                     <deployable>hybrid</deployable>
                     <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+                    <kubernetes>true</kubernetes>
                 </configuration>
                 <executions>
                     <execution>

@@ -109,6 +109,7 @@
                 <configuration>
                     <deployable>monolith</deployable>
                     <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+                    <kubernetes>true</kubernetes>
                 </configuration>
                 <executions>
                     <execution>

@@ -27,7 +27,9 @@ deployables:
   # snippet:end gateway-modes
   # snippet:start payment-service-modes
   payment-service:
+    # The hybrid sample can call a locally running payment service without a discovery registry.
     url: http://localhost:8081
+    port: 8081
     modules:
       payment: {mode: internal, expose: true}
   # snippet:end payment-service-modes

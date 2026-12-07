@@ -370,7 +370,7 @@ class ModuleCallRecordingHttpClientsTest {
             var application = new SpringApplication(Configuration.class);
             var defaults = new java.util.HashMap<String, Object>(properties);
             defaults.putAll(Map.of("server.port", "0", "spring.main.banner-mode", "off",
-                    "topolith.test.record-calls.redirect-guard", guarded, "logging.level.root", "ERROR"));
+                    "topolith.test.record-calls.redirect-guard", guarded));
             application.setDefaultProperties(defaults);
             if (recording) {
                 application.addInitializers(ctx ->

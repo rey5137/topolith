@@ -183,6 +183,8 @@ class TopolithByValueTest {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
+        var previousLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN); // another test's logging.level.root must not hide the warning
         try {
             TopolithTestModes.module("invoice").internal().byValue().applyTo(runner())
                     .withPropertyValues("topolith.test.parity=warn").run(context -> {
@@ -215,7 +217,7 @@ class TopolithByValueTest {
             }
             assertFalse(logs.contains("secret-value"), logs);
         } finally {
-            logger.detachAppender(appender);
+            logger.detachAppender(appender); logger.setLevel(previousLevel);
             appender.stop();
         }
     }
@@ -226,6 +228,8 @@ class TopolithByValueTest {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
+        var previousLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN); // another test's logging.level.root must not hide the warning
         try {
             TopolithTestModes.module("invoice").internal().byValue().applyTo(runner())
                     .withPropertyValues("topolith.test.parity=warn").run(context -> {
@@ -243,7 +247,7 @@ class TopolithByValueTest {
                         assertTrue(appender.list.get(0).getFormattedMessage().contains("TL0045"));
                     });
         } finally {
-            logger.detachAppender(appender);
+            logger.detachAppender(appender); logger.setLevel(previousLevel);
             appender.stop();
         }
     }
@@ -350,6 +354,8 @@ class TopolithByValueTest {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
+        var previousLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN); // another test's logging.level.root must not hide the warning
         try {
             var manager = new TestContextManager(WarnScenario.class);
             var instance = new WarnScenario();
@@ -366,7 +372,7 @@ class TopolithByValueTest {
             assertFalse(message.contains("secret-value"), message);
             assertFalse(message.contains("changed"), message);
         } finally {
-            logger.detachAppender(appender);
+            logger.detachAppender(appender); logger.setLevel(previousLevel);
             appender.stop();
         }
     }

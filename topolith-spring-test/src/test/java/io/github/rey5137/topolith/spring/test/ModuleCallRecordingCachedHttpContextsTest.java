@@ -88,7 +88,7 @@ class ModuleCallRecordingCachedHttpContextsTest {
 
     @SpringBootTest(classes = Host.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
             properties = {"topolith.test.record-calls=true", "topolith.test.record-calls.redirect-guard=true",
-                    "spring.main.banner-mode=off", "logging.level.root=ERROR"})
+                    "spring.main.banner-mode=off"})
     @AutoConfigureTestRestTemplate
     static abstract class Recorded { }
 

@@ -215,8 +215,11 @@ unattributed/fixture/late starts; they cannot produce test-named measured volume
 Failures retain available diagnostics and scope in the outputs without a successful partial result. Missing evidence
 proves no absence of a call cost. All these limits also appear in `not-visible` (R-REP-04).
 For TL0085 or TL0088 during target selection, both outputs include the path-free diagnostic in
-`recording.audit.diagnostic`. A matching v2 manifest can supply `coverage-scope` independently of the target.
-Recording coverage remains `unknown` when recording was requested, and both reports have empty findings (D-250).
+`recording.audit.diagnostic`. The diagnostic may include a target value that starts with an ASCII letter or digit
+and contains only ASCII letters, digits, underscores or hyphens. Other target values are omitted.
+Only a version 2 recording manifest with the requested run ID can supply `coverage-scope` and `status`.
+Without such a manifest these fields are `unknown`. Recording coverage remains `unknown` when recording was
+requested, and both reports have empty findings (D-250).
 
 Only evidence crossing the selected module's extraction boundary produces a recorded finding: a row whose caller
 or callee is that module, or a nested chain containing an edge into or out of it. Ignore unrelated valid evidence.

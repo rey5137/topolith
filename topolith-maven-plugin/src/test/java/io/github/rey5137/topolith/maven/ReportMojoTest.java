@@ -482,10 +482,11 @@ class ReportMojoTest {
 
             String scope = selection.equals("v2") ? "launcher-session" : "unknown";
             mojo.target = "unknown";
-            assertTargetFailure(mojo, "TL0085", "selected deployable 'unknown' is absent", scope);
+            String status = selection.equals("v2") ? "complete" : "unknown";
+            assertTargetFailure(mojo, "TL0085", "Could not select deployable 'unknown'", scope, status);
             mojo.target = "inactive";
             assertTargetFailure(mojo, "TL0088", "report target 'inactive' does not run module 'payment' internally",
-                    scope);
+                    scope, status);
         }
     }
 
@@ -499,28 +500,71 @@ class ReportMojoTest {
                 {"format-version":2,"run-id":"foreign","coverage-scope":"maven-executions","status":"complete"}
                 """);
         mojo.target = "unknown";
-        assertTargetFailure(mojo, "TL0085", "selected deployable 'unknown' is absent", "unknown");
+        assertTargetFailure(mojo, "TL0085", "Could not select deployable 'unknown'", "unknown", "unknown");
     }
 
-    private void assertTargetFailure(ReportMojo mojo, String code, String description, String scope) throws Exception {
+    @Test
+    void ac_topo_19_target_failure_omits_paths_and_unsafe_names_from_both_reports() throws Exception {
+        var mojo = fixture(true);
+        recordingWithTarget(mojo);
+        mojo.recordingRunId = null;
+        mojo.recordingDirectory = null;
+        for (String unsafe : List.of("/home/ci/deployments/privateTarget.yml", "ci\\privateTarget.yml",
+                "privateTarget name")) {
+            mojo.target = unsafe;
+            assertTargetFailure(mojo, "TL0085", "The requested target is not a deployable in the topology file",
+                    "unknown", "unknown", "privateTarget");
+        }
+
+        mojo.target = "/home/ci/deployments/privateTarget.yml";
+        Files.writeString(mojo.topologyFile.toPath(), """
+                version: 1
+                deployables:
+                  /home/ci/deployments/privateTarget.yml: {modules: {payment: none}}
+                """);
+        assertTargetFailure(mojo, "TL0088", "The requested target does not run module 'payment' internally",
+                "unknown", "unknown", "privateTarget");
+    }
+
+    @Test
+    void ac_topo_19_target_failure_ignores_manifest_scope_and_status_without_version_two() throws Exception {
+        var mojo = fixture(true);
+        recordingWithTarget(mojo);
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        Files.createDirectories(manifest.getParent());
+        mojo.target = "unknown";
+        for (String version : List.of("\"format-version\":1,", "")) {
+            Files.writeString(manifest, "{" + version
+                    + "\"run-id\":\"run\",\"coverage-scope\":\"launcher-session\",\"status\":\"complete\"}");
+            assertTargetFailure(mojo, "TL0085", "deployable 'unknown'", "unknown", "unknown");
+        }
+    }
+
+    private void assertTargetFailure(ReportMojo mojo, String code, String description, String scope, String status,
+                                     String... omitted) throws Exception {
         String failure = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
         assertTrue(failure.startsWith(code + ": "), failure);
         for (String extension : List.of("json", "md")) {
             String report = Files.readString(temp.resolve("target/topolith/report/payment." + extension));
             assertTrue(report.contains(code + ": "), report);
-            assertTrue(report.contains(description), report);
             assertFalse(report.contains(temp.toString()), report);
             assertFalse(report.contains("privateTopology"), report);
             assertFalse(report.contains("privateRecordings"), report);
+            for (String value : omitted) {
+                assertFalse(report.contains(value), report);
+            }
+            assertTrue(report.contains(description), report);
             if (extension.equals("json")) {
                 var output = (Map<?, ?>) RecordingFiles.parse(report);
                 var recording = (Map<?, ?>) output.get("recording");
                 assertEquals(1L, output.get("report-version"));
                 assertEquals(scope, recording.get("coverage-scope"));
+                assertEquals(status, recording.get("status"));
                 assertEquals(List.of(), output.get("findings"));
             } else {
                 assertTrue(report.contains("report-version: 1\n"), report);
                 assertTrue(report.contains("| coverage-scope | " + scope.replace("-", "\\-") + " |"), report);
+                assertTrue(report.contains("| status | " + status + " |"), report);
                 assertTrue(report.contains("## Findings\n\nNo findings.\n"), report);
             }
         }

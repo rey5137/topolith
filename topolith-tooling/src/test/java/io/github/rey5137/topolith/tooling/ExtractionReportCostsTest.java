@@ -254,12 +254,14 @@ class ExtractionReportCostsTest {
                 """);
         var options = ExtractionReport.Options.defaults();
         var classPath = List.of(temp.resolve("host"));
-        var colocated = ExtractionReport.analyze(classPath, "order", options.withTarget(topology, "together"));
+        var colocated = ExtractionReport.analyze(classPath, "order", options,
+                ExtractionReport.withTarget(topology, "together"));
         assertEquals(List.of(ROOT + "Host"), kind(colocated, Kind.REMOTE_CALL_SITE).stream()
                 .map(finding -> finding.evidence().get("caller")).toList());
         assertTrue(kind(colocated, Kind.EVENT_BOUNDARY).isEmpty());
         assertFalse(kind(colocated, Kind.REQUIRED_PEER).isEmpty());
-        var separated = ExtractionReport.analyze(classPath, "order", options.withTarget(topology, "separate"));
+        var separated = ExtractionReport.analyze(classPath, "order", options,
+                ExtractionReport.withTarget(topology, "separate"));
         assertEquals(4, kind(separated, Kind.REMOTE_CALL_SITE).size());
         assertEquals(2, kind(separated, Kind.EVENT_BOUNDARY).size());
     }

@@ -172,7 +172,10 @@ Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
   repository, migration, route, listener or scheduled-task activation, including when its implementation is present.
 - AC-TOPO-19 (M14.5): `topolith:report -Dtopolith.target=<deployable>` reads that deployable from the same topology
   model as generation, treats its internal peers as co-located, and requires the moved module to be internal
-  (TL0088). Omitting the target preserves both reports byte for byte (R-REP-01, D-246).
+  (TL0088). Omitting the target preserves both reports byte for byte. An invalid target fails the goal with TL0085
+  or TL0088 and writes both version 1 outputs with a path-free diagnostic, any independently known recording
+  scope and empty findings. The tooling overload accepts a separate target value and preserves the four-component
+  `Options` pattern (R-REP-01, R-REP-03, D-246, D-250).
 - AC-TOPO-20 (M14.5): `samples/topology.yml` drives monolith, hybrid, payment-host, gateway and payment-service;
   their application YAML retains the other settings, and sample suites, native CI and the mode matrix pass.
 - AC-TOPO-21 (M14.5): The docs site explains the file, goal, conflicts and overrides, and CHANGELOG records the feature.

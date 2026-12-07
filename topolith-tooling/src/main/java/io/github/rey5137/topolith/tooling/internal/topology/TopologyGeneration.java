@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal.topology;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,23 +30,36 @@ public final class TopologyGeneration {
 
     public static Path write(TopologyFile topology, String deployable, ClassPathModel classPath, Path outputDirectory)
             throws IOException {
+        return write(topology, deployable, classPath, outputDirectory, null);
+    }
+
+    /** Also generates Kubernetes and Helm output beneath the optional Topolith build directory. */
+    public static Path write(TopologyFile topology, String deployable, ClassPathModel classPath, Path outputDirectory,
+            Path topolithDirectory) throws IOException {
         check(topology, deployable, classPath);
         var properties = new TreeMap<>(topology.resolvedProperties(deployable));
         properties.put("topolith.topology.deployable", deployable);
         properties.put("topolith.topology.sha256", sha256(Files.readAllBytes(topology.file())));
+        if (topolithDirectory != null) {
+            KubernetesOutput.write(topology, deployable, topolithDirectory);
+        }
         var contents = new StringBuilder();
         properties.forEach((key, value) -> contents.append(escape(key)).append('=')
                 .append(escape(value)).append('\n'));
         Path output = outputDirectory.resolve("META-INF/topolith/topology.properties");
+        writeFile(output, contents.toString(), StandardCharsets.US_ASCII);
+        return output;
+    }
+
+    static void writeFile(Path output, String contents, Charset charset) throws IOException {
         Files.createDirectories(output.getParent());
-        Path temporary = Files.createTempFile(output.getParent(), "topology-", ".properties.tmp");
+        Path temporary = Files.createTempFile(output.getParent(), "topology-", ".tmp");
         try {
-            Files.writeString(temporary, contents, StandardCharsets.US_ASCII);
+            Files.writeString(temporary, contents, charset);
             Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);
         }
-        return output;
     }
 
     private static void check(TopologyFile topology, String deployable, ClassPathModel classPath) {

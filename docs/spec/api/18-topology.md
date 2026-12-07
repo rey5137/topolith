@@ -21,7 +21,8 @@ module. A discovery reference checks the module on every listed deployable shari
 checked deployable must run the module as `internal` with `expose: true` (R-TOPO-03).
 URL placeholders are retained for runtime resolution.
 For example, a deployable URL `${PAYMENT_URL}` produces that placeholder as the external module's `remote.url`.
-The optional deployable `port` is metadata for serving outputs; it does not set the host's server port.
+The optional deployable `port` is an integer from 1 through 65535. It supplies metadata for serving outputs and
+does not set the host's server port.
 
 The file holds topology: modes, exposure and service locations. It does not hold timeouts, retries, circuit breakers,
 audiences or their gateway settings, credentials, or other host configuration. Those remain in host configuration.
@@ -89,7 +90,7 @@ startup with TL0001 under R-MODE-01; the goal moves the explicit-list check to b
 
 - AC-TOPO-04 (M14.2): Unreadable/malformed YAML, unsupported version, unknown keys at every schema level, duplicate
   deployable/module keys, YAML merge keys at any depth, invalid schema or mode, absent mode, non-boolean expose,
-  conflicting `service`/`remote` or URL/service-id, and a selected deployable absent from the file each fail with
+  a port outside 1 through 65535, conflicting `service`/`remote` or URL/service-id, and an absent selection fail with
   TL0085 and a fix. A merge-key diagnostic names the containing mapping.
 - AC-TOPO-05 (M14.2): An unknown service target, a target missing the module, and a target with that module external,
   loopback, none or unexposed each fail with TL0088 naming the caller, module and target with a fix. A referenced
@@ -147,6 +148,36 @@ No generated resource means no generated source and no packaged-conflict check: 
 behavior. A `none` module gets no generated key beyond `mode` and contributes no activation (INV-2).
 Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
 
+### R-TOPO-05 — Kubernetes Service and Helm values
+
+With `<kubernetes>true</kubernetes>` or `-Dtopolith.kubernetes=true`, `topolith:generate` also emits two YAML files
+under `${project.build.directory}/topolith/` for the R-TOPO-02 selection. The option defaults to `false`. A selected
+deployable serves when at least one of its modules is `internal` with `expose: true`. For a selection that serves
+no modules, generation with the option on removes both of its stale output files if present (D-218, D-251).
+
+`kubernetes/<deployable>-service.yaml` contains a Kubernetes `v1` `Service` named by the resolved service id, even
+when the deployable declares a URL. Its `app.kubernetes.io/name` selector uses the deployable name when the service
+id is unique. When multiple deployables resolve to the same id, every serving member emits an identical Service
+with that id as the selector value. The adopter labels the group's pods with this shared value (D-251).
+The Service has one TCP port named `http` with `port` and `targetPort` both set to the deployable's port, or 8080
+when omitted. With Kubernetes output on, every deployable sharing an id must resolve to the same port. A mismatch
+fails the goal with TL0092 naming the service id and every member and its resolved port (D-251).
+The goal emits no chart, Deployment, Ingress or probe configuration (D-218).
+
+Validate the Service name as a DNS-1035 label before emitting it. The label has one to 63 lowercase ASCII letters,
+digits or hyphens, starting with a letter and ending with a letter or digit. With the option on, the selected
+deployable name and any emitted selector must be valid Kubernetes label values. A label value is empty or has at
+most 63 ASCII alphanumerics, hyphens, underscores or dots, with alphanumeric ends when nonempty. Check the selected
+deployable name even when the selector uses a shared id or the deployable serves no modules. An invalid name or
+value fails the goal with TL0092 naming the deployable, offending value and rule (D-252).
+
+`helm/<deployable>-values.yaml` contains the nested `topolith.modules` map with exactly the selected deployable's
+generated module settings and their resolved values (R-TOPO-02). It omits topology metadata. A `none` module has
+only `mode` (INV-2). Both files quote all string keys and values and retain numeric Service ports. They have
+deterministic ordering and no timestamps.
+
+### Acceptance criteria (R-TOPO-04 and R-TOPO-05)
+
 - AC-TOPO-12 (M14.4): A real Boot startup sees the generated source immediately above `defaultProperties`, or last
   without defaults, below all other relevant sources; its module keys reach Topolith's topology resolution.
   A child sharing an environment reuses the source only for the same owned resource.
@@ -186,3 +217,17 @@ Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
 - AC-TOPO-20 (M14.5): `samples/topology.yml` drives monolith, hybrid, payment-host, gateway and payment-service;
   their application YAML retains the other settings, and sample suites, native CI and the mode matrix pass.
 - AC-TOPO-21 (M14.5): The docs site explains the file, goal, conflicts and overrides, and CHANGELOG records the feature.
+- AC-TOPO-22 (M15.1): With the option off, a fresh build generates no Kubernetes or Helm output. With the option on,
+  only the selected serving deployable gets both files. A selected deployable exposing no internal module gets no
+  files and any stale pair for it is removed.
+- AC-TOPO-23 (M15.1): Parsed Service YAML matches the selected deployable's resolved name, including explicit ids
+  and URL targets, and its default or explicit HTTP port. Unique ids select by deployable name and shared ids emit
+  identical Services selecting by service id. The Service is the only Kubernetes resource generated.
+- AC-TOPO-24 (M15.1): Parsed Helm YAML matches the generated module settings including a `none` entry with only
+  `mode`, and contains no topology metadata. Repeated generation with identical input yields identical bytes.
+- AC-TOPO-25 (M15.1): With the option on, an invalid selected deployable name, Service name or selector value
+  fails with TL0092 naming the deployable, offending value and violated rule. The selected deployable name is
+  validated even for a shared id. A shared service id with differing resolved ports fails with TL0092 naming
+  the id and every group member and its port.
+- AC-TOPO-26 (M15.1): The serving sample hosts generate both files. The payment Service name matches the hybrid
+  host's remote service id when it uses discovery. If the sample uses a URL, document the reason.

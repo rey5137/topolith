@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.maven;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -29,7 +30,7 @@ class TopologyGenerationIntegrationTest {
         Path settings = Files.writeString(temp.resolve("settings.xml"), "<settings/>");
         for (boolean configured : List.of(true, false)) {
             Path host = fixture(configured);
-            build(host, repository, settings);
+            build(host, repository, settings, "package");
             Path resource = host.resolve("target/classes/META-INF/topolith/topology.properties");
             assertEquals(configured, Files.exists(resource));
             assertFalse(Files.exists(host.resolve("target/generated-resources/topolith")));
@@ -50,6 +51,22 @@ class TopologyGenerationIntegrationTest {
         }
     }
 
+    @Test
+    @Timeout(110)
+    void ac_topo_22_kubernetes_is_opt_in_and_writes_both_files_to_the_build_directory() throws Exception {
+        Path repository = temp.resolve("repository");
+        installReactor(repository);
+        Path settings = Files.writeString(temp.resolve("settings.xml"), "<settings/>");
+        Path host = fixture(true);
+        Path topolith = host.resolve("target/topolith");
+        build(host, repository, settings, "process-classes");
+        assertFalse(Files.exists(topolith.resolve("kubernetes")));
+        assertFalse(Files.exists(topolith.resolve("helm")));
+        build(host, repository, settings, "process-classes", "-Dtopolith.kubernetes=true");
+        assertTrue(Files.isRegularFile(topolith.resolve("kubernetes/host-service.yaml")));
+        assertTrue(Files.isRegularFile(topolith.resolve("helm/host-values.yaml")));
+    }
+
     private Path fixture(boolean configured) throws IOException {
         Path host = temp.resolve(configured ? "configured" : "without-goal");
         Path sources = host.resolve("src/main/java/example/user");
@@ -58,8 +75,11 @@ class TopologyGenerationIntegrationTest {
                 @io.github.rey5137.topolith.annotation.TopolithModule(id = "user")
                 package example.user;
                 """);
-        Files.writeString(host.resolve("topology.yml"), configured
-                ? "version: 1\ndeployables:\n  host: {modules: {user: internal}}\n" : "invalid without a goal");
+        Files.writeString(host.resolve("topology.yml"), configured ? """
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: internal, expose: true}}}
+                """ : "invalid without a goal");
         String goal = configured ? """
                 <plugin>
                     <groupId>io.github.rey5137</groupId>
@@ -81,7 +101,12 @@ class TopologyGenerationIntegrationTest {
                     </dependencies>
                     <build><plugins>
                         <plugin>
+                            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-resources-plugin</artifactId>
+                            <version>3.5.0</version>
+                        </plugin>
+                        <plugin>
                             <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
+                            <version>3.16.0</version>
                             <configuration>
                             <compilerArgs><arg>-Atopolith.apiVersion=${project.version}</arg></compilerArgs>
                             <annotationProcessorPaths><path>
@@ -93,6 +118,10 @@ class TopologyGenerationIntegrationTest {
                             <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
                             <version>%s</version>
                         </plugin>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId>
+                            <version>3.5.1</version>
+                        </plugin>
                         %s
                     </plugins></build>
                 </project>
@@ -100,12 +129,14 @@ class TopologyGenerationIntegrationTest {
         return host;
     }
 
-    private void build(Path host, Path repository, Path settings) throws Exception {
+    private void build(Path host, Path repository, Path settings, String... arguments) throws Exception {
         Path log = host.resolve("build.log");
-        var builder = new ProcessBuilder(Path.of(required("mavenHome"), "bin/mvn").toString(), "-o", "-B",
+        var command = new ArrayList<>(List.of(Path.of(required("mavenHome"), "bin/mvn").toString(), "-o", "-B",
                 "-s", settings.toString(), "-gs", settings.toString(), "-Dmaven.repo.local=" + repository,
                 "-Dmaven.repo.local.tail=" + required("localRepository"),
-                "-Dmaven.repo.local.tail.ignoreAvailability=true", "package")
+                "-Dmaven.repo.local.tail.ignoreAvailability=true"));
+        command.addAll(List.of(arguments));
+        var builder = new ProcessBuilder(command)
                 .directory(host.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         Map<String, String> inherited = Map.copyOf(builder.environment());
         builder.environment().clear();

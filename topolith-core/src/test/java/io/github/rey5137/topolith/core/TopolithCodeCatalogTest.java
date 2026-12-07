@@ -31,7 +31,7 @@ class TopolithCodeCatalogTest {
         for (TopolithCode code : TopolithCode.values()) {
             enumerated.put(code.id(), code.defaultSeverity().name().toLowerCase(java.util.Locale.ROOT));
         }
-        assertEquals(91, table.size());
+        assertEquals(92, table.size());
         assertEquals(table, enumerated);
     }
 }

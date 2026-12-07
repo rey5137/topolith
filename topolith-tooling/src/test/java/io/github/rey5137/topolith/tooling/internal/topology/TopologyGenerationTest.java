@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 import io.github.rey5137.topolith.core.Mode;
@@ -14,11 +15,203 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.yaml.snakeyaml.Yaml;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class TopologyGenerationTest {
     @TempDir Path temp;
+
+    @Test
+    void ac_topo_23_24_service_and_values_match_selected_topology_and_duplicate_request() throws Exception {
+        module("user", "");
+        api("payment");
+        module("audit", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  host:
+                    service-id: edge
+                    url: http://localhost:8083
+                    port: 8083
+                    modules:
+                      user: {mode: internal, expose: true}
+                      payment: {mode: external, service: worker}
+                      audit: {mode: none, expose: true, remote: {service-id: audit-service}}
+                  worker:
+                    service-id: payment-service
+                    modules: {payment: {mode: internal, expose: true}}
+                """));
+        Path properties = generateKubernetes(topology, "host");
+        Path service = serviceFile("host");
+        Path values = valuesFile("host");
+        assertService("host", "edge", "host", 8083);
+        assertFalse(Files.exists(serviceFile("worker")));
+        assertFalse(Files.exists(valuesFile("worker")));
+        Properties generated = load(properties);
+        assertEquals(Map.of("topolith", Map.of("modules", Map.of(
+                "user", Map.of("mode", generated.getProperty("topolith.modules.user.mode"),
+                        "expose", Map.of("enabled", generated.getProperty("topolith.modules.user.expose.enabled"))),
+                "payment", Map.of("mode", "external", "remote", Map.of("service-id", "payment-service")),
+                "audit", Map.of("mode", "none")))), new Yaml().load(Files.readString(values)));
+        assertEquals("payment-service", generated.getProperty("topolith.modules.payment.remote.service-id"));
+        byte[] manifest = Files.readAllBytes(service);
+        byte[] fragment = Files.readAllBytes(values);
+        generateKubernetes(topology, "host");
+        assertArrayEquals(manifest, Files.readAllBytes(service));
+        assertArrayEquals(fragment, Files.readAllBytes(values));
+    }
+
+    @Test
+    void ac_topo_23_24_quotes_every_string_for_yaml_1_1_and_keeps_ports_numeric() throws Exception {
+        module("y", "");
+        module("n", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  host:
+                    service-id: y
+                    modules:
+                      y: {mode: internal, expose: true}
+                      n: none
+                """));
+        generateKubernetes(topology, "host");
+        assertService("host", "y", "host", 8080);
+        String service = Files.readString(serviceFile("host"));
+        assertTrue(service.contains("\"name\": \"y\""), service);
+        assertTrue(service.contains("\"app.kubernetes.io/name\": \"host\""), service);
+        assertTrue(service.contains("\"port\": 8080"), service);
+        assertTrue(service.contains("\"targetPort\": 8080"), service);
+        String values = Files.readString(valuesFile("host"));
+        assertEquals(Map.of("topolith", Map.of("modules", Map.of("y", Map.of("mode", "internal", "expose",
+                Map.of("enabled", "true")), "n", Map.of("mode", "none")))), new Yaml().load(values));
+        assertTrue(values.contains("\"y\":"), values);
+        assertTrue(values.contains("\"n\":"), values);
+        assertTrue(values.contains("\"mode\": \"none\""), values);
+    }
+
+    @Test
+    void ac_topo_23_shared_service_uses_one_selector_and_same_default_or_explicit_port() throws Exception {
+        module("user", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: internal, expose: true}}}
+                  replica:
+                    service-id: host
+                    port: 8080
+                    modules: {user: {mode: internal, expose: true}}
+                  isolated: {modules: {user: {mode: internal, expose: true}}}
+                """));
+        generateKubernetes(topology, "host");
+        generateKubernetes(topology, "replica");
+        generateKubernetes(topology, "isolated");
+        assertService("host", "host", "host", 8080);
+        assertArrayEquals(Files.readAllBytes(serviceFile("host")), Files.readAllBytes(serviceFile("replica")));
+        assertService("isolated", "isolated", "isolated", 8080);
+    }
+
+    @Test
+    void ac_topo_22_non_serving_selection_creates_nothing_and_removes_only_its_stale_outputs() throws Exception {
+        module("user", "");
+        var inactive = read("{user: {mode: none, expose: true}}");
+        generateKubernetes(inactive, "host");
+        assertFalse(Files.exists(serviceFile("host").getParent()));
+        assertFalse(Files.exists(valuesFile("host").getParent()));
+
+        var active = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: internal, expose: true}}}
+                  peer: {modules: {user: {mode: internal, expose: true}}}
+                """));
+        generateKubernetes(active, "host");
+        generateKubernetes(active, "peer");
+        var unexposed = read("{user: internal}");
+        generateKubernetes(unexposed, "host");
+        generateKubernetes(unexposed, "host");
+        assertFalse(Files.exists(serviceFile("host")));
+        assertFalse(Files.exists(valuesFile("host")));
+        assertTrue(Files.isRegularFile(serviceFile("peer")));
+        assertTrue(Files.isRegularFile(valuesFile("peer")));
+    }
+
+    @Test
+    void ac_topo_25_invalid_service_name_and_selector_fail_with_tl0092() throws Exception {
+        module("user", "");
+        for (String id : List.of("9edge", "Edge", "edge-", "e".repeat(64))) {
+            assertInvalidKubernetesName("host", id, id, "DNS-1035 label");
+        }
+        for (String name : List.of("-edge", "edge/replica", "edge_", "e".repeat(64))) {
+            assertInvalidKubernetesName(name, "edge", name, "Kubernetes label value");
+        }
+        String name = "A_valid.selector-" + "9".repeat(46);
+        String id = "e".repeat(63);
+        generateKubernetes(TopologyFile.read(yaml(servingTopology(name, id))), name);
+        assertService(name, id, name, 8080);
+    }
+
+    @Test
+    void ac_topo_25_shared_service_still_requires_a_valid_deployable_label() throws Exception {
+        module("user", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  worker: {modules: {user: {mode: internal, expose: true}}}
+                  blue/worker: {service-id: worker, modules: {user: {mode: internal, expose: true}}}
+                """));
+        var failure = assertThrows(TopolithException.class, () -> generateKubernetes(topology, "blue/worker"));
+        assertEquals(TopolithCode.TL0092, failure.code());
+        assertTrue(failure.getMessage().contains("blue/worker"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("Kubernetes label value"), failure::getMessage);
+        assertFalse(Files.exists(temp.resolve("topolith")));
+    }
+
+    @Test
+    void ac_topo_25_incompatible_shared_ports_name_every_member_only_with_kubernetes_enabled() throws Exception {
+        module("user", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  host: {service-id: edge, modules: {user: {mode: internal, expose: true}}}
+                  replica: {service-id: edge, port: 8081, modules: {user: {mode: internal, expose: true}}}
+                  standby: {service-id: edge, port: 8081, modules: {user: none}}
+                """));
+        var failure = assertThrows(TopolithException.class, () -> generateKubernetes(topology, "host"));
+        assertEquals(TopolithCode.TL0092, failure.code());
+        for (String detail : List.of("service-id 'edge'", "host=8080", "replica=8081", "standby=8081")) {
+            assertTrue(failure.getMessage().contains(detail), failure::getMessage);
+        }
+        assertFalse(Files.exists(serviceFile("host")));
+        assertFalse(Files.exists(valuesFile("host")));
+        assertTrue(Files.isRegularFile(generate(topology)));
+    }
+
+    private void assertInvalidKubernetesName(String name, String id, String invalid, String rule) throws Exception {
+        var topology = TopologyFile.read(yaml(servingTopology(name, id)));
+        var failure = assertThrows(TopolithException.class, () -> generateKubernetes(topology, name));
+        assertEquals(TopolithCode.TL0092, failure.code());
+        assertTrue(failure.getMessage().contains("deployable '" + name + "'"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("'" + invalid + "'"), failure::getMessage);
+        assertTrue(failure.getMessage().contains(rule), failure::getMessage);
+        assertFalse(Files.exists(serviceFile(name)));
+        assertFalse(Files.exists(valuesFile(name)));
+    }
+
+    private static String servingTopology(String name, String id) {
+        return """
+                version: 1
+                deployables:
+                  '%s': {service-id: '%s', modules: {user: {mode: internal, expose: true}}}
+                """.formatted(name, id);
+    }
+
+    private void assertService(String deployable, String id, String selector, int port) throws Exception {
+        assertEquals(Map.of("apiVersion", "v1", "kind", "Service", "metadata", Map.of("name", id),
+                "spec", Map.of("selector", Map.of("app.kubernetes.io/name", selector),
+                        "ports", List.of(Map.of("name", "http", "protocol", "TCP", "port", port, "targetPort", port)))),
+                new Yaml().load(Files.readString(serviceFile(deployable))));
+    }
 
     @Test
     void ac_topo_18_none_generation_emits_only_mode_with_implementation_descriptor_present() throws Exception {
@@ -251,6 +444,20 @@ class TopologyGenerationTest {
     }
 
     private Path resource() { return temp.resolve("output/META-INF/topolith/topology.properties"); }
+
+    private Path generateKubernetes(TopologyFile topology, String deployable) throws Exception {
+        Path classes = Files.createDirectories(temp.resolve("classes"));
+        return TopologyGeneration.write(topology, deployable, ClassPathModel.read(List.of(classes)),
+                temp.resolve("output"), temp.resolve("topolith"));
+    }
+
+    private Path serviceFile(String deployable) {
+        return temp.resolve("topolith/kubernetes/" + deployable + "-service.yaml");
+    }
+
+    private Path valuesFile(String deployable) {
+        return temp.resolve("topolith/helm/" + deployable + "-values.yaml");
+    }
 
     private Properties load(Path file) throws Exception {
         var properties = new Properties();

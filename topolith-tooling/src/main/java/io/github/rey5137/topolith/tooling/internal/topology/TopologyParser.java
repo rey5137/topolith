@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal.topology;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -78,8 +79,13 @@ final class TopologyParser {
         }
         Integer port = null;
         if (settings.containsKey("port")) {
-            if (!(settings.get("port") instanceof Integer number)) {
-                throw invalid(location, "port must be an integer", "Set port to an integer or omit it.");
+            Object value = settings.get("port");
+            String fix = "Set port to an integer from 1 to 65535 or omit it.";
+            if (!(value instanceof Integer || value instanceof Long || value instanceof BigInteger)) {
+                throw invalid(location, "port must be an integer", fix);
+            }
+            if (!(value instanceof Integer number) || number < 1 || number > 65535) {
+                throw invalid(location, "port must be between 1 and 65535", fix);
             }
             port = number;
         }

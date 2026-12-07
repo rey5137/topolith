@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.maven;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPathFactory;
 
@@ -424,18 +425,123 @@ class ReportMojoTest {
     }
 
     @Test
-    void ac_topo_19_unknown_target_does_not_persist_its_absolute_path() throws Exception {
-        var mojo = fixture(false);
+    void ac_topo_19_untargeted_reports_match_m13_verified_bytes() throws Exception {
+        var mojo = fixture(true);
+        mojo.recordedFormat = "v2";
+        mojo.recordingDirectory = null;
+        mojo.execute();
+        for (String extension : List.of("md", "json")) {
+            String name = "payment." + extension;
+            // Both snapshots were rendered by the m13-verified goal from fixture(true).
+            try (var expected = getClass().getResourceAsStream("/report-untargeted/" + name)) {
+                assertNotNull(expected, name);
+                assertArrayEquals(expected.readAllBytes(),
+                        Files.readAllBytes(temp.resolve("target/topolith/report").resolve(name)), name);
+            }
+        }
+    }
+
+    @Test
+    void ac_topo_19_invalid_targets_replace_findings_for_each_recording_selection() throws Exception {
+        var mojo = fixture(true);
+        write("META-INF/topolith/apis/payment.properties",
+                "format-version=1\nid=payment\napi-packages=example.payment.api\napi-version=1\n"
+                        + "publishes=example.payment.api.PaymentEvent\n");
+        write("META-INF/topolith/apis/user.properties",
+                "format-version=1\nid=user\napi-packages=example.user.api\napi-version=1\n"
+                        + "listens=example.payment.api.PaymentEvent\n");
+        mojo.topologyFile = temp.resolve("privateTopology.yml").toFile();
+        Files.writeString(mojo.topologyFile.toPath(), """
+                version: 1
+                deployables:
+                  together: {modules: {payment: internal, user: internal}}
+                  separated: {modules: {payment: internal}}
+                  inactive: {modules: {payment: none}}
+                """);
+        Path v1 = temp.resolve("privateRecordings-v1");
+        Path v2 = temp.resolve("privateRecordings-v2");
+        writeTargetRecordings(v1, v2);
+        Path json = temp.resolve("target/topolith/report/payment.json");
+        for (String selection : List.of("static", "v1", "v2")) {
+            mojo.recordedFormat = selection.equals("v1") ? "v1" : "v2";
+            mojo.recordingRunId = selection.equals("v2") ? "run" : null;
+            mojo.recordingDirectory = switch (selection) {
+                case "v1" -> v1.toString();
+                case "v2" -> v2.toString();
+                default -> null;
+            };
+            mojo.target = "together";
+            mojo.execute();
+            assertEquals(List.of(), ((Map<?, ?>) RecordingFiles.parse(Files.readString(json))).get("findings"));
+            mojo.target = "separated";
+            mojo.execute();
+            String report = Files.readString(json);
+            assertTrue(report.contains("FROZEN_NON_API_REFERENCE"), report);
+            assertTrue(report.contains("EVENT_BOUNDARY"), report);
+            assertEquals(!selection.equals("static"), report.contains("MEASURED_CALL_VOLUME"), report);
+
+            String scope = selection.equals("v2") ? "launcher-session" : "unknown";
+            mojo.target = "unknown";
+            assertTargetFailure(mojo, "TL0085", "selected deployable 'unknown' is absent", scope);
+            mojo.target = "inactive";
+            assertTargetFailure(mojo, "TL0088", "report target 'inactive' does not run module 'payment' internally",
+                    scope);
+        }
+    }
+
+    @Test
+    void ac_topo_19_target_failure_does_not_use_scope_from_a_foreign_manifest() throws Exception {
+        var mojo = fixture(true);
         recordingWithTarget(mojo);
+        Path manifest = Path.of(mojo.recordingDirectory, "runs/run/manifest.json");
+        Files.createDirectories(manifest.getParent());
+        Files.writeString(manifest, """
+                {"format-version":2,"run-id":"foreign","coverage-scope":"maven-executions","status":"complete"}
+                """);
         mojo.target = "unknown";
+        assertTargetFailure(mojo, "TL0085", "selected deployable 'unknown' is absent", "unknown");
+    }
+
+    private void assertTargetFailure(ReportMojo mojo, String code, String description, String scope) throws Exception {
         String failure = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
-        assertTrue(failure.contains("TL0085"), failure);
+        assertTrue(failure.startsWith(code + ": "), failure);
         for (String extension : List.of("json", "md")) {
             String report = Files.readString(temp.resolve("target/topolith/report/payment." + extension));
-            assertTrue(report.contains("TL0085"), report);
-            assertTrue(report.contains("selected deployable 'unknown' is absent"), report);
+            assertTrue(report.contains(code + ": "), report);
+            assertTrue(report.contains(description), report);
             assertFalse(report.contains(temp.toString()), report);
+            assertFalse(report.contains("privateTopology"), report);
+            assertFalse(report.contains("privateRecordings"), report);
+            if (extension.equals("json")) {
+                var output = (Map<?, ?>) RecordingFiles.parse(report);
+                var recording = (Map<?, ?>) output.get("recording");
+                assertEquals(1L, output.get("report-version"));
+                assertEquals(scope, recording.get("coverage-scope"));
+                assertEquals(List.of(), output.get("findings"));
+            } else {
+                assertTrue(report.contains("report-version: 1\n"), report);
+                assertTrue(report.contains("| coverage-scope | " + scope.replace("-", "\\-") + " |"), report);
+                assertTrue(report.contains("## Findings\n\nNo findings.\n"), report);
+            }
         }
+    }
+
+    private void writeTargetRecordings(Path v1, Path v2) throws Exception {
+        String call = "\"test\":\"Test#run\",\"caller\":\"user\",\"callee\":\"payment\","
+                + "\"contract\":\"example.Api\",\"method\":\"run\",\"count\":1,\"largest-per-root\":1,"
+                + "\"in-transaction\":0,\"roots\":[{\"root\":0,\"count\":1}],\"nested\":[]";
+        Files.createDirectories(v1);
+        Files.writeString(v1.resolve("Test.jsonl"), "{" + call + "}\n");
+        Path run = v2.resolve("runs/run");
+        Files.createDirectories(run);
+        Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run\"}");
+        Files.writeString(run.resolve("manifest.json"), "{\"format-version\":2,\"run-id\":\"run\","
+                + "\"status\":\"complete\",\"coverage-scope\":\"launcher-session\",\"expected-classes\":null,"
+                + "\"files\":[\"Test.jsonl\"],\"participants\":[{\"id\":\"p\",\"status\":\"complete\","
+                + "\"files\":[\"Test.jsonl\"]}],\"contexts\":[]}");
+        Files.writeString(run.resolve("Test.jsonl"),
+                "{\"type\":\"header\",\"format-version\":2,\"run-id\":\"run\",\"test-class\":\"Test\"}\n"
+                        + "{\"type\":\"call\"," + call + "}\n" + audit(1, 0) + "\n");
     }
 
     @Test

@@ -97,6 +97,15 @@ class ExtractionReportTest {
     }
 
     @Test
+    void ac_topo_19_options_supports_a_four_component_record_pattern() {
+        Path root = temp.resolve("calls");
+        var options = ExtractionReport.Options.defaults().withChattyThreshold(7).withRecordingRun(root, "run");
+        assertTrue(options instanceof ExtractionReport.Options(var legacy, int threshold, var recording, var run)
+                && legacy == null && threshold == 7 && root.equals(recording) && "run".equals(run));
+        assertTrue(ExtractionReport.Target.class.isAnnotationPresent(Incubating.class));
+    }
+
+    @Test
     void ac_rep_01_combines_directory_and_jar_and_retains_duplicate_resources() throws Exception {
         Path directory = directory();
         Path jar = jar(directory);

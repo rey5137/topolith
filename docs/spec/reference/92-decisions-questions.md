@@ -255,6 +255,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-247 | **Generated topology ownership** | See D-247 below | M14 gate, 2026-12-07; owner |
 | D-248 | **Packaged conflict validation timing** | See D-248 below | M14 gate, 2026-12-07; owner |
 | D-249 | **Referenced discovery groups** | Every member serves each referenced module | M14 gate, 2026-12-07; owner |
+| D-250 | **Separate report target** | Four-component options and report version 1 | M14 gate, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -631,7 +632,7 @@ Source: M14.3, 2026-12-07; owner. R-TOPO-02, R-TOPO-03, AC-TOPO-06.
 boundary, peers that run `internal` in the target are co-located. All other peers are across the boundary. The target
 must run the moved module `internal` (TL0088). An unknown target uses the shared TL0085 diagnostic. There is no
 exposure requirement for selecting a report target. Without a target both reports are byte-identical.
-Tooling selects a target with `Options.defaults().withTarget(file, deployable)`. `report-version` stays 1 (D-223).
+D-250 specifies the tooling API for selecting a target. `report-version` stays 1 (D-223).
 Source: M14.5, 2026-12-07; owner. R-REP-01, AC-TOPO-19.
 
 ### D-247 — Generated topology ownership
@@ -676,6 +677,18 @@ A `service:` reference that resolves to a URL checks the target alone. A deploya
 group only when it declares an explicit `service-id`. Group validation applies only to ids reached through a
 symbolic `service:` reference. Managing registry members outside the topology file remains a deployment concern.
 Source: M14 gate, 2026-12-07; owner. R-TOPO-01, R-TOPO-03, AC-TOPO-02, AC-TOPO-05.
+
+### D-250 — Separate report target value
+
+D-250 amends D-246's tooling API. The four M13 components of `ExtractionReport.Options` remain
+`recordedCalls`, `chattyThreshold`, `recordingRoot` and `runId`. `ExtractionReport.withTarget(file, deployable)`
+creates an immutable `@Incubating` `ExtractionReport.Target`. The additive overload
+`ExtractionReport.analyze(classPath, moduleId, options, target)` accepts the target alongside the options.
+The existing overload uses host placement and preserves both report renderings byte for byte.
+
+When target selection fails with TL0085 or TL0088, Maven fails and writes both reports with a path-free
+diagnostic, any independently available recording scope and an empty findings list. `report-version` stays 1.
+Source: M14 gate, 2026-12-07; owner. R-REP-01, R-REP-03, AC-TOPO-19.
 
 ### D-225 — Unreadable inputs
 

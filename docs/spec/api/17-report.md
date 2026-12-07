@@ -14,10 +14,13 @@ It treats `db/modules/<id>` scripts as the selected module's own. It does not st
 this host with the selected module moved to another process and other modules retaining their host placement.
 With `-Dtopolith.target=<deployable>`, the target's `internal` peers are co-located with the moved module for boundary
 findings. All other peers are across the boundary. The target must run the moved module `internal` (TL0088).
-File selection follows R-TOPO-02 (D-246).
+File selection follows R-TOPO-02 (D-246). TL0085 or TL0088 during target selection fails the goal and writes both
+reports with the diagnostic and an empty findings list (D-250).
 
 The `@Incubating` `ExtractionReport.analyze(classPath, moduleId, options)` API lives in build-time
-`topolith-tooling` (D-214). It writes, through its report writers, Markdown at `target/topolith/report/<id>.md` and
+`topolith-tooling` (D-214). Use `ExtractionReport.analyze(classPath, moduleId, options, target)` for targeted analysis.
+`ExtractionReport.withTarget(file, deployable)` creates the immutable `@Incubating` target value (D-250).
+It writes, through its report writers, Markdown at `target/topolith/report/<id>.md` and
 JSON at `target/topolith/report/<id>.json`; both carry `report-version: 1`. An unknown module or a module whose
 implementation is absent from the host class path fails with TL0081. `topolith.report.fail-on` defaults to `none`;
 `blocker` fails with TL0082 when the report contains any blocker and with TL0083 when an input was unreadable (D-225).
@@ -26,8 +29,8 @@ evidence fails with TL0084 under either setting (D-232).
 
 **Versioning (D-223).** `report-version` stays 1 for additive changes: new kinds, new optional keys (including new
 evidence keys) and new `inputs` counts. Consumers must ignore unknown keys and kinds. Removing or renaming a key or
-constant, or changing a key's meaning, bumps the version. `ExtractionReport.Options` grows only through
-`Options.defaults().withX(…)`. Until 0.2.0 is tagged, M13 may add record components without a version bump. No report
+constant, or changing a key's meaning, bumps the version. `ExtractionReport.Options` retains its four M13 components
+and uses `Options.defaults().withX(…)` for its switches (D-223, D-250). No report
 value names an absolute local path: a directory host and the same host packaged as a jar give identical reports
 when supplied the same recorded evidence (D-228).
 
@@ -211,6 +214,9 @@ when known; never fabricate names, roots or ancestry. Attributed but unlinked st
 unattributed/fixture/late starts; they cannot produce test-named measured volume, chatty or bounce-back findings.
 Failures retain available diagnostics and scope in the outputs without a successful partial result. Missing evidence
 proves no absence of a call cost. All these limits also appear in `not-visible` (R-REP-04).
+For TL0085 or TL0088 during target selection, both outputs include the path-free diagnostic in
+`recording.audit.diagnostic`. A matching v2 manifest can supply `coverage-scope` independently of the target.
+Recording coverage remains `unknown` when recording was requested, and both reports have empty findings (D-250).
 
 Only evidence crossing the selected module's extraction boundary produces a recorded finding: a row whose caller
 or callee is that module, or a nested chain containing an edge into or out of it. Ignore unrelated valid evidence.

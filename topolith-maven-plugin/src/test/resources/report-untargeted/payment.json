@@ -1,0 +1,18 @@
+{
+  "report-version": 1,
+  "module-id": "payment",
+  "inputs": {
+    "modules": 2,
+    "apis": 0,
+    "baselines": 1,
+    "migrations": 0,
+    "classes": 2,
+    "skipped-classes": 0,
+    "unreadable": [],
+    "recorded-files": 0,
+    "recorded-tests": 0
+  },
+  "findings": [{"kind": "FROZEN_NON_API_REFERENCE", "severity": "BLOCKER", "evidence": {"from": "example.payment.Payment", "to": "example.user.User"}, "classes": ["example.payment.Payment", "example.user.User"], "members": [], "message": "example.payment.Payment -> example.user.User is a frozen non-API dependency across the moved module boundary.", "fix": "Replace the dependency with a contract in the target module's API package."}],
+  "not-visible": ["Reflection", "SpEL", "Spring Data derived and native queries", "String-built SQL", "Physical naming strategies", "Calls through a dependency absent from the host class path", "Higher-order calls outside Iterable.forEach, Map.forEach, Iterator.forEachRemaining and java.util.stream", "Recorded calls measure eligible internal observations only; skipped modes, disabled observations and unexecuted code are unmeasured. Absence of a finding does not prove absence of call cost."],
+  "recording": {"format-version": null, "run-id": null, "coverage": "not-requested", "coverage-scope": "unknown", "status": "unknown", "policy": "unknown", "contexts": [], "audit": null}
+}

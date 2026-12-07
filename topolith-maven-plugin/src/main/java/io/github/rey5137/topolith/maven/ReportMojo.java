@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
@@ -94,11 +95,10 @@ public final class ReportMojo extends AbstractMojo {
         classpath.add(classesDirectory.toPath());
         runtimeClasspathElements.stream().map(Path::of).filter(path -> !classpath.contains(path))
                 .forEach(classpath::add);
+        var reportTarget = target == null ? null
+                : ExtractionReport.withTarget(GenerateMojo.topologyPath(session, topologyFile), target);
+        ExtractionReport.Options options = ExtractionReport.Options.defaults().withChattyThreshold(threshold);
         try {
-            ExtractionReport.Options options = ExtractionReport.Options.defaults().withChattyThreshold(threshold);
-            if (target != null) {
-                options = options.withTarget(GenerateMojo.topologyPath(session, topologyFile), target);
-            }
             if ("v1".equals(recordedFormat)) {
                 if (recordingRunId != null || recordingDirectory == null) {
                     throw new MojoFailureException("v1 requires a recording directory and no run id.");
@@ -108,7 +108,7 @@ public final class ReportMojo extends AbstractMojo {
                 if (recordingRunId != null && recordingDirectory != null) {
                     options = options.withRecordingRun(Path.of(recordingDirectory), recordingRunId);
                 } else if (recordCalls || recordingRunId != null || recordingDirectory != null) {
-                    throw persistFailure(classpath, options, new TopolithException(new Diagnostic(
+                    throw persistFailure(classpath, options, reportTarget, new TopolithException(new Diagnostic(
                             TopolithCode.TL0084, "A recording run id and root are required.",
                             "Supply both recording properties.")));
                 }
@@ -117,15 +117,10 @@ public final class ReportMojo extends AbstractMojo {
             }
             ExtractionReport report;
             try {
-                report = ExtractionReport.analyze(classpath, module, options);
+                report = ExtractionReport.analyze(classpath, module, options, reportTarget);
             } catch (TopolithException failure) {
-                if (options.runId() != null) {
-                    if (options.target() != null && failure.diagnostics().stream().anyMatch(item ->
-                            item.code() == TopolithCode.TL0085 || item.code() == TopolithCode.TL0088)) {
-                        persistTargetFailure(classpath, options, failure);
-                        throw failure;
-                    }
-                    throw persistFailure(classpath, options, failure);
+                if (options.runId() != null && !isTargetFailure(failure)) {
+                    throw persistFailure(classpath, options, reportTarget, failure);
                 }
                 throw failure;
             }
@@ -168,38 +163,74 @@ public final class ReportMojo extends AbstractMojo {
                 throw new MojoFailureException(new TopolithException(failures).getMessage());
             }
         } catch (TopolithException e) {
+            if (reportTarget != null && isTargetFailure(e)) {
+                try {
+                    persistTargetFailure(classpath, options, reportTarget, e);
+                } catch (IOException outputFailure) {
+                    throw new MojoExecutionException("Could not create extraction report", outputFailure);
+                }
+            }
             throw new MojoFailureException(e.getMessage(), e);
         } catch (IOException e) {
             throw new MojoExecutionException("Could not create extraction report", e);
         }
     }
+
+    private static boolean isTargetFailure(TopolithException failure) {
+        return failure.code() == TopolithCode.TL0085 || failure.code() == TopolithCode.TL0088;
+    }
+
     private void persistTargetFailure(List<Path> classpath, ExtractionReport.Options options,
-                                      TopolithException failure) throws IOException {
-        String path = options.topologyFile().toString();
-        String diagnostic = failure.getMessage().replace("Topology file '" + path + "'", "Topology file")
-                .replace(path, "topology file");
-        var recording = new ExtractionReport.Recording(2, options.runId(), "unknown", "unknown", "unknown",
-                "unknown", List.of(), java.util.Map.of("diagnostic", diagnostic, "class-audits", List.of()));
-        ExtractionReport report = ExtractionReport.analyze(classpath, module,
-                ExtractionReport.Options.defaults().withChattyThreshold(options.chattyThreshold()));
-        writeReports(report.withRecording(recording));
+                                      ExtractionReport.Target reportTarget, TopolithException failure)
+            throws IOException {
+        String path = reportTarget.topologyFile().toString();
+        String diagnostic = failure.getMessage().replace("Topology file '" + path + "'", "Topology file");
+        if (!path.isEmpty()) diagnostic = diagnostic.replace(path, "topology file");
+        String scope = "unknown";
+        String status = "unknown";
+        Path manifest = recordingManifest(options);
+        if (manifest != null) {
+            try {
+                Object parsed = io.github.rey5137.topolith.core.internal.RecordingFiles.parse(
+                        Files.readString(manifest));
+                if (parsed instanceof Map<?, ?> map && options.runId().equals(map.get("run-id"))) {
+                    if (map.get("coverage-scope") instanceof String value
+                            && List.of("launcher-session", "maven-executions").contains(value)) scope = value;
+                    if (map.get("status") instanceof String value
+                            && List.of("complete", "open", "failed").contains(value)) status = value;
+                }
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Target diagnostics can be written even when recording metadata is unavailable.
+            }
+        }
+        Integer format = options.recordedCalls() == null ? null : 1;
+        if ("v2".equals(recordedFormat) && (recordCalls || recordingRunId != null || recordingDirectory != null)) {
+            format = 2;
+        }
+        var recording = new ExtractionReport.Recording(format, manifest == null ? null : options.runId(),
+                format == null ? "not-requested" : "unknown", scope, status, "unknown", List.of(),
+                Map.of("diagnostic", diagnostic, "class-audits", List.of()));
+        writeReports(ExtractionReport.forFailedTarget(classpath, module, recording));
+    }
+
+    private static Path recordingManifest(ExtractionReport.Options options) {
+        String id = options.runId();
+        if (id == null || id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
+            return null;
+        }
+        return options.recordingRoot().resolve("runs").resolve(id).resolve("manifest.json");
     }
 
     private TopolithException persistFailure(List<Path> classpath, ExtractionReport.Options options,
-                                              TopolithException failure)
+                                              ExtractionReport.Target reportTarget, TopolithException failure)
             throws IOException {
         String status = "unknown";
         String scope = "unknown";
         List<java.util.Map<String, Object>> contexts = new ArrayList<>();
         List<java.util.Map<String, Object>> classAudits = new ArrayList<>();
-        Path manifest = options.recordingRoot() == null || options.runId() == null ? null
-                : options.recordingRoot().resolve("runs").resolve(options.runId()).resolve("manifest.json");
+        Path manifest = recordingManifest(options);
         try {
             if (manifest == null) throw new IllegalArgumentException();
-            String id = options.runId();
-            if (id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
-                throw new IllegalArgumentException();
-            }
             Object parsed = io.github.rey5137.topolith.core.internal.RecordingFiles.parse(Files.readString(manifest));
             if (parsed instanceof java.util.Map<?, ?> map) {
                 if (map.get("status") instanceof String value) status = value;
@@ -249,7 +280,8 @@ public final class ReportMojo extends AbstractMojo {
                 .filter(item -> item.code() == TopolithCode.TL0083)
                 .map(Diagnostic::description).filter(value -> value.startsWith("Malformed recording: calls/"))
                 .map(value -> value.substring("Malformed recording: ".length())).toList();
-        ExtractionReport report = ExtractionReport.analyze(classpath, module, options.withRecordedCalls(null))
+        ExtractionReport report = ExtractionReport.analyze(classpath, module, options.withRecordedCalls(null),
+                reportTarget)
                 .withRecording(recording).withUnreadable(unreadable);
         Path directory = writeReports(report);
         long blockers = report.findings().stream()

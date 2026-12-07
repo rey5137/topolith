@@ -1,7 +1,7 @@
 # 62 — Release scope and roadmap
 
-This file defines the 0.1 and 0.2 release scopes, milestone exits, RFC coverage and exclusions.
-It maps RFC 0001's 0.1 items to the child rules that implement them.
+This file defines the 0.1, 0.2 and 0.3 release scopes, milestone exits, RFC coverage and exclusions.
+It maps RFC sections to the child rules that implement them.
 
 ## Rules
 
@@ -22,7 +22,11 @@ by AC-MODE-13 and AC-EXT-18 through AC-EXT-24. Mode-aware events ship in 0.1.0, 
 into this release (D-184); AC-EVT-17 covers the monolith, Kafka hybrid and native sample exit criterion.
 
 Release 0.2.0 adds the bytecode extraction report, recorded call evidence, topology as configuration and Kubernetes
-`Service` and values output (D-210, RFC 0005). These are M12 through M15; legacy adoption is 0.3.
+`Service` and values output (D-210, RFC 0005). These are M12 through M15.
+
+Release 0.3.0 delivers RFC 0001 §10's legacy-adoption row through RFC 0006 (D-255): module configuration files (M16),
+the `topolith:adopt` goal (M17), data-ownership checks (M18), and the legacy pilot, docs and release (M19).
+Gradle stays out of scope.
 
 ### R-ROAD-02 — Milestone exits
 
@@ -55,10 +59,23 @@ The 0.2.0 milestone exits are (D-210):
   matrix and CI consume the named finalized run (AC-REP-30, AC-REP-32..35).
 - M14: every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
   conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
-  the file passes the drift check, and a host without the file is unchanged (R-TOPO-01 through R-TOPO-04,
-  AC-TOPO-01 through AC-TOPO-21, AC-VAL-19; `api/18-topology.md`).
+  the file passes the drift check, and a host without the generated resource adds no generated source or its
+  conflict check. Module files still load under R-CONF-01 (R-TOPO-01 through R-TOPO-04, AC-TOPO-01 through
+  AC-TOPO-21, AC-VAL-19; `api/18-topology.md`).
 - M15: the sample's serving deployables get a `Service` and values fragment whose names match each host's
   `remote.service-id`, and 0.2.0 is ready to tag on the owner's decision.
+
+The 0.3.0 milestone exits are (D-255):
+
+- M16: module configuration files load only for `internal` and `loopback` modules, a host value wins, tests raise
+  TL0093 and TL0094, and an AOT host carries the same sources (R-CONF-01).
+- M17: a fixture for every adoption step shows `DONE`, `TODO` and `NOT_APPLICABLE`, apply is idempotent and refuses
+  an existing target, and the history SQL prevents migrations from running twice.
+- M18: a cross-owner statement fails in internal and loopback mode with module, table, owner and calling frame.
+  A baselined statement passes and removing its baseline entry is permanent. The report lists a recorded shared
+  table.
+- M19: the legacy sample runs bundled in the monolith and standalone (RFC 0001 §10's criterion), and 0.3.0 is ready
+  to tag on the owner's decision.
 
 ## RFC 0001 0.1 coverage
 
@@ -114,6 +131,19 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | T-4: source placement, packaged conflicts and outside origins | R-TOPO-04, R-VAL-05 |
 | T-5: hosts without the file | R-TOPO-02, R-TOPO-04 |
 | T-6: sample migration | R-TOPO-04 (AC-TOPO-20) |
+
+## RFC 0006 coverage (0.3)
+
+| RFC section | Spec or plan |
+|---|---|
+| C-1 through C-3: module configuration files | R-CONF-01, R-MODE-01, R-TOPO-04, R-AOT-01 |
+| A-1 through A-4: adoption goal, checks and apply | R-ADOPT-01 through R-ADOPT-03, R-BUILD-01 |
+| O-1 through O-4: ownership checks, baseline and report | R-ARCH-08, R-ARCH-03, R-REP-03 |
+| P-1: adoption pilot and release | [M19 plan][m19-plan] |
+
+M19.1 defines P-1's ACs for the expected adopt report, shared contract tests and legacy database upgrade.
+
+[m19-plan]: ../../plan/mvp-plan.md#20-m19--pilot-and-030
 
 ## RFC 0002 0.1 coverage
 

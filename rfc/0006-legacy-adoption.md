@@ -183,8 +183,10 @@ parser is a new test-time dependency there, and never on a runtime module's clas
   command, as for the class baseline (D-4).
 - `topolith:adopt`, its JSON and the `table` baseline line are new and `@Incubating`. The recording format change is
   additive; report version 1 readers ignore the new `source`.
-- The guide's `config/<id>.yml` (unimported) becomes `config/modules/<id>.yml`; a module importing its old file itself
-  keeps working until C-3 rejects a key outside its prefix.
+- The guide's `config/<id>.yml` becomes `config/modules/<id>.yml`. A host that still imports `config/<id>.yml`
+  can keep importing it. R-CONF-01's TL0093 key-prefix check starts once the file moves to `config/modules/`.
+  TL0094 already applies to an old path in the module's descriptor root that matches its filename rule, such as
+  `config/application-tools.yml`.
 
 ## Alternatives
 
@@ -231,5 +233,34 @@ Spikes, each run at the start of the milestone that needs it, before its first s
    commit, in internal and loopback mode.
 3. **M17:** copying Flyway's history into the module's tracking table lets Flyway validate and skip every moved script
    on a database built by the old layout (checksums unchanged, locations changed).
+
+**M16, spike 1.** Four throwaway tests ran against Spring Boot 4.2.0 with a real `SpringApplication` and an
+`EnvironmentPostProcessor` registered in the fixture's `META-INF/spring.factories`. The processor loaded the
+class-path `config/modules/sample*.yml` resources with `YamlPropertySourceLoader` after ConfigData and after the
+existing topology processor in the fixture.
+
+Claim 1 passed. The fixture inserted each module source with `addBefore(DefaultPropertiesPropertySource.NAME, …)`.
+After `SpringApplication` finished preparing the environment, `application.yml`, `application-a.yml`,
+`application-b.yml`, the system environment and system properties sources, and `topolithGeneratedTopology` all
+preceded the module sources. The host values, an environment-style `SAMPLE_ENV` value supplied through
+`SystemEnvironmentPropertySource`, and a JVM system property won the module keys they also set. The module value
+won over the corresponding `SpringApplication.setDefaultProperties` value, and `defaultProperties` was still last.
+
+Claim 2 passed. `OriginLookup.getOrigin` returned a `TextResourceOrigin` for `sample.origin` naming the class-path
+`config/modules/sample.yml` at line 2. `PropertySourceOrigin.get` returned a wrapper identifying the same source
+and carrying that same text origin, so Boot's actuator origin lookup can name the file and line.
+
+Claim 3 passed. Boot's `SpringApplicationAotProcessor` drove `ApplicationContextAotGenerator`. A
+`BeanFactoryInitializationAotProcessor` saw the base and both profile sources by name and read the winning profile
+value during AOT generation. The sources are available to record under R-AOT-01 and INV-9.
+
+Claim 4 passed. After ConfigData read `spring.profiles.active: a,b` from the host's `application.yml`, the fixture
+processor got `a,b` in that order from `environment.getActiveProfiles()`. Both variants contributed values and the
+shared key resolved in `sample-b.yml`, ahead of `sample-a.yml` and the base file, matching Boot's own profile
+ordering. The raw YAML loader also returned a document with `spring.config.activate.on-profile: absent`, including
+its values, even though that profile was inactive. D-257 requires rejecting that key under TL0093 because it is
+outside `sample.`. Module profile selection comes from the filename variants.
+
+The targeted run reported four tests, zero failures, zero errors and zero skips. The throwaway test was removed.
 
 A spike that fails reopens its decision before the milestone is planned.

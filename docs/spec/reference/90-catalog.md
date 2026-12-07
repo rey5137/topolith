@@ -104,6 +104,9 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0090 | Packaged configuration conflicts with topology (D-241, D-243, D-248) | failure | M14.4 (AC-TOPO-13) |
 | TL0091 | Generated topology has an unexpected or ambiguous origin (D-247) | failure | M14 gate (AC-TOPO-16) |
 | TL0092 | Invalid deployable name, Service name, selector or shared port (D-251, D-252) | failure | AC-TOPO-25 |
+| TL0093 | Module config key outside `<id>.` or under a reserved prefix (D-257, D-265) | failure | AC-CONF-09 |
+| TL0094 | Boot application config, including profiles, in a module descriptor root (D-257) | failure | AC-CONF-10 |
+| TL0095 | Mode changed between module config selection and activation (D-266) | failure | AC-CONF-11 |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
@@ -118,6 +121,20 @@ generated topology on the host's class path. Missing modes without a generated r
 
 TL0092 names the selected deployable, invalid value and naming rule for an opt-in Kubernetes output (R-TOPO-05).
 For a shared Service port mismatch it names the service id and every deployable and its resolved port.
+
+TL0093 names the module configuration file, the offending key and where to move it in the runner's or host's
+configuration. It covers keys outside `<id>.` and the reserved top-level prefixes `spring`, `server`, `management`,
+`logging`, `debug`, `trace` and `topolith`. Module ids may match a reserved prefix. `server.port` still fails for the
+module `server` (R-CONF-01).
+
+TL0094 names the resource in a module's descriptor root and its target module configuration file, such as
+`config/modules/<id>.yml`. It covers root `application.*` and `application-<profile>.*` files and `config/application*`
+files including `config/application-<profile>*`, in every mode (R-CONF-01).
+
+TL0095 applies only to modules that ship a base file or any profile variant as a `.yml` or `.properties`
+resource under `config/modules/<id>*` in their descriptor root. AOT startup uses the snapshot's record of whether
+the module ships such a resource (R-AOT-02). TL0095 names the module, its mode at file selection and its mode at
+context refresh. A mode absent at selection and supplied at refresh is a mismatch (R-CONF-01, D-266).
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,

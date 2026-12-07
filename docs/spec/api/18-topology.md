@@ -116,10 +116,12 @@ application class, a sole jar copy also qualifies. In a native image, a sole emb
 after build-time AOT ownership validation. Multiple copies still fail with TL0091 and runtime settings drift is
 checked with TL0063. Reuse an existing generated source only when its origin matches the selected resource (D-247).
 
-The processor inserts the generated source directly above `defaultProperties`, or last when that source is absent,
-below every other source. Boot's `DefaultPropertiesPropertySource.moveToEnd` keeps `defaultProperties` last;
-`applicationInfo` carries no `topolith.*` keys and is irrelevant (D-241). Default properties supplied through
-`SpringApplication.setDefaultProperties` count as packaged configuration for the conflict check below.
+When the post-processor finishes, the generated source sits below every other source except the module configuration
+sources (R-CONF-01) and `defaultProperties`. The processor inserts it directly above `defaultProperties`, or last
+when that source is absent, before inserting module configuration sources. Boot's
+`DefaultPropertiesPropertySource.moveToEnd` keeps `defaultProperties` last. `applicationInfo` carries no
+`topolith.*` keys (D-241). Default properties supplied through `SpringApplication.setDefaultProperties` count as
+packaged configuration for the conflict check below.
 
 For each generated key, inspect every loaded packaged source that sets it, excluding the generated source
 itself by identity. For ConfigData's `OriginTrackedMapPropertySource`, use `PropertySourceOrigin.get(source, key)`
@@ -144,8 +146,8 @@ Outside sources win according to Boot's ordering. The actuator reports each runn
 during resolution, preserving source identity and available file/line or property-source information (R-VAL-05).
 Topology remains fixed at context refresh, or at build time under AOT (INV-9).
 
-No generated resource means no generated source and no packaged-conflict check: hosts retain their existing startup
-behavior. A `none` module gets no generated key beyond `mode` and contributes no activation (INV-2).
+Without a generated resource there is no generated source or packaged-conflict check. R-MODE-01 and R-CONF-01 still
+apply. A `none` module gets no generated key beyond `mode` and contributes no activation (INV-2).
 Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
 
 ### R-TOPO-05 — Kubernetes Service and Helm values
@@ -195,13 +197,16 @@ deterministic ordering and no timestamps.
   A circular placeholder defers the comparison without a resolver exception or TL0090 from the comparison.
 - AC-TOPO-15 (M14.4): Command-line, system-property, environment-variable and test-property overrides win in Boot's
   order, as do filesystem files loaded by location or import; R-VAL-05 reports their effective mode origins.
-  A late `@DynamicPropertySource` value can resolve a packaged comparison before activation. Disagreeing
-  resolved URLs and service ids fail with TL0090.
-- AC-TOPO-16 (M14.4): A host without the resource adds no source or conflict check and behaves as before, including
-  TL0001 for a missing known module's mode and accepting its existing packaged settings. A dependency-only jar
-  copy, a host copy and dependency jar in either class-path order, or two exploded copies fail with TL0091 naming
-  every origin. A sole host jar or exploded copy is accepted, including split class and resource roots. A sole
-  outer-root copy in the host's executable JAR or WAR is accepted with Boot's nested URLs or a standard jar URL.
+  A late `@DynamicPropertySource` mode override wins at activation only for modules without module configuration
+  resources (D-266, AC-CONF-11). A late `@DynamicPropertySource` value can still resolve a packaged comparison before
+  activation. Disagreeing resolved URLs and service ids fail with TL0090.
+- AC-TOPO-16 (M14.4): A host without the generated topology resource adds no generated source or generated-source
+  conflict check. It still raises TL0001 for a missing known module's mode. Its existing packaged settings pass
+  without a generated-source conflict check. Module files still load under R-CONF-01, and TL0093 and TL0094 still
+  apply. A dependency-only jar copy, a host copy and dependency jar in either class-path order, or two exploded
+  copies fail with TL0091 naming every origin. A sole host jar or exploded copy is accepted, including split class
+  and resource roots. A sole outer-root copy in the host's executable JAR or WAR is accepted with Boot's nested URLs
+  or a standard jar URL.
   A nested dependency copy fails with TL0091 whether or not an outer-root copy exists. With no main application
   class, one jar or exploded copy is accepted and two copies fail. Native startup accepts one embedded copy and
   rejects multiple copies with TL0091.

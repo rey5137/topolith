@@ -77,18 +77,29 @@ Run through `process-classes` or a later lifecycle phase to generate
 makes it available to tests and AOT processing. Hosts can also continue to declare modes directly in Spring
 Boot configuration without binding the goal.
 
+Topolith accepts a single generated file from the main class's code-source root in a JAR or from an exploded
+classpath directory, including when the test main class and the generated file are in separate output directories.
+For an executable Boot JAR or WAR, the outer archive root also qualifies when it contains the main class under
+`BOOT-INF/classes/` or `WEB-INF/classes/`. A generated file in a dependency JAR, including a nested dependency,
+causes [TL0091](diagnostics.md#topology-diagnostics). Multiple eligible copies also cause this startup error.
+The error lists every origin. In an exploded multi-module run, a sibling module's output directory also counts
+as a host location. Packaging that sibling in a dependency JAR makes its copy foreign.
+
 ## Packaged conflicts and outside overrides
 
 If an application YAML or properties file on the classpath disagrees with a generated key, startup fails
 with [TL0090](diagnostics.md), naming both values and their origins. The same check covers active packaged
 profiles, classpath imports and Spring Boot default properties. Remove the duplicate property or make its
-value match. A packaged conflict fails even when an outside source overrides it.
+value match. A packaged conflict fails even when an outside source overrides it. With Spring Cloud bootstrap,
+Topolith checks packaged values in the main application after ConfigData loads. It checks again before resolving
+topology so values supplied later by tests can resolve placeholders.
 
 Command-line arguments, system properties, environment variables, filesystem configuration and test
 properties override generated values in Spring Boot's usual order. The generated source sits directly above
 `defaultProperties`, or last when defaults are absent. Inspect `/actuator/topolith` to see
-each module's effective mode and its origin, including the generated file or the overriding property source.
-Modes are fixed at context refresh, or at build time under AOT.
+each module's running mode and its origin, including the generated file or the overriding property source.
+Modes are fixed at context refresh, or at build time under AOT. A refresh that requests a different mode
+preserves the running mode's origin.
 
 ## Report on a target deployable
 

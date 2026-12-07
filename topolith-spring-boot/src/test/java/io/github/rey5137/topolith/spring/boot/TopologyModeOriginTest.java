@@ -135,6 +135,32 @@ class TopologyModeOriginTest {
     }
 
     @Test
+    void ac_val_19_first_endpoint_lookup_after_refresh_reports_the_running_origin() throws IOException {
+        Path root = fixture(false);
+        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of(Fixtures.BASE + ".empty.api"));
+        Fixtures.resource(root, GENERATED, MODE + "=external\ntopolith.modules.sample.remote.url=http://sample:8080\n");
+        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+            runner(loader, "optional:classpath:/application.properties").withInitializer(context -> {
+                new TopologyEnvironmentPostProcessor().postProcessEnvironment(context.getEnvironment(),
+                        new SpringApplication(new DefaultResourceLoader(loader), Host.class));
+                context.addBeanFactoryPostProcessor(factory ->
+                        factory.getBeanDefinition("topolithEndpoint").setLazyInit(true));
+            }).run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBeanFactory().containsSingleton("topolithEndpoint")).isFalse();
+                context.getEnvironment().getPropertySources().addFirst(
+                        new MapPropertySource("later", Map.of(MODE, "none")));
+                context.getBean(TopolithRefresh.class).apply(Set.of(MODE));
+                Map<?, ?> module = module(context.getBean(TopolithEndpoint.class));
+                assertThat(module.get("mode")).isEqualTo("external");
+                assertThat(module.get("requestedMode")).isEqualTo("none");
+                assertThat(module.get("origin")).asString()
+                        .contains("topolithGeneratedTopology", "topology.properties");
+            });
+        }
+    }
+
+    @Test
     void ac_val_19_implicit_standalone_mode_reports_its_selector_origin_without_generated_resource()
             throws IOException {
         Path root = fixture(false);

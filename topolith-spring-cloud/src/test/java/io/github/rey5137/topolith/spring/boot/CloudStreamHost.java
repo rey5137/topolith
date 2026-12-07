@@ -245,7 +245,8 @@ public final class CloudStreamHost {
                     context.getBeanFactory().registerSingleton(TopologyResolver.RESOLUTION_BEAN,
                             new TopologyResolver.Resolution(topology, Map.of(Gate.class.getName(), "user",
                                     Listener.class.getName(), "user"), Map.of(), List.of(), Map.of(), Set.of(),
-                                    Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Set.of()));
+                                    Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Set.of(),
+                                    Map.of()));
                 });
     }
 

@@ -156,7 +156,7 @@ class EventDeliveryTest {
                     var resolution = new TopologyResolver.Resolution(topology,
                             Map.of(First.class.getName(), "first", Second.class.getName(), "second"), Map.of(),
                             List.of(), Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                            Map.of(), List.of(), Set.of());
+                            Map.of(), List.of(), Set.of(), Map.of());
                     context.getBeanFactory().registerSingleton(TopologyResolver.RESOLUTION_BEAN, resolution);
                     Publications.register(generic, stored);
                 });

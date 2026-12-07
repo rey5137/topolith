@@ -36,6 +36,7 @@ import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
 import org.springframework.aot.test.generate.TestGenerationContext;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.beans.factory.BeanDefinitionStoreException;
 import org.springframework.beans.factory.aot.AotProcessingException;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor;
 import org.springframework.context.ApplicationContextInitializer;
@@ -79,6 +80,25 @@ public class TopologyAotTest {
                     assertEquals(Set.of("sample"), recorded.exposed());
                     assertTrue(runtime.containsBean("aotModuleBean"));
                 });
+    }
+
+    @Test
+    void ac_topo_17_aot_processing_rechecks_packaged_conflicts_with_late_placeholders() throws IOException {
+        String key = "topolith.modules.sample.remote.url";
+        String placeholder = "topolith.test.payment-url";
+        topologyFile(temp, Map.of(key, "${" + placeholder + "}"));
+        try (var loader = new Fixtures.RecordingLoader(temp);
+                var build = new AnnotationConfigApplicationContext()) {
+            build.setClassLoader(loader);
+            var sources = build.getEnvironment().getPropertySources();
+            sources.addLast(new MapPropertySource("defaultProperties", Map.of(key, "http://payment:8080")));
+            loadTopology(build);
+            sources.addFirst(new MapPropertySource("late", Map.of(placeholder, "http://different:8080")));
+            build.register(Host.class);
+            failure(assertThrows(BeanDefinitionStoreException.class, () -> new ApplicationContextAotGenerator()
+                    .processAheadOfTime(build, new TestGenerationContext(TopologyAotTest.class))),
+                    TopolithCode.TL0090, key, "http://payment:8080", "http://different:8080");
+        }
     }
 
     @Test

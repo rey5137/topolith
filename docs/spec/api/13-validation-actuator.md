@@ -93,10 +93,13 @@ audiences, `audiences` is an empty object; source paths are reported even withou
 classpath. Refresh criteria are AC-MODE-13, AC-EXT-22, AC-EXT-23 and AC-EXT-24; audience reporting is covered by AC-
 AUD-25.
 
-The endpoint also reports each module's effective mode origin: the generated file and available location when it
-wins, or the overriding source and its available location/name. R-TOPO-04 defines packaged conflicts and outside
-overrides; origin reporting also works for a host without the generated resource (D-217, D-242).
+The endpoint also reports each module's effective mode origin. It reports the generated file and available
+location when it wins, or the overriding source and its available location/name. Topology resolution captures
+both the running mode and its origin, including for a host without the generated resource. A refresh requesting
+a different mode leaves the running origin in place (R-MODE-05). R-TOPO-04 defines packaged conflicts and outside
+overrides (D-217, D-242, D-248).
 
 - AC-VAL-08 (M1.5): The actuator endpoint reports the running mode of each known module.
 - AC-VAL-19 (M14.4): Each reported running mode includes its effective origin, for generated, packaged, default,
   command-line, system-property, environment-variable and test-property sources, and filesystem ConfigData overrides.
+  When the first endpoint lookup follows a refresh requesting a mode change, it reports the running mode's origin.

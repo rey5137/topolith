@@ -72,7 +72,7 @@ final class TopologyResolver {
             Map<String, String> apiVersions, Map<String, String> hostApiVersions,
             Map<String, Map<String, String>> httpInterfaces, Map<String, Set<String>> idempotent,
             Map<String, Set<String>> listed, Map<String, String> audiences, List<GatewayRoute> gatewayRoutes,
-            Set<String> mappedAudiences)
+            Set<String> mappedAudiences, Map<String, String> modeOrigins)
             implements ListedContracts {
         @Override
         public Optional<String> definitionOwner(BeanDefinition definition) {
@@ -167,6 +167,9 @@ final class TopologyResolver {
     private static Resolution compute(Environment environment, ClassLoader loader, RecordedTopology recorded,
             RecordedDescriptors descriptors) {
         Environment env = environment == null ? new StandardEnvironment() : environment;
+        if (env instanceof ConfigurableEnvironment configurable) {
+            TopologyEnvironmentPostProcessor.checkPackaged(configurable);
+        }
         ClassLoader classLoader = loader == null ? Thread.currentThread().getContextClassLoader() : loader;
         DescriptorDiscovery.Found found = descriptors == null ? DescriptorDiscovery.discover(classLoader)
                 : DescriptorDiscovery.recorded(descriptors, classLoader);
@@ -183,7 +186,9 @@ final class TopologyResolver {
             }
             AotTopologySettings.check(recorded, env, runtime, found);
         }
-        Topology topology = Topology.resolve(found.modules(), found.apis(), modes, standalone(env));
+        String standalone = standalone(env);
+        Topology topology = Topology.resolve(found.modules(), found.apis(), modes, standalone);
+        Map<String, String> modeOrigins = modeOrigins(env, topology, standalone);
         List<Diagnostic> problems = new ArrayList<>();
         Binder binder = Binder.get(env);
         Set<String> discovered = new TreeSet<>();
@@ -265,11 +270,41 @@ final class TopologyResolver {
                 .forEach(module -> module.audiences().stream().filter(audiences::containsKey).forEach(mapped::add));
         Resolution resolution = new Resolution(topology, found.importOwners(), found.rootOwners(),
                 List.copyOf(warnings), contracts, Set.copyOf(exposed), Map.copyOf(versions), Map.copyOf(hostVersions),
-                mappings, idempotent, Map.copyOf(listed), audiences, gatewayRoutes, mapped);
+                mappings, idempotent, Map.copyOf(listed), audiences, gatewayRoutes, mapped, modeOrigins);
         if (recorded != null) {
             AotTopologySettings.checkWiring(recorded, resolution);
         }
         return resolution;
+    }
+
+    private static Map<String, String> modeOrigins(Environment environment, Topology topology, String standalone) {
+        if (!(environment instanceof ConfigurableEnvironment)) {
+            return Map.of();
+        }
+        Map<String, String> origins = new TreeMap<>();
+        for (String id : topology.known()) {
+            String origin = origin(environment, MODES + "." + id + ".mode");
+            if (origin == null && id.equals(standalone)) {
+                origin = origin(environment, STANDALONE);
+            }
+            if (origin != null) {
+                origins.put(id, origin);
+            }
+        }
+        return Map.copyOf(origins);
+    }
+
+    private static String origin(Environment environment, String key) {
+        ConfigurationPropertyName name = ConfigurationPropertyName.of(key);
+        for (var source : ConfigurationPropertySources.get(environment)) {
+            var property = source.getConfigurationProperty(name);
+            if (property != null) {
+                return source.getUnderlyingSource() instanceof PropertySource<?> underlying
+                        ? "property source '" + underlying.getName() + "' (" + property.getOrigin() + ")"
+                        : String.valueOf(property.getOrigin());
+            }
+        }
+        return null;
     }
 
     /**

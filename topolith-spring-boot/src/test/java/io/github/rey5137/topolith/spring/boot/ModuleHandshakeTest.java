@@ -100,7 +100,7 @@ class ModuleHandshakeTest {
                 .withBean(TopologyResolver.RESOLUTION_BEAN, TopologyResolver.Resolution.class,
                         () -> new TopologyResolver.Resolution(events.topology(), Map.of(), Map.of(), List.of(),
                                 Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                                List.of(), Set.of()))
+                                List.of(), Set.of(), Map.of()))
                 .withInitializer(context -> ((GenericApplicationContext) context).registerBean(
                         EventTransportRuntime.class, () -> new EventTransportRuntime(context.getBeanFactory(),
                                 context.getEnvironment(), events)));

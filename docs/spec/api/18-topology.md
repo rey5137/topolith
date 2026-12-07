@@ -97,8 +97,15 @@ startup with TL0001 under R-MODE-01; the goal moves the explicit-list check to b
 
 ### R-TOPO-04 — Runtime source, conflicts and origins
 
-An `EnvironmentPostProcessor` loads `META-INF/topolith/topology.properties` before topology resolution and AOT
-processing. It inserts the generated source directly above `defaultProperties`, or last when that source is absent,
+An `EnvironmentPostProcessor` enumerates every `META-INF/topolith/topology.properties` on the application class
+path before topology resolution and AOT processing. It accepts one copy under the main application class's code
+source or in an exploded class-path directory. If the main class is under `BOOT-INF/classes/` or `WEB-INF/classes/`,
+the outer root of that same executable archive is also host-owned. Copies in other archives, including nested
+dependency jars, are foreign. Any foreign copy or multiple host-owned copies fail with TL0091 naming every origin.
+Without a main application class, a sole jar copy also qualifies. Reuse an existing generated source only when its
+origin matches the selected resource (D-247).
+
+The processor inserts the generated source directly above `defaultProperties`, or last when that source is absent,
 below every other source. Boot's `DefaultPropertiesPropertySource.moveToEnd` keeps `defaultProperties` last;
 `applicationInfo` carries no `topolith.*` keys and is irrelevant (D-241). Default properties supplied through
 `SpringApplication.setDefaultProperties` count as packaged configuration for the conflict check below.
@@ -110,34 +117,49 @@ through `getResource()`. An underlying `ClassPathResource` is packaged. This inc
 `application.yml`/`.properties`, active profile-specific files and class-path `spring.config.import` resources.
 An underlying filesystem resource is outside, including files loaded by `spring.config.location` or
 `spring.config.import`. Command line, system properties, environment variables and test property sources
-(`@TestPropertySource` or `properties=`) are outside. `defaultProperties` is the explicit packaged exception to this
-resource-origin discriminator (D-241, D-242).
+(`@TestPropertySource`, `properties=` or `@DynamicPropertySource`) are outside. `defaultProperties` is the explicit
+packaged exception to this resource-origin discriminator (D-241, D-242).
 
 A packaged value disagreeing with a generated key fails startup with TL0090, naming the key, both values, both
-origins and a fix. Check each packaged source even when an outside source overrides it. Equal values are allowed;
-compare resolved property values, applying R-MODE-01's mode normalization (D-242). Outside sources win according to
-Boot's ordering and the actuator reports each effective mode's origin (R-VAL-05). Origin lookup preserves source
-identity and available file/line or property-source information, including for generated and default properties.
+origins and a fix. Check each packaged source even when an outside source overrides it. Compare resolved values,
+applying R-MODE-01's mode normalization (D-242). Compare partially resolved text when both sides have unresolved
+placeholders. Defer when only one side is unresolved. Install the source in Spring Cloud's nested bootstrap
+context, then validate the main application's environment after ConfigData. Recheck before topology resolution
+for activation and AOT, including late properties (D-248).
+
+Outside sources win according to Boot's ordering. The actuator reports each running mode's origin as captured
+during resolution, preserving source identity and available file/line or property-source information (R-VAL-05).
 Topology remains fixed at context refresh, or at build time under AOT (INV-9).
 
 No generated resource means no generated source and no packaged-conflict check: hosts retain their existing startup
 behavior. A `none` module gets no generated key beyond `mode` and contributes no activation (INV-2).
-Implements INV-4, D-217, D-241 and D-242.
+Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
 
 - AC-TOPO-12 (M14.4): A real Boot startup sees the generated source immediately above `defaultProperties`, or last
   without defaults, below all other relevant sources; its module keys reach Topolith's topology resolution.
+  A child sharing an environment reuses the source only for the same owned resource.
 - AC-TOPO-13 (M14.4): Differing packaged application YAML/properties, active profile files, class-path imports and
   default properties each fail startup with TL0090 naming the key, both values and origins and a fix, including
-  when an outside value overrides the conflict; the generated source never conflicts with itself.
+  when an outside value overrides the conflict; the generated source never conflicts with itself. In a Cloud
+  bootstrap startup, disagreement in the main application's resolved values still fails.
 - AC-TOPO-14 (M14.4): Equal packaged/default values start, including normalized equal modes and resolved equal
-  placeholder values; a file that is not loaded contributes no conflict.
+  placeholder values; a file that is not loaded contributes no conflict. Equal generated and packaged values
+  also pass Spring Cloud bootstrap and ConfigData refresh with the placeholder resolved in the main application.
 - AC-TOPO-15 (M14.4): Command-line, system-property, environment-variable and test-property overrides win in Boot's
   order, as do filesystem files loaded by location or import; R-VAL-05 reports their effective mode origins.
+  A late `@DynamicPropertySource` value can resolve a packaged comparison before activation. Disagreeing
+  resolved URLs and service ids fail with TL0090.
 - AC-TOPO-16 (M14.4): A host without the resource adds no source or conflict check and behaves as before, including
-  TL0001 for a missing known module's mode and accepting its existing packaged settings.
+  TL0001 for a missing known module's mode and accepting its existing packaged settings. A dependency-only jar
+  copy, a host copy and dependency jar in either class-path order, or two exploded copies fail with TL0091 naming
+  every origin. A sole host jar or exploded copy is accepted, including split class and resource roots. A sole
+  outer-root copy in the host's executable JAR or WAR is accepted. A nested dependency copy fails with TL0091
+  whether or not an outer-root copy exists. With no main application class, one jar or exploded copy is accepted
+  and two copies fail.
 - AC-TOPO-17 (M14.4): AOT processing reads the generated file's settings and records the R-AOT-01 topology; unchanged
   JVM AOT startup passes and changing a recorded mode, expose or service id from the file fails with TL0063 naming
-  the recorded and runtime values. Runtime URLs retain R-AOT-01's runtime behavior.
+  the recorded and runtime values. Runtime URLs retain R-AOT-01's runtime behavior. A late placeholder that resolves
+  to a packaged disagreement fails with TL0090 during AOT processing.
 - AC-TOPO-18 (M14.4): A generated `none` entry has only its mode key and causes no bean, auto-configuration, entity,
   repository, migration, route, listener or scheduled-task activation, including when its implementation is present.
 - AC-TOPO-19 (M14.5): `topolith:report -Dtopolith.target=<deployable>` reads that deployable from the same topology

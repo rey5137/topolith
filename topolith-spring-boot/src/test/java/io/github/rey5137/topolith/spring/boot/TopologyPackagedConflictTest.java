@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import io.github.rey5137.topolith.core.Mode;
@@ -24,6 +25,9 @@ import org.springframework.boot.origin.OriginTrackedValue;
 import org.springframework.boot.origin.PropertySourceOrigin;
 import org.springframework.boot.origin.TextResourceOrigin;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.SpringBootContextLoader;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTestContextBootstrapper;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
@@ -36,9 +40,14 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.cache.DefaultCacheAwareContextLoaderDelegate;
+import org.springframework.test.context.support.DefaultBootstrapContext;
 import org.springframework.test.context.support.TestPropertySourceUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Loaded packaged settings must agree with generated topology (R-TOPO-04). */
 class TopologyPackagedConflictTest {
@@ -256,6 +265,84 @@ class TopologyPackagedConflictTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"true, false", "false, false", "true, true", "false, true"})
+    void ac_topo_13_unresolved_packaged_placeholders_are_compared_as_text(boolean equal, boolean circular)
+            throws Exception {
+        String key = "topolith.topology.deployable";
+        String generated = "${missing.generated}";
+        String packaged = equal ? generated : "${missing.packaged}";
+        Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
+        String placeholders = circular ? "missing.generated=${missing.generated}\n"
+                + "missing.packaged=${missing.packaged}\n" : "";
+        Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n" + placeholders);
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            runner(loader).run(context -> {
+                if (equal) {
+                    assertThat(context).hasNotFailed();
+                } else {
+                    assertConflict(context.getStartupFailure(), key, generated, packaged, "application.properties");
+                }
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"url,http://sample:8080,http://different:8080", "service-id,sample,different"})
+    void ac_topo_14_dynamic_property_source_can_resolve_a_packaged_comparison(
+            String setting, String equal, String different) throws Exception {
+        String key = "topolith.modules.sample.remote." + setting;
+        Path root = fixture(MODE + "=external\n" + key + "=${late." + setting + "}\n");
+        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of(Fixtures.BASE + ".empty.api"));
+        Fixtures.resource(root, "late-topology.properties", key + "=" + equal + "\n");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            var prepared = new AtomicBoolean();
+            if (setting.equals("service-id")) {
+                // With no Cloud integration, an equal comparison reaches the LoadBalancer prerequisite.
+                assertThat(dynamicStartupFailure(loader, prepared))
+                        .hasRootCauseInstanceOf(TopolithException.class).hasStackTraceContaining("TL0009:");
+            } else {
+                try (var context = dynamicContext(loader, prepared)) {
+                    assertThat(context.getBean(Topology.class).mode("sample")).isEqualTo(Mode.EXTERNAL);
+                    assertThat(context.getEnvironment().getProperty(key)).isEqualTo(equal);
+                }
+            }
+        }
+
+        Fixtures.resource(root, GENERATED, MODE + "=external\n" + key + "=" + different + "\n");
+        Fixtures.resource(root, "late-topology.properties", key + "=${late." + setting + "}\n");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            var prepared = new AtomicBoolean();
+            assertConflict(dynamicStartupFailure(loader, prepared), key, different, equal, "late-topology.properties");
+            assertThat(prepared).isTrue();
+        }
+    }
+
+    private static Exception dynamicStartupFailure(ClassLoader loader, AtomicBoolean prepared) {
+        return assertThrows(Exception.class, () -> {
+            try (var context = dynamicContext(loader, prepared)) {
+                assertThat(context.isActive()).isTrue();
+            }
+        });
+    }
+
+    private static ConfigurableApplicationContext dynamicContext(ClassLoader loader, AtomicBoolean prepared)
+            throws Exception {
+        var bootstrapper = new SpringBootTestContextBootstrapper();
+        bootstrapper.setBootstrapContext(new DefaultBootstrapContext(DynamicHost.class,
+                new DefaultCacheAwareContextLoaderDelegate()));
+        var contextLoader = new SpringBootContextLoader() {
+            @Override
+            protected SpringApplication getSpringApplication() {
+                SpringApplication application = application(loader);
+                application.addInitializers(context -> prepared.set(true));
+                return application;
+            }
+        };
+        return (ConfigurableApplicationContext) contextLoader.loadContext(
+                bootstrapper.buildMergedContextConfiguration());
+    }
+
     @Test
     void ac_topo_14_generated_source_never_conflicts_with_itself_and_duplicate_processing_is_safe() throws Exception {
         Path root = fixture(MODE + "=none\n");
@@ -440,4 +527,14 @@ class TopologyPackagedConflictTest {
     @Configuration(proxyBeanMethods = false)
     @Import(TopolithAutoConfiguration.class)
     static class Host { }
+
+    @SpringBootTest(classes = Host.class, webEnvironment = SpringBootTest.WebEnvironment.NONE,
+            properties = "spring.config.location=classpath:/late-topology.properties")
+    static class DynamicHost {
+        @DynamicPropertySource
+        static void lateProperties(DynamicPropertyRegistry registry) {
+            registry.add("late.url", () -> "http://sample:8080");
+            registry.add("late.service-id", () -> "sample");
+        }
+    }
 }

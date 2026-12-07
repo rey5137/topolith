@@ -235,7 +235,7 @@ class ContractTransactionBoundaryAotTest {
         Map<String, Set<String>> listed = configuration == InnerProvider.class ? Map.of() : contracts;
         context.getBeanFactory().registerSingleton(TopologyResolver.RESOLUTION_BEAN,
                 new TopologyResolver.Resolution(topology, owners, Map.of(), List.of(), contracts, Set.of(),
-                        Map.of(), Map.of(), Map.of(), Map.of(), listed, Map.of(), List.of(), Set.of()));
+                        Map.of(), Map.of(), Map.of(), Map.of(), listed, Map.of(), List.of(), Set.of(), Map.of()));
     }
 
     private static void withAot(boolean enabled, Runnable action) {

@@ -125,7 +125,7 @@ class EventPlacementParityTest extends TopolithPlacementTest {
                     beans.registerSingleton("topolithTopology", topology);
                     beans.registerSingleton(TopologyResolver.RESOLUTION_BEAN, new TopologyResolver.Resolution(topology,
                             Map.of(Listener.class.getName(), "listener"), Map.of(), List.of(), Map.of(), Set.of(),
-                            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Set.of()));
+                            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Set.of(), Map.of()));
                     context.addBeanFactoryPostProcessor(factory -> {
                         factory.getBeanDefinition("listener").setBeanClassName(Listener.class.getName());
                         var definition = org.springframework.beans.factory.support.BeanDefinitionBuilder

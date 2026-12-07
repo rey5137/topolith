@@ -252,6 +252,8 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-244 | **Topology schema and generated metadata; see below** | Stable build input | M14.1, 2026-12-07 |
 | D-245 | **Generation after compile; see below** | Host-defined descriptors | M14.3, 2026-12-07; owner |
 | D-246 | **Extraction target placement; see below** | Co-located peers | M14.5, 2026-12-07; owner |
+| D-247 | **Generated topology ownership** | See D-247 below | M14 gate, 2026-12-07; owner |
+| D-248 | **Packaged conflict validation timing** | See D-248 below | M14 gate, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -582,7 +584,8 @@ Source: M14.1, 2026-12-07. R-TOPO-04, R-VAL-05, AC-TOPO-13 through AC-TOPO-15, A
 
 ### D-243 — Topology diagnostic groups
 
-Reserve failure codes TL0085 through TL0089 for build checks and TL0090 for the startup packaged conflict.
+Reserve failure codes TL0085 through TL0089 for build checks, TL0090 for the startup packaged conflict and
+TL0091 for a foreign or ambiguous generated resource (D-247).
 TL0085 groups invalid/unreadable file and selection errors: fix the topology input. TL0086 requires listing a known
 module's mode. TL0087 requires correcting a listed id or supplying its required descriptor/artifact, grouping the
 runtime TL0016/TL0002 conditions. TL0088 requires correcting a service target's identity or internal exposure.
@@ -628,6 +631,37 @@ must run the moved module `internal` (TL0088). An unknown target uses the shared
 exposure requirement for selecting a report target. Without a target both reports are byte-identical.
 Tooling selects a target with `Options.defaults().withTarget(file, deployable)`. `report-version` stays 1 (D-223).
 Source: M14.5, 2026-12-07; owner. R-REP-01, AC-TOPO-19.
+
+### D-247 — Generated topology ownership
+
+Enumerate every `META-INF/topolith/topology.properties` with the application's class loader. A copy is host-owned
+when it is under the main application class's code source or in an exploded class-path directory reached by a
+`file:` URL. When Boot loads the main class from `BOOT-INF/classes/` or `WEB-INF/classes/`, the outer root of that
+same executable archive is also host-owned. Repackaging keeps the generated `META-INF` entry at that root. Any
+copy in a different archive, including a nested dependency jar, is foreign. An exploded copy can live in a
+different root from the main class, including Maven's `target/classes` when the test main class is in
+`target/test-classes` and IDE layouts with separate class and resource roots.
+
+Use exactly one host-owned copy when there are no foreign copies. Any foreign copy or multiple host-owned copies
+fail with TL0091 naming every origin. Zero copies retain the no-generation path, including TL0001 for a missing
+mode. With no main application class, an exploded directory still qualifies and a sole jar copy is also accepted.
+A source already in the environment is reused only when its recorded resource matches the selected URL after these
+checks. In an exploded multi-module IDE or reactor run, a sibling module's `target/classes` copy counts as
+host-owned. Packaged runs reject a sibling's jar copy.
+Source: M14 gate, 2026-12-07; owner. R-TOPO-04, AC-TOPO-12, AC-TOPO-16.
+
+### D-248 — Packaged conflict validation timing
+
+Install the generated source during every environment post-processing invocation at the position specified by
+D-241. Spring Cloud's nested bootstrap context can inherit defaults before the main application's ConfigData is
+available. Skip TL0090 validation in that context. Check the main environment after ConfigData and repeat the
+check before resolving the running topology or recording it for AOT so late property sources participate.
+
+Compare resolved values when both resolve, using D-242's normalization. When both values contain unresolved
+placeholders, compare their text after any partial resolution. When only one side is unresolved, defer the
+comparison until both resolve. A resolved disagreement in a packaged source still fails even if an outside source
+overrides the key. Equal values also pass when Spring Cloud refresh reprocesses ConfigData.
+Source: M14 gate, 2026-12-07; owner. R-TOPO-04, AC-TOPO-13, AC-TOPO-14, AC-TOPO-15.
 
 ### D-225 — Unreadable inputs
 

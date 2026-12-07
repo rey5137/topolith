@@ -151,7 +151,7 @@ class ContractBoundaryAotRuntimeTest {
         Map<String, Set<String>> provided = mode.equals("none") ? Map.of() : Map.of("boundary", contracts);
         Map<String, Set<String>> declared = mode.equals("none") ? Map.of() : Map.of("boundary", listed);
         return new TopologyResolver.Resolution(topology, owners, Map.of(), List.of(), provided, Set.of(), Map.of(),
-                Map.of(), Map.of(), Map.of(), declared, Map.of(), List.of(), Set.of());
+                Map.of(), Map.of(), Map.of(), declared, Map.of(), List.of(), Set.of(), Map.of());
     }
 
     private static RecordedTopology recorded() {

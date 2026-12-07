@@ -1,7 +1,10 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
+import java.net.URL;
+import java.security.CodeSource;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.Objects;
 
 import io.github.rey5137.topolith.core.Diagnostic;
@@ -15,19 +18,24 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.env.DefaultPropertiesPropertySource;
+import org.springframework.boot.env.OriginTrackedMapPropertySource;
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
+import org.springframework.boot.env.PropertySourceInfo;
 import org.springframework.boot.origin.Origin;
+import org.springframework.boot.origin.OriginLookup;
 import org.springframework.boot.origin.OriginTrackedResource;
 import org.springframework.boot.origin.PropertySourceOrigin;
 import org.springframework.boot.origin.TextResourceOrigin;
 import org.springframework.core.Ordered;
 import org.springframework.core.convert.ConversionException;
 import org.springframework.core.env.ConfigurableEnvironment;
-import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
+import org.springframework.util.PlaceholderResolutionException;
 
 /** Loads generated topology before topology resolution (R-TOPO-04). */
 final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
@@ -37,34 +45,104 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         MutablePropertySources sources = environment.getPropertySources();
-        PropertySource<?> generated = sources.get(SOURCE_NAME);
+        URL resource = ownedResource(application);
+        PropertySource<?> existing = sources.get(SOURCE_NAME);
+        GeneratedSource generated = null;
+        if (resource != null) {
+            generated = existing instanceof GeneratedSource previous
+                    && previous.location.equals(resource.toExternalForm()) ? previous : load(resource);
+        }
         if (generated == null) {
-            ClassPathResource resource = new ClassPathResource(RESOURCE, application.getClassLoader());
-            if (!resource.exists()) {
-                return;
-            }
-            try {
-                var loaded = new PropertiesPropertySourceLoader().load(SOURCE_NAME, resource);
-                if (loaded.isEmpty()) {
-                    return;
-                }
-                generated = loaded.getFirst();
-            } catch (IOException e) {
-                throw new IllegalStateException("Cannot load generated topology from " + resource, e);
-            }
+            sources.remove(SOURCE_NAME);
+            return;
         }
         if (sources.contains(DefaultPropertiesPropertySource.NAME)) {
             sources.addBefore(DefaultPropertiesPropertySource.NAME, generated);
         } else {
             sources.addLast(generated);
         }
-        checkPackaged(environment, (EnumerablePropertySource<?>) generated);
+        checkPackaged(environment);
     }
 
-    private static void checkPackaged(ConfigurableEnvironment environment, EnumerablePropertySource<?> generated) {
+    private static URL ownedResource(SpringApplication application) {
+        try {
+            var resources = Collections.list(application.getClassLoader().getResources(RESOURCE));
+            if (resources.isEmpty()) {
+                return null;
+            }
+            Class<?> main = application.getMainApplicationClass();
+            CodeSource codeSource = main == null ? null : main.getProtectionDomain().getCodeSource();
+            URL location = codeSource == null ? null : codeSource.getLocation();
+            if (resources.size() == 1) {
+                URL resource = resources.getFirst();
+                if (resource.getProtocol().equals("file") || belongsTo(resource, location)
+                        || (main == null && resource.getProtocol().equals("jar"))) {
+                    return resource;
+                }
+            }
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0091,
+                    "Generated topology '" + RESOURCE + "' has origins "
+                            + resources.stream().map(URL::toExternalForm).sorted().toList()
+                            + (main == null ? " with no main application class."
+                                    : " for main application " + main.getName() + " at " + location + "."),
+                    "Keep one generated topology in the host application and remove the other copies."));
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot enumerate generated topology " + RESOURCE, e);
+        }
+    }
+
+    private static boolean belongsTo(URL resource, URL location) {
+        if (location == null) {
+            return false;
+        }
+        String root = location.toExternalForm();
+        // Boot's nested classpath URLs already point at a directory or jar root.
+        if (!root.endsWith("/")) {
+            root = "jar:" + root + "!/";
+        }
+        String origin = resource.toExternalForm();
+        if (origin.equals(root + RESOURCE)) {
+            return true;
+        }
+
+        // Boot keeps META-INF at the outer archive root when it moves classes into a nested directory.
+        String nestedPrefix = "jar:nested:";
+        if (!root.startsWith(nestedPrefix)) {
+            return false;
+        }
+        int separator = root.indexOf("/!", nestedPrefix.length());
+        if (separator < 0) {
+            return false;
+        }
+        String entry = root.substring(separator + 2);
+        return (entry.equals("BOOT-INF/classes/!/") || entry.equals("WEB-INF/classes/!/"))
+                && origin.equals("jar:file:" + root.substring(nestedPrefix.length(), separator) + "!/" + RESOURCE);
+    }
+
+    private static GeneratedSource load(URL url) {
+        Resource resource = new UrlResource(url);
+        try {
+            var loaded = new PropertiesPropertySourceLoader().load(SOURCE_NAME, resource);
+            return loaded.isEmpty() ? null
+                    : new GeneratedSource(url, (OriginTrackedMapPropertySource) loaded.getFirst());
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot load generated topology '" + RESOURCE + "' from " + resource, e);
+        }
+    }
+
+    static void checkPackaged(ConfigurableEnvironment environment) {
+        var sources = environment.getPropertySources();
+        // Spring Cloud adds this marker to its nested environment before the host's ConfigData is available.
+        var bootstrap = sources.get("bootstrap");
+        if (bootstrap != null && bootstrap.containsProperty("spring.config.name")) {
+            return;
+        }
+        if (!(sources.get(SOURCE_NAME) instanceof GeneratedSource generated)) {
+            return;
+        }
         for (String key : generated.getPropertyNames()) {
             ConfigurationPropertyName name = ConfigurationPropertyName.of(key);
-            String expected = resolved(environment, key, generated.getProperty(key));
+            ComparedValue expected = comparedValue(environment, key, generated.getProperty(key));
             for (PropertySource<?> source : environment.getPropertySources()) {
                 if (source == generated || ConfigurationPropertySources.isAttachedConfigurationPropertySource(source)) {
                     continue;
@@ -72,12 +150,12 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
                 ConfigurationPropertySource adapted = ConfigurationPropertySource.from(source);
                 var property = adapted == null ? null : adapted.getConfigurationProperty(name);
                 if (property != null && packaged(source, property.getOrigin())) {
-                    String actual = resolved(environment, key, property.getValue());
-                    if (!equivalent(key, expected, actual)) {
+                    ComparedValue actual = comparedValue(environment, key, property.getValue());
+                    if (expected.resolved() == actual.resolved() && !equivalent(key, expected, actual)) {
                         throw new TopolithException(new Diagnostic(TopolithCode.TL0090,
-                                "Packaged property '" + key + "' has value '" + actual + "' from "
+                                "Packaged property '" + key + "' has value '" + actual.value() + "' from "
                                         + describe(source, property.getOrigin())
-                                        + ", but generated topology has value '" + expected
+                                        + ", but generated topology has value '" + expected.value()
                                         + "' from " + describe(generated, PropertySourceOrigin.get(generated, key))
                                         + ".",
                                 "Remove the packaged setting or regenerate topology so both values for '"
@@ -105,13 +183,30 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         return resource instanceof ClassPathResource;
     }
 
-    private static String resolved(ConfigurableEnvironment environment, String key, Object value) {
-        String resolved = environment.resolvePlaceholders(value.toString());
-        return key.startsWith(TopologyResolver.MODES + ".") && key.endsWith(".mode")
-                ? Mode.parse(resolved).map(Mode::id).orElse(resolved) : resolved;
+    private record ComparedValue(String value, boolean resolved) {
     }
 
-    private static boolean equivalent(String key, String expected, String actual) {
+    private static ComparedValue comparedValue(ConfigurableEnvironment environment, String key, Object value) {
+        String text = value.toString();
+        try {
+            String resolved = environment.resolveRequiredPlaceholders(text);
+            if (key.startsWith(TopologyResolver.MODES + ".") && key.endsWith(".mode")) {
+                resolved = Mode.parse(resolved).map(Mode::id).orElse(resolved);
+            }
+            return new ComparedValue(resolved, true);
+        } catch (PlaceholderResolutionException e) {
+            try {
+                return new ComparedValue(environment.resolvePlaceholders(text), false);
+            } catch (PlaceholderResolutionException circular) {
+                return new ComparedValue(text, false);
+            }
+        }
+    }
+
+    private static boolean equivalent(String key, ComparedValue expected, ComparedValue actual) {
+        if (!expected.resolved()) {
+            return expected.value().equals(actual.value());
+        }
         Class<?> type = String.class;
         if (key.startsWith(TopologyResolver.MODES + ".")) {
             if (key.endsWith(".expose.enabled")) {
@@ -122,7 +217,7 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
         var conversion = ApplicationConversionService.getSharedInstance();
         try {
-            return Objects.equals(conversion.convert(expected, type), conversion.convert(actual, type));
+            return Objects.equals(conversion.convert(expected.value(), type), conversion.convert(actual.value(), type));
         } catch (ConversionException e) {
             return false;
         }
@@ -130,6 +225,33 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
 
     private static String describe(PropertySource<?> source, Origin origin) {
         return "property source '" + source.getName() + "' (" + origin + ")";
+    }
+
+    private static final class GeneratedSource extends MapPropertySource
+            implements OriginLookup<String>, PropertySourceInfo {
+        private final String location;
+        private final OriginTrackedMapPropertySource loaded;
+
+        GeneratedSource(URL url, OriginTrackedMapPropertySource loaded) {
+            super(SOURCE_NAME, loaded.getSource());
+            this.location = url.toExternalForm();
+            this.loaded = loaded;
+        }
+
+        @Override
+        public Object getProperty(String name) {
+            return loaded.getProperty(name);
+        }
+
+        @Override
+        public Origin getOrigin(String name) {
+            return loaded.getOrigin(name);
+        }
+
+        @Override
+        public boolean isImmutable() {
+            return loaded.isImmutable();
+        }
     }
 
     @Override

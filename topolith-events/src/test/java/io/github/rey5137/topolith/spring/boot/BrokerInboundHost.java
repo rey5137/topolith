@@ -122,7 +122,7 @@ public final class BrokerInboundHost {
                             new TopologyResolver.Resolution(topology, Map.of(Gate.class.getName(), "user",
                                     Healthy.class.getName(), "user", Failing.class.getName(), "user"), Map.of(),
                                     List.of(), Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                                    Map.of(), List.of(), Set.of()));
+                                    Map.of(), List.of(), Set.of(), Map.of()));
                 });
     }
 

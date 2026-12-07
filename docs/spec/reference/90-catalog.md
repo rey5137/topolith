@@ -101,7 +101,8 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0087 | Listed module lacks required descriptor (D-243) | failure | M14.3 (AC-TOPO-09) |
 | TL0088 | Invalid deployable target for a module (D-243, D-246) | failure | M14.2 (AC-TOPO-05, AC-TOPO-19) |
 | TL0089 | Internal module requires a none module (D-243) | failure | M14.3 (AC-TOPO-10) |
-| TL0090 | Packaged configuration conflicts with topology (D-241, D-243) | failure | M14.4 (AC-TOPO-13) |
+| TL0090 | Packaged configuration conflicts with topology (D-241, D-243, D-248) | failure | M14.4 (AC-TOPO-13) |
+| TL0091 | Generated topology has an unexpected or ambiguous origin (D-247) | failure | M14 gate (AC-TOPO-16) |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
@@ -109,8 +110,10 @@ an entirely unknown id and an internal/loopback entry without a module descripto
 codes for those conditions. A TL0088 repair makes the module internal and exposed in a `service:` target,
 or internal in a report target (D-246). Each message names the file, deployable/module where applicable and a fix.
 TL0090 names the generated key, both values and both origins for a packaged conflict, including
-`defaultProperties` (R-TOPO-04). It allows equal values and does not reject outside overrides. Missing modes
-without a generated resource retain startup TL0001 (R-MODE-01).
+`defaultProperties` (R-TOPO-04). It allows equal values and leaves outside overrides in Boot's precedence order.
+TL0091 names all origins when any copy comes from a foreign jar or multiple eligible copies exist. Keep one
+generated topology on the host's class path. Missing modes without a generated resource retain startup TL0001
+(R-MODE-01).
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,

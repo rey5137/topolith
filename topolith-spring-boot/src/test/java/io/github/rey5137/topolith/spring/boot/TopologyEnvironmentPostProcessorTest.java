@@ -3,6 +3,8 @@ package io.github.rey5137.topolith.spring.boot;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 
@@ -108,8 +110,9 @@ class TopologyEnvironmentPostProcessorTest {
         URL missing = temp.resolve("missing-topology.properties").toUri().toURL();
         ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
             @Override
-            public URL getResource(String name) {
-                return name.equals(TopologyEnvironmentPostProcessor.RESOURCE) ? missing : super.getResource(name);
+            public Enumeration<URL> getResources(String name) throws IOException {
+                return name.equals(TopologyEnvironmentPostProcessor.RESOURCE)
+                        ? Collections.enumeration(List.of(missing)) : super.getResources(name);
             }
         };
         StandardEnvironment environment = new StandardEnvironment();

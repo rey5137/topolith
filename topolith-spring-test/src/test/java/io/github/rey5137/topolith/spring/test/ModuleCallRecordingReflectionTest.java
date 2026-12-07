@@ -151,7 +151,9 @@ class ModuleCallRecordingReflectionTest {
         TaskDecorator decorator = task -> { decorated.incrementAndGet(); return task; };
         if (route.equals("simple")) {
             var executor = new SimpleAsyncTaskExecutor();
-            executor.setConcurrencyLimit(1);
+            // 2, not 1: a finished future can return before the throttle releases its permit, and the next
+            // submission would then be rejected; the rejection this test checks comes from close()
+            executor.setConcurrencyLimit(2);
             executor.setRejectTasksWhenLimitReached(true);
             executor.setTaskTerminationTimeout(5000);
             executor.setTaskDecorator(decorator);

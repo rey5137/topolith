@@ -86,10 +86,11 @@ public final class RecordedEvidence {
                     lines = lines.subList(1, lines.size() - 1);
                 }
                 for (String line : lines) {
-                    if (runId != null && !"call".equals(string(StrictJson.parse(line), "type"))) {
+                    Node node = StrictJson.parse(line);
+                    if (runId != null && !"call".equals(string(node, "type"))) {
                         throw new IllegalArgumentException();
                     }
-                    Row row = parse(line, file.getFileName().toString());
+                    Row row = parse(node, file.getFileName().toString());
                     if (keys.contains(row.key()) || !fileKeys.add(row.key())) throw new IllegalArgumentException();
                     parsed.add(row);
                 }
@@ -231,7 +232,10 @@ public final class RecordedEvidence {
 
     private static Row parse(String line, String filename) {
         if (line.isBlank()) throw new IllegalArgumentException();
-        Node node = StrictJson.parse(line);
+        return parse(StrictJson.parse(line), filename);
+    }
+
+    private static Row parse(Node node, String filename) {
         if (!node.isObject()) throw new IllegalArgumentException();
         Key key = new Key(string(node, "test"), string(node, "caller"), string(node, "callee"),
                 string(node, "contract"), string(node, "method"));

@@ -23,7 +23,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ModuleCallRecordingAsyncRoundFiveTest {
+class ModuleCallRecordingVirtualTasksAndSchedulesTest {
     @Test
     void ac_test_41_virtual_zero_concurrency_rejection_leaves_no_outstanding_work() {
         var recorder = new ModuleCallRecorder(id -> Mode.INTERNAL);

@@ -13,12 +13,7 @@ final class RecordingAdapters {
     private RecordingAdapters() { }
 
     static Executor executor(ConfigurableApplicationContext context, Executor executor) {
-        var recorder = recorder(context);
-        if (executor instanceof RecordingExecutors.Adapter adapter && adapter.recorder() == recorder
-                || executor instanceof RecordingExecutors.AsyncAdapter async && async.recorder() == recorder) {
-            return executor;
-        }
-        return RecordingExecutors.adapt(recorder, executor);
+        return RecordingExecutors.adapt(recorder(context), executor);
     }
 
     static Runnable runnable(ConfigurableApplicationContext context, Runnable task) {

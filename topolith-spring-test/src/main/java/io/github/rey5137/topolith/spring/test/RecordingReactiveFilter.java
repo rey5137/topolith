@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.spring.test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.function.Function;
 
 import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.Topology;
@@ -29,6 +30,18 @@ import reactor.util.context.Context;
 final class RecordingReactiveFilter implements WebFilter, Ordered, AutoCloseable {
     private static final String HOOK = RecordingReactiveFilter.class.getName();
     private static final ThreadLocal<List<RecordingReactiveFilter>> ACTIVE = new ThreadLocal<>();
+    private static final Function<? super Publisher<Object>, ? extends Publisher<Object>> LIFT =
+            Operators.<Object, Object>liftPublisher((source, actual) -> {
+                CoreSubscriber<? super Object> subscriber = actual;
+                var entries = actual.currentContext().stream().iterator();
+                while (entries.hasNext()) {
+                    var entry = entries.next();
+                    if (entry.getKey() instanceof RecorderKey key) {
+                        subscriber = key.filter().new ScopedSubscriber<>(subscriber, (RequestState) entry.getValue());
+                    }
+                }
+                return subscriber;
+            });
     private static int users;
     private final ModuleCallRecorder recorder;
     private final RecorderKey key = new RecorderKey(this);
@@ -82,17 +95,7 @@ final class RecordingReactiveFilter implements WebFilter, Ordered, AutoCloseable
         if (publisher instanceof Fuseable.ScalarCallable<?> || publisher instanceof Callable<?>) {
             return publisher;
         }
-        return Operators.<Object, Object>liftPublisher((source, actual) -> {
-            CoreSubscriber<? super Object> subscriber = actual;
-            var entries = actual.currentContext().stream().iterator();
-            while (entries.hasNext()) {
-                var entry = entries.next();
-                if (entry.getKey() instanceof RecorderKey key) {
-                    subscriber = key.filter().new ScopedSubscriber<>(subscriber, (RequestState) entry.getValue());
-                }
-            }
-            return subscriber;
-        }).apply(publisher);
+        return LIFT.apply(publisher);
     }
 
     private static Runnable scheduled(Runnable task) {
@@ -112,10 +115,14 @@ final class RecordingReactiveFilter implements WebFilter, Ordered, AutoCloseable
 
     private static ContextSnapshot.Scope restore(RecordingReactiveFilter filter, ContextSnapshot snapshot) {
         var previous = ACTIVE.get();
-        var active = new ArrayList<RecordingReactiveFilter>(previous == null ? List.of() : previous);
-        if (!active.contains(filter)) { active.add(filter); }
+        var active = previous;
+        if (previous == null || !previous.contains(filter)) {
+            var filters = new ArrayList<RecordingReactiveFilter>(previous == null ? List.of() : previous);
+            filters.add(filter);
+            active = List.copyOf(filters);
+        }
         var scope = snapshot == null ? (ContextSnapshot.Scope) () -> { } : snapshot.setThreadLocals();
-        ACTIVE.set(List.copyOf(active));
+        ACTIVE.set(active);
         return () -> {
             try { scope.close(); }
             finally {

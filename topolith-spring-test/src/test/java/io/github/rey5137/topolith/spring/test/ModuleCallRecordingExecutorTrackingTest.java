@@ -27,7 +27,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class ModuleCallRecordingAsyncRoundThreeTest {
+class ModuleCallRecordingExecutorTrackingTest {
     @ParameterizedTest
     @ValueSource(strings = {"simple", "scheduler"})
     void ac_test_41_final_executor_subclasses_start_without_replacement(String kind) {

@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TopolithEndpointRuntimeHintsTest {
     @Test
-    void ac_aot_13_actuator_payload_types_have_binding_hints_from_the_registered_registrar() {
+    void ac_aot_13_ac_val_19_actuator_payload_and_origin_have_registered_binding_hints() {
         RuntimeHintsRegistrar registrar = SpringFactoriesLoader.forResourceLocation("META-INF/spring/aot.factories")
                 .load(RuntimeHintsRegistrar.class).stream()
                 .filter(candidate -> candidate.getClass().getName().equals(

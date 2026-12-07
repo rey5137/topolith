@@ -31,6 +31,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
+import static io.github.rey5137.topolith.spring.boot.TopologyModeOriginTest.testOrigin;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -161,8 +163,8 @@ class TopologyStatusTest {
                         assertNull(context.getStartupFailure());
                         TopolithEndpoint endpoint = context.getBean(TopolithEndpoint.class);
                         assertEquals(Map.of("audiences", Map.of(), "restartPending", false, "modules",
-                                Map.of("payment", Map.of("mode", "none"),
-                                "user", Map.of("mode", "internal"))), endpoint.modules());
+                                Map.of("payment", Map.of("mode", "none", "origin", testOrigin("payment")),
+                                "user", Map.of("mode", "internal", "origin", testOrigin("user")))), endpoint.modules());
                         assertEquals(List.of("payment", "user"), ((Map<?, ?>) endpoint.modules().get("modules"))
                                 .keySet().stream().toList());
                         assertSame(context.getBean("topolithTopology"), context.getBean(Topology.class));

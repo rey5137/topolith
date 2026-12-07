@@ -9,6 +9,7 @@ import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.ConfigurableEnvironment;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnClass(value = Endpoint.class,
@@ -18,8 +19,8 @@ class TopolithEndpointConfiguration {
     @ConditionalOnAvailableEndpoint
     TopolithEndpoint topolithEndpoint(Topology topolithTopology, TopolithRefreshStatus status,
             TopologyResolver.Resolution resolution, ObjectProvider<GatewayTargets> targets,
-            ObjectProvider<GatewayFilterNames> filters) {
+            ObjectProvider<GatewayFilterNames> filters, ConfigurableEnvironment environment) {
         return new TopolithEndpoint(topolithTopology, status, () -> AudienceStatus.describe(resolution.audiences(),
-                resolution.gatewayRoutes(), targets.getIfAvailable(), filters.getIfAvailable()));
+                resolution.gatewayRoutes(), targets.getIfAvailable(), filters.getIfAvailable()), environment);
     }
 }

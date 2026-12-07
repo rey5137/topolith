@@ -32,7 +32,10 @@ import liquibase.integration.spring.SpringLiquibase;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
 import org.springframework.aot.test.generate.TestGenerationContext;
+import org.springframework.boot.SpringApplication;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.beans.factory.aot.AotProcessingException;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor;
 import org.springframework.context.ApplicationContextInitializer;
@@ -65,6 +68,61 @@ public class TopologyAotTest {
 
     @TempDir
     Path temp;
+
+    @Test
+    void ac_topo_17_generated_file_records_settings_and_unchanged_jvm_aot_starts() throws IOException {
+        generatedFile(Map.of("topolith.modules.sample.mode", "internal",
+                "topolith.modules.sample.expose.enabled", "true"), Map.of(), (build, runtime) -> {
+                    assertNull(runtime.getStartupFailure());
+                    RecordedTopology recorded = runtime.getBean(RecordedTopology.class);
+                    assertEquals(Map.of("sample", "internal"), recorded.modes());
+                    assertEquals(Set.of("sample"), recorded.exposed());
+                    assertTrue(runtime.containsBean("aotModuleBean"));
+                });
+    }
+
+    @Test
+    void ac_topo_17_generated_file_changed_mode_fails_tl0063() throws IOException {
+        generatedFile(Map.of("topolith.modules.sample.mode", "internal"),
+                Map.of("topolith.modules.sample.mode", "none"), (build, runtime) ->
+                        failure(runtime.getStartupFailure(), TopolithCode.TL0063, "sample", "internal", "none"));
+    }
+
+    @Test
+    void ac_topo_17_generated_file_changed_expose_fails_tl0063() throws IOException {
+        generatedFile(Map.of("topolith.modules.sample.mode", "internal",
+                "topolith.modules.sample.expose.enabled", "true"),
+                Map.of("topolith.modules.sample.expose.enabled", "false"), (build, runtime) ->
+                        failure(runtime.getStartupFailure(), TopolithCode.TL0063, "sample", "true", "false"));
+    }
+
+    @Test
+    void ac_topo_17_generated_file_url_and_timeout_are_runtime_settings() throws IOException {
+        generatedFile(Map.of("topolith.modules.sample.mode", "external",
+                "topolith.modules.sample.remote.url", "http://localhost:8090"),
+                Map.of("topolith.modules.sample.remote.url", "http://localhost:9090",
+                        "topolith.modules.sample.remote.read-timeout", "9s"), (build, runtime) -> {
+                    assertNull(runtime.getStartupFailure());
+                    assertTrue(runtime.getBean(RecordedTopology.class).serviceIds().isEmpty());
+                    String group = ExternalClientProperties.groupPrefix("sample");
+                    assertEquals("http://localhost:9090/sample",
+                            runtime.getEnvironment().getProperty(group + "base-url"));
+                    assertEquals("9s", runtime.getEnvironment().getProperty(group + "read-timeout"));
+                });
+    }
+
+    @Test
+    void ac_topo_18_generated_none_keeps_host_resource_hint_without_implementation_activation() throws IOException {
+        generatedFile(Map.of("topolith.modules.sample.mode", "none"), Map.of(), (build, runtime) -> {
+            assertNull(runtime.getStartupFailure());
+            RecordedTopology recorded = runtime.getBean(RecordedTopology.class);
+            assertEquals(Map.of("sample", "none"), recorded.modes());
+            assertTrue(recorded.exposed().isEmpty());
+            assertTrue(recorded.serviceIds().isEmpty());
+            assertTrue(recorded.audiences().isEmpty());
+            assertFalse(runtime.containsBean("aotModuleBean"));
+        });
+    }
 
     @Test
     void ac_aot_07_runtime_uses_generated_content_without_scanning_or_package_info_reads() throws IOException {
@@ -650,6 +708,38 @@ public class TopologyAotTest {
     private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings,
             Set<String> runtimeAudiences, boolean removeMode, Set<String> provides, RuntimeResources resources,
             BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
+        generated(settings, runtimeSettings, runtimeAudiences, removeMode, provides, resources, false, check);
+    }
+
+    private void generatedFile(Map<String, Object> settings, Map<String, Object> runtimeSettings,
+            BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
+        generated(settings, Map.of(), null, false, Set.of(), root -> {
+            Map<String, Object> values = new HashMap<>(settings);
+            values.putAll(runtimeSettings);
+            topologyFile(root, values);
+            return root;
+        }, true, check);
+    }
+
+    private static void topologyFile(Path root, Map<String, Object> settings) throws IOException {
+        java.util.Properties values = new java.util.Properties();
+        settings.forEach((key, value) -> values.setProperty(key, value.toString()));
+        Path file = root.resolve(TopologyEnvironmentPostProcessor.RESOURCE);
+        Files.createDirectories(file.getParent());
+        try (Writer writer = Files.newBufferedWriter(file)) {
+            values.store(writer, null);
+        }
+    }
+
+    private static void loadTopology(org.springframework.context.ConfigurableApplicationContext context) {
+        new TopologyEnvironmentPostProcessor().postProcessEnvironment(context.getEnvironment(),
+                new SpringApplication(new DefaultResourceLoader(context.getClassLoader()), Host.class));
+    }
+
+    private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings,
+            Set<String> runtimeAudiences, boolean removeMode, Set<String> provides, RuntimeResources resources,
+            boolean fromFile,
+            BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
         Map<String, Object> properties = new HashMap<>(settings);
         properties.putIfAbsent("spring.cloud.refresh.enabled", "false");
         Path root = Fixtures.dir(temp, "module");
@@ -696,7 +786,14 @@ public class TopologyAotTest {
         try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(parent, root);
                 AnnotationConfigApplicationContext build = new AnnotationConfigApplicationContext()) {
             build.setClassLoader(loader);
-            build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
+            if (fromFile) {
+                topologyFile(root, settings);
+                build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build",
+                        Map.of("spring.cloud.refresh.enabled", "false")));
+                loadTopology(build);
+            } else {
+                build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
+            }
             if (settings.get("topolith.modules.sample.mode").equals("loopback") || !provides.isEmpty()) {
                 // Exercise generated recording without activating contract providers or the loopback server.
                 TopologyResolver.resolve(build.getBeanFactory(), build.getEnvironment(), loader);
@@ -707,6 +804,10 @@ public class TopologyAotTest {
             String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
                     .canonicalName();
             generation.writeGeneratedContent();
+            if (fromFile) {
+                assertTrue(RuntimeHintsPredicates.resource().forResource(TopologyEnvironmentPostProcessor.RESOURCE)
+                        .test(generation.getRuntimeHints()));
+            }
             if (runtimeAudiences != null) {
                 try (Writer writer = Files.newBufferedWriter(descriptor)) {
                     Descriptors.write(ModuleDescriptor.builder("sample").packageName(MODULE)
@@ -726,8 +827,14 @@ public class TopologyAotTest {
                                 if (removeMode) {
                                     values.remove("topolith.modules.sample.mode");
                                 }
+                                if (fromFile) {
+                                    values.keySet().removeIf(key -> key.startsWith("topolith."));
+                                }
                                 runtime.getEnvironment().getPropertySources()
                                         .addFirst(new MapPropertySource("runtime", values));
+                                if (fromFile) {
+                                    loadTopology(runtime);
+                                }
                                 ApplicationContextInitializer<GenericApplicationContext> generated =
                                         compiled.getInstance(ApplicationContextInitializer.class, initializer);
                                 generated.initialize((GenericApplicationContext) runtime);

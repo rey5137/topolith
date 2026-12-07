@@ -22,6 +22,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes;
 
+import static io.github.rey5137.topolith.spring.boot.TopologyModeOriginTest.testOrigin;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModeCombinationTest {
@@ -57,9 +59,12 @@ class ModeCombinationTest {
                                 LedgerEntry.class, LedgerRepository.class);
                         check(context, "billing", billing, BillingComponent.class, BillingAutoConfiguration.class,
                                 BillingEntry.class, BillingRepository.class);
-                        Map<?, ?> reported = (Map<?, ?>) context.getBean(TopolithEndpoint.class).modules().get("modules");
-                        assertEquals(Map.of("mode", ledger), reported.get("ledger"));
-                        assertEquals(Map.of("mode", billing), reported.get("billing"));
+                        Map<?, ?> reported = (Map<?, ?>) context.getBean(TopolithEndpoint.class)
+                                .modules().get("modules");
+                        assertEquals(Map.of("mode", ledger, "origin", testOrigin("ledger")),
+                                reported.get("ledger"));
+                        assertEquals(Map.of("mode", billing, "origin", testOrigin("billing")),
+                                reported.get("billing"));
                     });
         }
     }

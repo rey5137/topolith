@@ -159,3 +159,4 @@ foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspe
 | `TL0089` | Internal module requires a `none` module | failure | Enable the required module or remove the dependency. |
 | `TL0090` | Packaged property conflicts with topology | failure | Remove the duplicate or match the generated value. |
 | `TL0091` | Foreign or duplicate generated topology | failure | Keep one host copy. Remove dependency copies. |
+| `TL0092` | Invalid Kubernetes name, label or shared port | failure | Fix the name or label, or align shared ports. |

@@ -1,9 +1,12 @@
 import importlib.util
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_YML = ROOT / '.github' / 'workflows' / 'release.yml'
@@ -81,7 +84,7 @@ class ReleaseTest(unittest.TestCase):
         checker = load_check_module()
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
-            checker.check_bundle(tmp)
+            checker.check_bundle(tmp, '0.1.0')
             self.assertEqual('maven-plugin', checker.PUBLISHED_ARTIFACTS['topolith-maven-plugin'])
             version_dir = Path(tmp) / 'io/github/rey5137/topolith-maven-plugin/0.1.0'
             base = 'topolith-maven-plugin-0.1.0'
@@ -93,7 +96,7 @@ class ReleaseTest(unittest.TestCase):
                         path.unlink()
                         try:
                             with self.assertRaisesRegex(ValueError, r'missing (artifact file|signature|checksum)'):
-                                checker.check_bundle(tmp)
+                                checker.check_bundle(tmp, '0.1.0')
                         finally:
                             path.write_bytes(content)
 
@@ -144,66 +147,61 @@ class ReleaseTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
-            checker.check_bundle(tmp)
-            self.assertEqual(0, checker.main([tmp]))
-
-        with tempfile.TemporaryDirectory() as tmp:
-            populate_valid_bundle(tmp, version='0.2.0')
-            self.assertEqual(0, checker.main([tmp, '0.2.0']))
-            self.assertEqual(1, checker.main([tmp]))
+            checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(0, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError, r'group directory io\.github\.rey5137 not found'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             asc = Path(tmp) / 'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0.jar.asc'
             asc.unlink()
             with self.assertRaisesRegex(ValueError, r'missing signature \(\.asc\)'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             javadoc = Path(tmp) / 'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0-javadoc.jar'
             javadoc.unlink()
             with self.assertRaisesRegex(ValueError, r'topolith-core-0\.1\.0-javadoc\.jar: missing artifact file'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             sha1 = Path(tmp) / 'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0.jar.sha1'
             sha1.unlink()
             with self.assertRaisesRegex(ValueError, r'missing checksum \.sha1 for topolith-core-0\.1\.0\.jar'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             sample_dir = Path(tmp) / 'io/github/rey5137/topolith-samples/0.1.0'
             sample_dir.mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, r'unexpected or sample artifact staged: topolith-samples'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             pom = Path(tmp) / 'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0.pom'
             pom.write_text(make_fake_pom('io.github.rey5137', 'topolith-core', '${revision}'))
             with self.assertRaisesRegex(ValueError, r"expected version 0\.1\.0, got '\$\{revision\}'"):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
         with tempfile.TemporaryDirectory() as tmp:
             populate_valid_bundle(tmp)
             pom = Path(tmp) / 'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0.pom'
             pom.write_text(make_fake_pom('io.github.rey5137', 'topolith-core', '0.1.0', license_name='MIT License'))
             with self.assertRaisesRegex(ValueError, r'license must be Apache-2\.0'):
-                checker.check_bundle(tmp)
-            self.assertEqual(1, checker.main([tmp]))
+                checker.check_bundle(tmp, '0.1.0')
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
 
     def test_ac_build_14_release_workflow_and_changelog_0_1_0(self):
         workflow = RELEASE_YML.read_text()
@@ -236,13 +234,58 @@ class ReleaseTest(unittest.TestCase):
         changelog = CHANGELOG.read_text()
         self.assertIn('## [Unreleased]', changelog)
         self.assertRegex(changelog, r'\n## \[0\.1\.0\] - \d{4}-\d{2}-\d{2}\n')
-        self.assertIn('### Added', changelog)
-        self.assertIn('### Notes for adopters', changelog)
-        self.assertIn('@Incubating', changelog)
-        self.assertIn('topolith-bom', changelog)
-        self.assertIn('@TopolithMock(id =', changelog)
-        self.assertIn('[Unreleased]: https://github.com/rey5137/topolith/compare/v0.1.0...HEAD', changelog)
+        release = changelog.partition('## [0.1.0]')[2].split('\n## ', 1)[0]
+        for entry in ('### Added', '### Notes for adopters', '@Incubating', 'topolith-bom', '@TopolithMock(id ='):
+            self.assertIn(entry, release)
         self.assertIn('[0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0', changelog)
+
+    def test_ac_build_31_bundle_check_defaults_to_0_2_0(self):
+        checker = load_check_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            populate_valid_bundle(tmp, '0.2.0')
+            checker.check_bundle(tmp)
+            self.assertEqual(0, checker.main([tmp]))
+            self.assertEqual(0, checker.main([tmp, '0.2.0']))
+            self.assertEqual(1, checker.main([tmp, '0.1.0']))
+
+    def test_ac_build_31_bundle_default_tracks_pom_revision(self):
+        checker = load_check_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            pom = Path(tmp) / 'pom.xml'
+            pom.write_text(
+                '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                '<properties><revision>9.8.7-SNAPSHOT</revision></properties></project>'
+            )
+            staging = Path(tmp) / 'staging'
+            populate_valid_bundle(staging, '9.8.7')
+            with patch.object(checker, 'ROOT_POM', pom):
+                checker.check_bundle(staging)
+                self.assertEqual(0, checker.main([str(staging)]))
+
+    def test_ac_build_31_explicit_bundle_version_works_without_root_pom(self):
+        checker = load_check_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            standalone = Path(tmp) / CHECK_SCRIPT.name
+            standalone.write_bytes(CHECK_SCRIPT.read_bytes())
+            staging = Path(tmp) / 'staging'
+            populate_valid_bundle(staging, '0.1.0')
+            with patch.object(checker, 'ROOT_POM', Path(tmp) / 'missing.xml'):
+                checker.check_bundle(staging, '0.1.0')
+            result = subprocess.run(
+                [sys.executable, str(standalone), str(staging), '0.1.0'],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('artifacts at 0.1.0 verified', result.stdout)
+
+    def test_ac_build_31_changelog_covers_0_2_0_scope(self):
+        changelog = CHANGELOG.read_text()
+        self.assertRegex(changelog, r'(?m)^## \[0\.2\.0\] - (?:Unreleased|\d{4}-\d{2}-\d{2})$')
+        release = changelog.partition('## [0.2.0]')[2].split('\n## ', 1)[0]
+        for entry in ('topolith:report', 'test call recording', 'topology.yml', 'Kubernetes', 'Helm'):
+            self.assertIn(entry, release)
+        self.assertIn('[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD', changelog)
+        self.assertIn('[0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0', changelog)
 
 
 if __name__ == '__main__':

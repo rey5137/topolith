@@ -23,7 +23,9 @@ deployables:
       user: loopback
       payment: internal
   payment-service:
+    # The hybrid sample can call a locally running payment service without a discovery registry.
     url: http://localhost:8081
+    port: 8081
     modules:
       payment: {mode: internal, expose: true}
 ```
@@ -65,6 +67,7 @@ and checks the selected deployable against that host's classpath. The monolith c
     <configuration>
         <deployable>monolith</deployable>
         <topologyFile>${project.basedir}/../../topology.yml</topologyFile>
+        <kubernetes>true</kubernetes>
     </configuration>
     <executions>
         <execution>
@@ -125,3 +128,35 @@ fails with TL0085. A known target that omits the moved module or gives it a mode
 with TL0088. See the [topology diagnostics](diagnostics.md#topology-diagnostics) for fixes.
 Internal peers in the target are co-located with that module.
 Other peers are remote. Without a target, the report uses the current host's peer placement.
+
+## Kubernetes Service and Helm values
+
+Enable Kubernetes output with `<kubernetes>true</kubernetes>` in the Maven configuration shown above or
+`-Dtopolith.kubernetes=true` on the command line. It defaults to off. When enabled, `topolith:generate`
+writes these files under `target/topolith/` (or `${project.build.directory}/topolith/`):
+
+- `kubernetes/<deployable>-service.yaml` defines a Kubernetes Service.
+- `helm/<deployable>-values.yaml` provides the generated `topolith.modules` settings for your Helm chart.
+  The fragment omits topology metadata. A `none` module has only its mode, and identical inputs produce identical files.
+
+The goal writes both files only for the selected deployable if it has an `internal` module with `expose: true`.
+If the selected deployable exposes no internal module, the goal removes its stale Service and values files.
+
+The Service name is the resolved `service-id`, which defaults to the deployable name, even for a deployable
+with a URL. When callers use discovery, this name matches their generated `remote.service-id`.
+The Service exposes a single TCP port named `http`. Its `port` and `targetPort` both use the deployable's
+`port` (1–65535, default 8080). Set `server.port` to match the target port.
+
+In your Deployment manifest, set `spec.template.metadata.labels` so `app.kubernetes.io/name` matches the
+Service selector. For a unique service id, use the deployable name. If multiple deployables resolve to the
+same service id, each serving member emits the same Service and the selector uses the shared service id.
+Label all serving pods in that group with the shared value and use the same port for every member (D-251).
+You supply the Deployment, Helm chart, Ingress and probes.
+
+[TL0092](diagnostics.md#topology-diagnostics) identifies an invalid DNS-1035 Service name, an invalid
+Kubernetes label value (including the selected deployable name), or differing resolved ports for a shared
+service id. The selected deployable name is checked even if it exposes no module or uses a shared selector (D-252).
+
+The sample emits a Service named `payment-service`, which matches the hybrid host's discovery service id.
+The default sample topology uses a fixed URL so the hybrid host can call a locally running payment service
+without a discovery registry.

@@ -23,7 +23,7 @@ class TopologyGenerationTest {
     @TempDir Path temp;
 
     @Test
-    void ac_topo_23_24_service_and_values_match_selected_topology_and_duplicate_request() throws Exception {
+    void ac_topo_24_values_match_selected_topology_and_duplicate_request() throws Exception {
         module("user", "");
         api("payment");
         module("audit", "");
@@ -63,7 +63,7 @@ class TopologyGenerationTest {
     }
 
     @Test
-    void ac_topo_23_24_quotes_every_string_for_yaml_1_1_and_keeps_ports_numeric() throws Exception {
+    void ac_topo_23_quotes_every_string_for_yaml_1_1_and_keeps_ports_numeric() throws Exception {
         module("y", "");
         module("n", "");
         var topology = TopologyFile.read(yaml("""

@@ -15,5 +15,6 @@ Bug fixes, new tests, documentation and anything behind an existing escape hatch
 | [0003](0003-gateway-audiences.md) | Gateway audiences | accepted |
 | [0004](0004-native-and-events.md) | Native images and mode-aware events in 0.1.0 | accepted |
 | [0005][rfc-0005] | Extraction report and topology | accepted; Amendment 1 accepted (2026-12-06, owner) |
+| [0006](0006-legacy-adoption.md) | Legacy adoption | accepted |
 
 [rfc-0005]: 0005-extraction-report-and-topology.md

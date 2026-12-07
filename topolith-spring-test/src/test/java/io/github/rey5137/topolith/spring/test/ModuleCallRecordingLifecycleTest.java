@@ -159,6 +159,85 @@ class ModuleCallRecordingLifecycleTest {
     }
 
     @Test
+    void ac_test_38_scope_open_across_session_release_does_not_drop_calls_in_next_session() throws Exception {
+        scopeAcrossSessionRelease(false);
+    }
+
+    @Test
+    void ac_test_38_call_before_released_scope_closes_is_counted_in_next_session() throws Exception {
+        scopeAcrossSessionRelease(true);
+    }
+
+    @Test
+    void ac_test_38_released_scope_restores_previous_fixture_state_in_next_session() throws Exception {
+        try (var context = cachedContext(); var executor = Executors.newSingleThreadExecutor();
+                var first = RecordingSession.open()) {
+            var original = recorder.recording(environment());
+            recorder.begin(original.testClass("example.A"), "first");
+            var parent = observation(null).start();
+            var fixture = executor.submit(() -> recorder.identify(ModuleCallRecorder.Activity.CLASS_FIXTURE))
+                    .get(3, TimeUnit.SECONDS);
+            var scope = executor.submit(parent::openScope).get(3, TimeUnit.SECONDS);
+            recorder.end();
+            first.close();
+            try (var second = RecordingSession.open()) {
+                recorder.recording(environment()).testClass("example.B");
+                executor.submit(scope::close).get(3, TimeUnit.SECONDS);
+                executor.submit(this::call).get(3, TimeUnit.SECONDS);
+                assertEquals(1, recorder.contextAudit().eligibleStarts());
+                assertEquals(1, recorder.contextAudit().fixture());
+                assertEquals(0, recorder.contextAudit().linkageGaps());
+            } finally {
+                executor.submit(fixture::close).get(3, TimeUnit.SECONDS);
+                parent.stop();
+            }
+        }
+    }
+
+    private void scopeAcrossSessionRelease(boolean callBeforeClose) throws Exception {
+        try (var context = cachedContext(); var executor = Executors.newSingleThreadExecutor();
+                var first = RecordingSession.open()) {
+            var original = recorder.recording(environment());
+            var completed = original.testClass("example.A");
+            recorder.begin(completed, "first");
+            var parent = observation(null).start();
+            var scope = executor.submit(parent::openScope).get(3, TimeUnit.SECONDS);
+            recorder.end();
+            first.close();
+            executor.submit(this::call).get(3, TimeUnit.SECONDS);
+            assertEquals(0, recorder.contextAudit().eligibleStarts());
+            try (var second = RecordingSession.open()) {
+                var recording = recorder.recording(environment());
+                var evidence = recording.testClass("example.B");
+                if (callBeforeClose) {
+                    executor.submit(this::call).get(3, TimeUnit.SECONDS);
+                    assertEquals(1, recorder.contextAudit().eligibleStarts());
+                    assertEquals(1, recorder.contextAudit().unattributed());
+                    assertEquals(1, recorder.contextAudit().linkageGaps());
+                }
+                executor.submit(scope::close).get(3, TimeUnit.SECONDS);
+                if (!callBeforeClose) {
+                    // An unowned call proves the closed scope left no released ancestor on this thread.
+                    executor.submit(this::call).get(3, TimeUnit.SECONDS);
+                    assertEquals(1, recorder.contextAudit().eligibleStarts());
+                    assertEquals(1, recorder.contextAudit().unattributed());
+                    assertEquals(0, recorder.contextAudit().linkageGaps());
+                }
+                executor.submit(() -> {
+                    recorder.begin(evidence, "second");
+                    call();
+                    recorder.end();
+                }).get(3, TimeUnit.SECONDS);
+                assertEquals(1, evidence.count());
+                assertEquals(1, evidence.audit.snapshot().eligibleStarts());
+                assertEquals(1, evidence.audit.snapshot().attributed());
+                // The deliberately unowned call must fail verification rather than disappear from the audit.
+                unavailable(second::close);
+            } finally { parent.stop(); }
+        }
+    }
+
+    @Test
     void ac_test_38_detached_cached_context_calls_and_submissions_do_not_resurrect_recording() throws Exception {
         try (var context = cachedContext(); var executor = Executors.newSingleThreadExecutor();
                 var session = RecordingSession.open()) {

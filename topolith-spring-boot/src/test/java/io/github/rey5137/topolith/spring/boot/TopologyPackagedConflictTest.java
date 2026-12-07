@@ -266,16 +266,13 @@ class TopologyPackagedConflictTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true, false", "false, false", "true, true", "false, true"})
-    void ac_topo_13_unresolved_packaged_placeholders_are_compared_as_text(boolean equal, boolean circular)
-            throws Exception {
+    @ValueSource(booleans = {true, false})
+    void ac_topo_13_unresolved_packaged_placeholders_are_compared_as_text(boolean equal) throws Exception {
         String key = "topolith.topology.deployable";
         String generated = "${missing.generated}";
         String packaged = equal ? generated : "${missing.packaged}";
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
-        String placeholders = circular ? "missing.generated=${missing.generated}\n"
-                + "missing.packaged=${missing.packaged}\n" : "";
-        Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n" + placeholders);
+        Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n");
         try (var loader = new Fixtures.RecordingLoader(root)) {
             runner(loader).run(context -> {
                 if (equal) {
@@ -284,6 +281,32 @@ class TopologyPackagedConflictTest {
                     assertConflict(context.getStartupFailure(), key, generated, packaged, "application.properties");
                 }
             });
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"${cycle}/${alias}, ${cycle}/worker", "${cycle}/${alias}, ${cycle}/other",
+            "${cycle}/${alias}, ${cycle}/${alias}", "${cycle}/${alias}, worker", "worker, ${cycle}/worker"})
+    void ac_topo_14_circular_placeholders_defer_packaged_comparison(String generated, String packaged)
+            throws Exception {
+        String key = "topolith.topology.deployable";
+        Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
+        Fixtures.resource(root, "application.properties", key + "=" + packaged + "\ncycle=${cycle}\nalias=worker\n");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            runner(loader).run(context -> assertThat(context).hasNotFailed());
+        }
+    }
+
+    @Test
+    void ac_topo_13_main_application_checks_conflicts_with_a_source_named_bootstrap() throws Exception {
+        Path root = fixture(MODE + "=none\n");
+        Fixtures.resource(root, "application.properties", MODE + "=internal\n");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            runner(loader, "classpath:/application.properties", context ->
+                    context.getEnvironment().getPropertySources().addFirst(
+                            new MapPropertySource("bootstrap", Map.of("spring.config.name", "application"))))
+                    .run(context -> assertConflict(context.getStartupFailure(), MODE, "none", "internal",
+                            "application.properties"));
         }
     }
 

@@ -640,7 +640,8 @@ Source: M14.5, 2026-12-07; owner. R-REP-01, AC-TOPO-19.
 Enumerate every `META-INF/topolith/topology.properties` with the application's class loader. A copy is host-owned
 when it is under the main application class's code source or in an exploded class-path directory reached by a
 `file:` URL. When Boot loads the main class from `BOOT-INF/classes/` or `WEB-INF/classes/`, the outer root of that
-same executable archive is also host-owned. Repackaging keeps the generated `META-INF` entry at that root. Any
+same executable archive is also host-owned. Compare the containing archive for `jar:nested:` and `jar:file:`
+URLs using decoded file paths. Repackaging keeps the generated `META-INF` entry at that root. Any
 copy in a different archive, including a nested dependency jar, is foreign. An exploded copy can live in a
 different root from the main class, including Maven's `target/classes` when the test main class is in
 `target/test-classes` and IDE layouts with separate class and resource roots.
@@ -648,6 +649,8 @@ different root from the main class, including Maven's `target/classes` when the 
 Use exactly one host-owned copy when there are no foreign copies. Any foreign copy or multiple host-owned copies
 fail with TL0091 naming every origin. Zero copies retain the no-generation path, including TL0001 for a missing
 mode. With no main application class, an exploded directory still qualifies and a sole jar copy is also accepted.
+In a native image, a sole embedded `resource:` copy qualifies because AOT validates ownership at build time.
+Multiple copies still fail with TL0091, and TL0063 checks the recorded settings for runtime drift.
 A source already in the environment is reused only when its recorded resource matches the selected URL after these
 checks. In an exploded multi-module IDE or reactor run, a sibling module's `target/classes` copy counts as
 host-owned. Packaged runs reject a sibling's jar copy.
@@ -657,12 +660,15 @@ Source: M14 gate, 2026-12-07; owner. R-TOPO-04, AC-TOPO-12, AC-TOPO-16.
 
 Install the generated source during every environment post-processing invocation at the position specified by
 D-241. Spring Cloud's nested bootstrap context can inherit defaults before the main application's ConfigData is
-available. Skip TL0090 validation in that context. Check the main environment after ConfigData and repeat the
-check before resolving the running topology or recording it for AOT so late property sources participate.
+available. Use the environment created by Spring Cloud's bootstrap listener to identify that context. A property
+source named `bootstrap` in the main environment does not defer TL0090. Check the main environment after
+ConfigData and repeat the check before resolving the running topology or recording it for AOT so late property
+sources participate.
 
 Compare resolved values when both resolve, using D-242's normalization. When both values contain unresolved
 placeholders, compare their text after any partial resolution. When only one side is unresolved, defer the
-comparison until both resolve. A resolved disagreement in a packaged source still fails even if an outside source
+comparison until both resolve. Also defer if a resolver throws without returning partially resolved text, as it
+does for a circular placeholder. A resolved disagreement in a packaged source still fails even if an outside source
 overrides the key. Equal values also pass when Spring Cloud refresh reprocesses ConfigData.
 Source: M14 gate, 2026-12-07; owner. R-TOPO-04, AC-TOPO-13, AC-TOPO-14, AC-TOPO-15.
 

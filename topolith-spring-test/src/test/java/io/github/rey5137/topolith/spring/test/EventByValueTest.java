@@ -149,6 +149,8 @@ class EventByValueTest {
         var appender = new ListAppender<ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
+        var previousLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN); // another test's logging.level.root must not hide the warning
         try {
             runner("internal", true).withPropertyValues("topolith.test.parity=warn").run(context -> {
                 assertNull(context.getStartupFailure());
@@ -177,7 +179,7 @@ class EventByValueTest {
             assertTrue(messages.stream().allMatch(message -> message.contains("TL0045")
                     && message.contains("$.name") && !message.contains("secret")));
         } finally {
-            logger.detachAppender(appender);
+            logger.detachAppender(appender); logger.setLevel(previousLevel);
             appender.stop();
         }
     }
@@ -270,6 +272,8 @@ class EventByValueTest {
         var appender = new ListAppender<ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
+        var previousLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN); // another test's logging.level.root must not hide the warning
         try {
             runner(mode, true).withPropertyValues("topolith.test.parity=warn").run(context -> {
                 var original = new Mutable("published");
@@ -283,7 +287,7 @@ class EventByValueTest {
                 assertFalse(message.contains("private change"));
                 assertFalse(message.contains("TL0070"));
             });
-        } finally { logger.detachAppender(appender); appender.stop(); }
+        } finally { logger.detachAppender(appender); logger.setLevel(previousLevel); appender.stop(); }
     }
 
     @ParameterizedTest

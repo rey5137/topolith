@@ -3,10 +3,12 @@ package io.github.rey5137.topolith.maven;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -15,6 +17,7 @@ import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.yaml.snakeyaml.Yaml;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -67,8 +70,66 @@ class TopologyGenerationIntegrationTest {
         assertTrue(Files.isRegularFile(topolith.resolve("helm/host-values.yaml")));
     }
 
+    @Test
+    @Timeout(200)
+    void ac_topo_26_sample_topology_generates_services_and_values_for_each_selected_deployable() throws Exception {
+        Path repository = temp.resolve("repository");
+        installReactor(repository);
+        Path settings = Files.writeString(temp.resolve("settings.xml"), "<settings/>");
+        Path host = sampleHost("sample", true);
+        Path topolith;
+        Path paymentHost = sampleHost("sample-payment", false);
+        var expected = Map.of("monolith", 8080, "hybrid", 8080, "payment-service", 8081);
+        for (var entry : expected.entrySet()) {
+            String name = entry.getKey();
+            Path current = name.equals("payment-service") ? paymentHost : host;
+            topolith = current.resolve("target/topolith");
+            build(current, repository, settings, "process-classes", "-Dtopolith.kubernetes=true",
+                    "-Dtopolith.deployable=" + name);
+            Map<?, ?> service = new Yaml().load(Files.readString(topolith.resolve("kubernetes/" + name
+                    + "-service.yaml")));
+            assertEquals(Map.of("name", name), service.get("metadata"));
+            var spec = (Map<?, ?>) service.get("spec");
+            assertEquals(Map.of("app.kubernetes.io/name", name), spec.get("selector"));
+            int port = entry.getValue();
+            assertEquals(List.of(Map.of("name", "http", "protocol", "TCP", "port", port, "targetPort", port)),
+                    spec.get("ports"));
+            Map<?, ?> fragment = new Yaml().load(Files.readString(topolith.resolve("helm/" + name
+                    + "-values.yaml")));
+            var modules = (Map<?, ?>) ((Map<?, ?>) fragment.get("topolith")).get("modules");
+            assertEquals(name.equals("payment-service") ? Set.of("payment")
+                    : Set.of("payment", "user"), modules.keySet());
+            if (name.equals("hybrid")) {
+                assertEquals(Map.of("mode", "external", "remote", Map.of("url", "http://localhost:8081")),
+                        modules.get("payment"));
+            }
+        }
+        build(host, repository, settings, "process-classes", "-Dtopolith.kubernetes=true",
+                "-Dtopolith.deployable=gateway");
+        assertFalse(Files.exists(host.resolve("target/topolith/kubernetes/gateway-service.yaml")));
+    }
+
+    /** A host on the sample topology.yml; payment is declared by descriptor, user by package (one per compilation). */
+    private Path sampleHost(String directory, boolean withUser) throws IOException {
+        Path host = fixture(directory, true);
+        if (!withUser) {
+            Files.delete(host.resolve("src/main/java/example/user/package-info.java"));
+        }
+        Path descriptors = host.resolve("src/main/resources/META-INF/topolith/modules");
+        Files.createDirectories(descriptors);
+        Files.writeString(descriptors.resolve("payment.properties"),
+                "format-version=1\napi-version=1\nid=payment\npackage=example.payment\nrequires=\n");
+        Files.copy(Path.of(required("reactor"), "samples/topology.yml"), host.resolve("topology.yml"),
+                StandardCopyOption.REPLACE_EXISTING);
+        return host;
+    }
+
     private Path fixture(boolean configured) throws IOException {
-        Path host = temp.resolve(configured ? "configured" : "without-goal");
+        return fixture(configured ? "configured" : "without-goal", configured);
+    }
+
+    private Path fixture(String directory, boolean configured) throws IOException {
+        Path host = temp.resolve(directory);
         Path sources = host.resolve("src/main/java/example/user");
         Files.createDirectories(sources);
         Files.writeString(sources.resolve("package-info.java"), """

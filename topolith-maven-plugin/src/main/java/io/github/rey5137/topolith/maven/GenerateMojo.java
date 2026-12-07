@@ -76,10 +76,15 @@ public final class GenerateMojo extends AbstractMojo {
         try {
             Path classes = classesDirectory.toPath();
             Files.deleteIfExists(classes.resolve("META-INF/topolith/topology.properties"));
+            Path topolithBuild = buildDirectory.toPath().resolve("topolith");
+            if (TopologyGeneration.canHaveKubernetesOutput(deployable)) {
+                Files.deleteIfExists(topolithBuild.resolve("kubernetes").resolve(deployable + "-service.yaml"));
+                Files.deleteIfExists(topolithBuild.resolve("helm").resolve(deployable + "-values.yaml"));
+            }
             TopologyFile topology = TopologyFile.read(file);
             topology.deployable(deployable);
             var classPath = runtimeClassPath(classes, runtimeClasspathElements, Files.exists(classes));
-            Path topolithDirectory = kubernetes ? buildDirectory.toPath().resolve("topolith") : null;
+            Path topolithDirectory = kubernetes ? topolithBuild : null;
             Path output = TopologyGeneration.write(topology, deployable, ClassPathModel.read(classPath), classes,
                     topolithDirectory);
             getLog().info("Generated topology for '" + deployable + "': " + output);

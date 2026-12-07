@@ -90,8 +90,8 @@ startup with TL0001 under R-MODE-01; the goal moves the explicit-list check to b
 
 - AC-TOPO-04 (M14.2): Unreadable/malformed YAML, unsupported version, unknown keys at every schema level, duplicate
   deployable/module keys, YAML merge keys at any depth, invalid schema or mode, absent mode, non-boolean expose,
-  a port outside 1 through 65535, conflicting `service`/`remote` or URL/service-id, and an absent selection fail with
-  TL0085 and a fix. A merge-key diagnostic names the containing mapping.
+  a port outside 1 through 65535, conflicting `service`/`remote` or URL/service-id, and a selected deployable
+  absent from the file fail with TL0085 and a fix. A merge-key diagnostic names the containing mapping.
 - AC-TOPO-05 (M14.2): An unknown service target, a target missing the module, and a target with that module external,
   loopback, none or unexposed each fail with TL0088 naming the caller, module and target with a fix. A referenced
   discovery id with any such member fails with TL0088 naming the reference, shared id and every failing deployable.
@@ -154,14 +154,17 @@ With `<kubernetes>true</kubernetes>` or `-Dtopolith.kubernetes=true`, `topolith:
 under `${project.build.directory}/topolith/` for the R-TOPO-02 selection. The option defaults to `false`. A selected
 deployable serves when at least one of its modules is `internal` with `expose: true`. For a selection that serves
 no modules, generation with the option on removes both of its stale output files if present (D-218, D-251).
+Whatever the option is set to, and before the topology file is read, the goal also deletes the selected deployable's
+two files from an earlier build, unless the name fails the label-value rule below (D-253).
 
 `kubernetes/<deployable>-service.yaml` contains a Kubernetes `v1` `Service` named by the resolved service id, even
 when the deployable declares a URL. Its `app.kubernetes.io/name` selector uses the deployable name when the service
 id is unique. When multiple deployables resolve to the same id, every serving member emits an identical Service
 with that id as the selector value. The adopter labels the group's pods with this shared value (D-251).
 The Service has one TCP port named `http` with `port` and `targetPort` both set to the deployable's port, or 8080
-when omitted. With Kubernetes output on, every deployable sharing an id must resolve to the same port. A mismatch
-fails the goal with TL0092 naming the service id and every member and its resolved port (D-251).
+when omitted. With Kubernetes output on, every deployable in the selected deployable's service-id group must
+resolve to the same port; other groups are not checked. A mismatch fails the goal with TL0092 naming the service id
+and every member and its resolved port (D-251, D-253).
 The goal emits no chart, Deployment, Ingress or probe configuration (D-218).
 
 Validate the Service name as a DNS-1035 label before emitting it. The label has one to 63 lowercase ASCII letters,
@@ -227,7 +230,9 @@ deterministic ordering and no timestamps.
   `mode`, and contains no topology metadata. Repeated generation with identical input yields identical bytes.
 - AC-TOPO-25 (M15.1): With the option on, an invalid selected deployable name, Service name or selector value
   fails with TL0092 naming the deployable, offending value and violated rule. The selected deployable name is
-  validated even for a shared id. A shared service id with differing resolved ports fails with TL0092 naming
-  the id and every group member and its port.
+  validated even for a shared id. Differing resolved ports in the selected deployable's shared service-id group fail
+  with TL0092 naming the id and every group member and its port; a mismatch in another group does not fail the
+  selection (D-253). The goal deletes the selection's stale pair before reading the file, whatever the option is set
+  to, and skips that delete for a name that fails label-value validation.
 - AC-TOPO-26 (M15.1): The serving sample hosts generate both files. The payment Service name matches the hybrid
   host's remote service id when it uses discovery. If the sample uses a URL, document the reason.

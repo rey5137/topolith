@@ -51,6 +51,11 @@ public final class TopologyGeneration {
         return output;
     }
 
+    /** Whether Kubernetes output could have been written for this deployable name (D-252). */
+    public static boolean canHaveKubernetesOutput(String deployable) {
+        return KubernetesOutput.validDeployableName(deployable);
+    }
+
     static void writeFile(Path output, String contents, Charset charset) throws IOException {
         Files.createDirectories(output.getParent());
         Path temporary = Files.createTempFile(output.getParent(), "topology-", ".tmp");

@@ -26,13 +26,18 @@ final class KubernetesOutput {
 
     private KubernetesOutput() { }
 
+    /** The label-value rule D-252 applies to a selected deployable name. */
+    static boolean validDeployableName(String name) {
+        return LABEL_VALUE.matcher(name).matches();
+    }
+
     static void write(TopologyFile topology, String name, Path directory) throws IOException {
         var deployable = topology.deployable(name);
         checkName(topology, name, name, "deployable name", LABEL_VALUE, "Kubernetes label value");
-        var groups = serviceGroups(topology);
-        boolean serves = deployable.modules().values().stream().anyMatch(TopologyFile::serves);
         String serviceId = deployable.serviceId();
-        String selector = groups.get(serviceId).size() > 1 ? serviceId : name;
+        var group = serviceGroup(topology, serviceId);
+        boolean serves = deployable.modules().values().stream().anyMatch(TopologyFile::serves);
+        String selector = group.size() > 1 ? serviceId : name;
         if (serves) {
             checkName(topology, name, serviceId, "Service name", SERVICE_NAME, "DNS-1035 label");
         }
@@ -53,19 +58,18 @@ final class KubernetesOutput {
         TopologyGeneration.writeFile(values, fragment, StandardCharsets.UTF_8);
     }
 
-    private static Map<String, Map<String, Integer>> serviceGroups(TopologyFile topology) {
-        var groups = new TreeMap<String, Map<String, Integer>>();
-        topology.deployables().forEach((name, deployable) ->
-                groups.computeIfAbsent(deployable.serviceId(), id -> new TreeMap<>()).put(name, port(deployable)));
-        groups.forEach((id, members) -> {
-            if (new HashSet<>(members.values()).size() > 1) {
-                throw new TopolithException(new Diagnostic(TopolithCode.TL0092,
-                        "Topology file '" + topology.file() + "': service-id '" + id
-                                + "' requires matching Kubernetes ports, but deployables resolve to " + members + ".",
-                        "Set the same port for every deployable sharing this service-id."));
-            }
+    private static Map<String, Integer> serviceGroup(TopologyFile topology, String serviceId) {
+        var members = new TreeMap<String, Integer>();
+        topology.deployables().forEach((name, deployable) -> {
+            if (deployable.serviceId().equals(serviceId)) members.put(name, port(deployable));
         });
-        return groups;
+        if (new HashSet<>(members.values()).size() > 1) {
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0092,
+                    "Topology file '" + topology.file() + "': service-id '" + serviceId
+                            + "' requires matching Kubernetes ports, but deployables resolve to " + members + ".",
+                    "Set the same port for every deployable sharing this service-id."));
+        }
+        return members;
     }
 
     private static int port(TopologyFile.Deployable deployable) {

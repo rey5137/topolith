@@ -187,6 +187,32 @@ class TopologyGenerationTest {
         assertTrue(Files.isRegularFile(generate(topology)));
     }
 
+    @Test
+    void ac_topo_25_port_mismatch_in_another_group_does_not_fail_an_unrelated_selection() throws Exception {
+        module("user", "");
+        var topology = TopologyFile.read(yaml("""
+                version: 1
+                deployables:
+                  a: {service-id: x, modules: {user: {mode: internal, expose: true}}}
+                  b: {service-id: x, port: 9090, modules: {user: {mode: internal, expose: true}}}
+                  c: {modules: {user: {mode: internal, expose: true}}}
+                  d: {modules: {user: internal}}
+                """));
+        generateKubernetes(topology, "c");
+        assertService("c", "c", "c", 8080);
+        Files.createDirectories(serviceFile("d").getParent());
+        Files.createDirectories(valuesFile("d").getParent());
+        Files.writeString(serviceFile("d"), "stale");
+        Files.writeString(valuesFile("d"), "stale");
+        generateKubernetes(topology, "d");
+        assertFalse(Files.exists(serviceFile("d")));
+        assertFalse(Files.exists(valuesFile("d")));
+        var failure = assertThrows(TopolithException.class, () -> generateKubernetes(topology, "a"));
+        assertEquals(TopolithCode.TL0092, failure.code());
+        assertTrue(failure.getMessage().contains("a=8080") && failure.getMessage().contains("b=9090"),
+                failure::getMessage);
+    }
+
     private void assertInvalidKubernetesName(String name, String id, String invalid, String rule) throws Exception {
         var topology = TopologyFile.read(yaml(servingTopology(name, id)));
         var failure = assertThrows(TopolithException.class, () -> generateKubernetes(topology, name));

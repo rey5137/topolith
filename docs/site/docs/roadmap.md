@@ -1,6 +1,6 @@
 # Roadmap
 
-## Released: 0.2.0
+## Next release: 0.2.0
 
 - The [extraction report](guide/extraction-report.md) uses bytecode to identify extraction blockers and costs.
 - [Recorded call evidence](testing.md#recording-calls) adds test-attributed call costs and coverage to the report.

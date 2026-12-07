@@ -258,6 +258,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-250 | **Separate report target** | Four-component options and report version 1 | M14 gate, 2026-12-07; owner |
 | D-251 | **Shared Service selector** | One Service spans deployables sharing an id | M15.1, 2026-12-07; owner |
 | D-252 | **TL0092 for invalid Kubernetes names** | Report the violated rule | M15.1, 2026-12-07; owner |
+| D-253 | **Selection-scoped Kubernetes checks** | Own group only; goal deletes the stale pair up front | M15 gate, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -705,8 +706,9 @@ Opt-in generation writes a Service and values fragment only for the selected dep
 module. A selection serving no modules loses any stale pair. The Service name is the resolved service id even for
 a deployable with a URL. A unique id selects pods by deployable name. Serving deployables sharing a resolved id
 emit an identical Service and the adopter labels their pods with `app.kubernetes.io/name: <service-id>`.
-With the option on, every member of a shared id must have the same resolved port (explicit or 8080). Mismatches
-fail with TL0092 naming the id and every member and port.
+With the option on, every member of the selected deployable's shared id group must have the same resolved port
+(explicit or 8080); other groups are not checked (D-253). Mismatches fail with TL0092 naming the id and every member
+and port.
 Source: M15.1, 2026-12-07; owner. R-TOPO-05, AC-TOPO-22, AC-TOPO-23, AC-TOPO-25, D-218, D-249.
 
 ### D-252 — Invalid Kubernetes names fail generation
@@ -714,7 +716,18 @@ Source: M15.1, 2026-12-07; owner. R-TOPO-05, AC-TOPO-22, AC-TOPO-23, AC-TOPO-25,
 Opt-in generation fails with TL0092 if the selected deployable name fails Kubernetes label-value validation, even
 for a shared id or a deployable serving no modules. An emitted Service name must pass DNS-1035 and its selector
 must pass label-value validation. The diagnostic names the selected deployable, offending value and violated rule.
+Only the selected deployable's own name, id and group are checked (D-253).
 Source: M15.1, 2026-12-07; owner. R-TOPO-05, AC-TOPO-25, INV-10.
+
+### D-253 — Kubernetes checks cover the selection only
+
+TL0092's mismatched-port rule covers only the selected deployable's service-id group, never another group in the file,
+so an unrelated or non-serving deployable no longer fails on another team's ports (confirms D-252's port rule).
+The goal deletes the selected deployable's `<name>-service.yaml` and `<name>-values.yaml` before it reads the topology
+file, whatever `<kubernetes>` is set to, as it does the stale `topology.properties`; a failure or turning the option
+off leaves no stale pair. It skips the delete when the name fails the label-value rule (D-252), since no file can
+exist under such a name and it rules out path separators and `..`.
+Source: M15 gate, 2026-12-07; owner. R-TOPO-05, AC-TOPO-25, D-251, D-252.
 
 ### D-225 — Unreadable inputs
 

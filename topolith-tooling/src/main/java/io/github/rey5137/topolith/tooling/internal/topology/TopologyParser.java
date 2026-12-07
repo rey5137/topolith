@@ -119,11 +119,12 @@ final class TopologyParser {
     }
 
     private Mode mode(Object value, String location) {
+        String action = "Set mode to internal, external, loopback or none.";
         if (value instanceof String configured) {
-            return Mode.parse(configured).orElseThrow(() -> invalid(location, "invalid mode '" + configured + "'",
-                    "Set mode to internal, external, loopback or none."));
+            return Mode.parse(configured)
+                    .orElseThrow(() -> invalid(location, "invalid mode '" + configured + "'", action));
         }
-        throw invalid(location, "missing or non-string mode", "Set mode to internal, external, loopback or none.");
+        throw invalid(location, "missing or non-string mode", action);
     }
 
     private Map<?, ?> mapping(Object value, String location) {
@@ -198,12 +199,17 @@ final class TopologyParser {
                         failureLocation = location;
                         throw new YAMLException("YAML merge key '<<' is unsupported");
                     }
-                    String key = keyNode instanceof ScalarNode scalar ? scalar.getValue() : "[key]";
-                    if (keyNode instanceof ScalarNode && !keys.add(key)) {
-                        failureLocation = location;
-                        throw new YAMLException("duplicate mapping key '" + key + "'");
+                    String key;
+                    if (keyNode instanceof ScalarNode scalar) {
+                        key = scalar.getValue();
+                        if (!keys.add(key)) {
+                            failureLocation = location;
+                            throw new YAMLException("duplicate mapping key '" + key + "'");
+                        }
+                    } else {
+                        key = "[key]";
+                        index(keyNode, location + "." + key);
                     }
-                    if (!(keyNode instanceof ScalarNode)) index(keyNode, location + ".[key]");
                     index(entry.getValueNode(), location + "." + key);
                 }
             } else if (node instanceof SequenceNode sequence) {

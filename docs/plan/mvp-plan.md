@@ -10,6 +10,7 @@ loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003'
 
 Milestones M12–M15 make up release **0.2.0**: RFC 0005's extraction report (M12, M13), topology as configuration
 (M14) and Kubernetes output (M15), D-210.
+Milestones M16–M19 make up release **0.3.0**: RFC 0006's legacy adoption, D-255.
 
 ---
 
@@ -310,3 +311,59 @@ Builds RFC 0005 Part K (D-218) and releases 0.2.0.
 
 **Exit:** the sample's serving deployables get a `Service` and values fragment whose names match each host's
 `remote.service-id`, and 0.2.0 is ready to tag on the owner's decision.
+
+## 17. M16 — Module configuration files
+
+Release 0.3.0 (D-255) starts here. Builds RFC 0006 Part C (D-256, D-257).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M16.1 | Spike first (RFC 0006 spike 1: a property source the topology post-processor adds after config-data loading sits below `application.yml`, is visible to AOT and the actuator's origin lookup, and `<id>-<profile>.yml` resolves for active profiles); a failed spike stops the slice for an owner decision. Then `<revision>` to `0.3.0-SNAPSHOT`; spec: R-CONF-01 and its ACs in `api/11-modes-activation.md`; `62-roadmap` covers 0.3.0 (R-ROAD-01 scope, R-ROAD-02 M16–M19); TL0093 (key outside `<id>.`) and TL0094 (root `application.*` in a module's descriptor root) in `reference/90` with their `TopolithCode` constants | Spike recorded; M16 rules, ACs and TL rows written |
+| M16.2 | Loading: `config/modules/<id>.yml`/`.properties` and profile variants for `internal` and `loopback` modules, below config data and the generated topology, in host module order, named `topolith module config '<id>' [<resource>]`; AOT records the set; INV-2 test that `none` and `external` load nothing | M16.2-owned ACs |
+| M16.3 | Checks: TL0093 naming file, key and target; TL0094 for every module with a descriptor whatever its mode; the sample `payment` moved to `config/modules/payment.yml`; legacy-adoption guide step 3; CHANGELOG | M16.3-owned ACs; sample green |
+
+**Model:** `opus` / `high` with an architect review (activation, INV-2, INV-4, AOT).
+
+**Exit:** a module file is loaded only for `internal` and `loopback` modules, a host value wins, both TL codes are raised
+by a test, and an AOT host carries the same sources.
+
+## 18. M17 — The `adopt` goal
+
+Builds RFC 0006 Part A (D-258, D-259).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M17.1 | Spike first (RFC 0006 spike 3: copying Flyway's history into the module's tracking table lets Flyway validate and skip every moved script on a database built by the old layout); a failed spike stops the slice. Spec: new child file `api/19-adopt.md` (R-ADOPT-01 goal and output, R-ADOPT-02 checks, R-ADOPT-03 apply) and its ACs; SPEC.md routing row; TL0095 onward for an absent or ambiguous module or contract package, an existing apply target and a `TODO` step under `fail-on=todo` | Spike recorded; M17 rules, ACs and TL rows written |
+| M17.2 | `topolith-tooling`: the `@Incubating` adoption analysis and the seven step checks over classes, resources and the effective POM model; Markdown and JSON writers; a legacy-shaped fixture per step in each state | M17.2-owned ACs |
+| M17.3 | `topolith:adopt` in `topolith-maven-plugin` (`-Dtopolith.module`, `-Dtopolith.adopt.api`, `-Dtopolith.adopt.fail-on`, `-Dtopolith.adopt.apply`); apply writes `package-info.java`, moves the scripts and writes `<id>-history.sql` (Flyway and Liquibase), refusing on an existing target; a test applying the SQL to a database built by the old layout | M17.3-owned ACs |
+
+**Exit:** every step reports `DONE`, `TODO` and `NOT_APPLICABLE` on its fixture, apply is idempotent and refuses an
+existing target, and the history SQL runs no migration twice.
+
+## 19. M18 — Data-ownership checks
+
+Builds RFC 0006 Part O (D-260 to D-263).
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M18.1 | Spike first (RFC 0006 spike 2: the SQL parser reads every statement Hibernate 7 and Spring Data JDBC emit for the samples on H2 and PostgreSQL, and the `topolith.module.call` observation is current on the thread that flushes at commit in internal and loopback mode); a failed spike stops the slice. Spec: R-ARCH-08 and the R-ARCH-03 `table` line in `test/20-boundaries.md`, R-REP-03's recorded tables, their ACs; TL codes for a cross-owner statement and an unparsed statement under `unparsed=fail`; TL0030 extended | Spike recorded; M18 rules, ACs and TL rows written |
+| M18.2 | Ownership model in `topolith-core`/`topolith-tooling` (entity tables, `db/modules/<id>` DDL); the `topolith-spring-test` `DataSource` wrapper and listener under `topolith.test.data-ownership`, attribution by observation then innermost module frame; `JdbcTemplate`, native-query and flush-at-commit fixtures; production contexts get no wrapper | M18.2-owned ACs |
+| M18.3 | The `table` baseline line (written from a `warn` run, shrink-only); recorded cross-owner hits and the report's `SHARED_TABLE` with `source: recorded`; docs-site data-ownership page; CHANGELOG | M18.3-owned ACs |
+
+**Model:** `opus` / `high` (attribution in every mode, parity of the check in internal and loopback).
+
+**Exit:** a cross-owner statement fails in internal and loopback mode with module, table, owner and calling frame,
+a baselined one passes and can't come back once removed, and the report lists a recorded shared table.
+
+## 20. M19 — Pilot and 0.3.0
+
+Builds RFC 0006 Part P (D-264) and releases 0.3.0.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M19.1 | `samples/legacy/inventory-service` (legacy-shaped: root `application.yml`, `db/migration`, controllers at `/items`, its own `DataSource`); a CI step running `topolith:adopt` against a committed expected report | CI checks the expected report |
+| M19.2 | The adopted `samples/legacy/inventory` (`-api`, `-module`, `-service`) running standalone and in the monolith with the same contract tests; its history SQL bringing a legacy-built database up to date | Both runs green in CI |
+| M19.3 | Legacy-adoption guide rewritten around the goal; the roadmap page (0.3.0 released scope); CHANGELOG 0.3.0 section; release checks per R-BUILD | Release checks green; docs site and CHANGELOG cover 0.3.0 |
+
+**Exit:** the legacy sample is bundled into the monolith and still runs standalone (RFC 0001 §10's criterion), and
+0.3.0 is ready to tag on the owner's decision.

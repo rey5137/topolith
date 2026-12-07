@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.security.CodeSource;
 import java.time.Duration;
@@ -26,6 +27,7 @@ import org.springframework.boot.origin.OriginLookup;
 import org.springframework.boot.origin.OriginTrackedResource;
 import org.springframework.boot.origin.PropertySourceOrigin;
 import org.springframework.boot.origin.TextResourceOrigin;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
 import org.springframework.core.convert.ConversionException;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -36,6 +38,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.util.PlaceholderResolutionException;
+import org.springframework.util.ResourceUtils;
 
 /** Loads generated topology before topology resolution (R-TOPO-04). */
 final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
@@ -45,7 +48,7 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         MutablePropertySources sources = environment.getPropertySources();
-        URL resource = ownedResource(application);
+        URL resource = ownedResource(application, NativeDetector.inNativeImage());
         PropertySource<?> existing = sources.get(SOURCE_NAME);
         GeneratedSource generated = null;
         if (resource != null) {
@@ -64,7 +67,7 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         checkPackaged(environment);
     }
 
-    private static URL ownedResource(SpringApplication application) {
+    static URL ownedResource(SpringApplication application, boolean nativeImage) {
         try {
             var resources = Collections.list(application.getClassLoader().getResources(RESOURCE));
             if (resources.isEmpty()) {
@@ -76,7 +79,8 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
             if (resources.size() == 1) {
                 URL resource = resources.getFirst();
                 if (resource.getProtocol().equals("file") || belongsTo(resource, location)
-                        || (main == null && resource.getProtocol().equals("jar"))) {
+                        || (main == null && resource.getProtocol().equals("jar"))
+                        || (nativeImage && resource.getProtocol().equals("resource"))) {
                     return resource;
                 }
             }
@@ -105,18 +109,44 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
             return true;
         }
 
-        // Boot keeps META-INF at the outer archive root when it moves classes into a nested directory.
-        String nestedPrefix = "jar:nested:";
-        if (!root.startsWith(nestedPrefix)) {
+        // Repackaging keeps META-INF at the outer archive root when it moves the classes.
+        String filePrefix = "jar:file:";
+        String resourceEntry = "!/" + RESOURCE;
+        int resourceSeparator = origin.length() - resourceEntry.length();
+        if (!origin.startsWith(filePrefix) || !origin.endsWith(resourceEntry)
+                || origin.indexOf("!/", filePrefix.length()) != resourceSeparator) {
             return false;
         }
-        int separator = root.indexOf("/!", nestedPrefix.length());
+        String nestedPrefix = "jar:nested:";
+        boolean nested = root.startsWith(nestedPrefix);
+        String prefix = nested ? nestedPrefix : filePrefix;
+        if (!root.startsWith(prefix)) {
+            return false;
+        }
+        int separator = root.indexOf(nested ? "/!" : "!/", prefix.length());
         if (separator < 0) {
             return false;
         }
         String entry = root.substring(separator + 2);
-        return (entry.equals("BOOT-INF/classes/!/") || entry.equals("WEB-INF/classes/!/"))
-                && origin.equals("jar:file:" + root.substring(nestedPrefix.length(), separator) + "!/" + RESOURCE);
+        String classesSuffix = nested ? "/classes/!/" : "/classes/";
+        if (!entry.equals("BOOT-INF" + classesSuffix) && !entry.equals("WEB-INF" + classesSuffix)) {
+            return false;
+        }
+        String archive = root.substring(prefix.length(), separator);
+        String resourceArchive = origin.substring(filePrefix.length(), resourceSeparator);
+        if (archive.equals(resourceArchive)) {
+            return true;
+        }
+        try {
+            var hostFile = ResourceUtils.toURI("file:" + archive);
+            var resourceFile = ResourceUtils.toURI("file:" + resourceArchive);
+            return hostFile.getPath() != null && hostFile.getPath().equals(resourceFile.getPath())
+                    && Objects.equals(hostFile.getAuthority(), resourceFile.getAuthority())
+                    && Objects.equals(hostFile.getQuery(), resourceFile.getQuery())
+                    && Objects.equals(hostFile.getFragment(), resourceFile.getFragment());
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     private static GeneratedSource load(URL url) {
@@ -132,9 +162,10 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
 
     static void checkPackaged(ConfigurableEnvironment environment) {
         var sources = environment.getPropertySources();
-        // Spring Cloud adds this marker to its nested environment before the host's ConfigData is available.
+        // Spring Cloud creates a dedicated environment for bootstrap before the host's ConfigData is available.
         var bootstrap = sources.get("bootstrap");
-        if (bootstrap != null && bootstrap.containsProperty("spring.config.name")) {
+        if (bootstrap != null && bootstrap.containsProperty("spring.config.name") && environment.getClass().getName()
+                .startsWith("org.springframework.cloud.bootstrap.BootstrapApplicationListener$")) {
             return;
         }
         if (!(sources.get(SOURCE_NAME) instanceof GeneratedSource generated)) {
@@ -143,6 +174,9 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         for (String key : generated.getPropertyNames()) {
             ConfigurationPropertyName name = ConfigurationPropertyName.of(key);
             ComparedValue expected = comparedValue(environment, key, generated.getProperty(key));
+            if (expected == null) {
+                continue;
+            }
             for (PropertySource<?> source : environment.getPropertySources()) {
                 if (source == generated || ConfigurationPropertySources.isAttachedConfigurationPropertySource(source)) {
                     continue;
@@ -151,7 +185,8 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
                 var property = adapted == null ? null : adapted.getConfigurationProperty(name);
                 if (property != null && packaged(source, property.getOrigin())) {
                     ComparedValue actual = comparedValue(environment, key, property.getValue());
-                    if (expected.resolved() == actual.resolved() && !equivalent(key, expected, actual)) {
+                    if (actual != null && expected.resolved() == actual.resolved()
+                            && !equivalent(key, expected, actual)) {
                         throw new TopolithException(new Diagnostic(TopolithCode.TL0090,
                                 "Packaged property '" + key + "' has value '" + actual.value() + "' from "
                                         + describe(source, property.getOrigin())
@@ -188,19 +223,21 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
 
     private static ComparedValue comparedValue(ConfigurableEnvironment environment, String key, Object value) {
         String text = value.toString();
+        String resolved;
         try {
-            String resolved = environment.resolveRequiredPlaceholders(text);
-            if (key.startsWith(TopologyResolver.MODES + ".") && key.endsWith(".mode")) {
-                resolved = Mode.parse(resolved).map(Mode::id).orElse(resolved);
-            }
-            return new ComparedValue(resolved, true);
-        } catch (PlaceholderResolutionException e) {
             try {
+                resolved = environment.resolveRequiredPlaceholders(text);
+            } catch (PlaceholderResolutionException e) {
                 return new ComparedValue(environment.resolvePlaceholders(text), false);
-            } catch (PlaceholderResolutionException circular) {
-                return new ComparedValue(text, false);
             }
+        } catch (RuntimeException e) {
+            // There is no comparable text when even lenient resolution throws, for example on a cycle.
+            return null;
         }
+        if (key.startsWith(TopologyResolver.MODES + ".") && key.endsWith(".mode")) {
+            resolved = Mode.parse(resolved).map(Mode::id).orElse(resolved);
+        }
+        return new ComparedValue(resolved, true);
     }
 
     private static boolean equivalent(String key, ComparedValue expected, ComparedValue actual) {

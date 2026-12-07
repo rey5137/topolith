@@ -108,10 +108,12 @@ startup with TL0001 under R-MODE-01; the goal moves the explicit-list check to b
 An `EnvironmentPostProcessor` enumerates every `META-INF/topolith/topology.properties` on the application class
 path before topology resolution and AOT processing. It accepts one copy under the main application class's code
 source or in an exploded class-path directory. If the main class is under `BOOT-INF/classes/` or `WEB-INF/classes/`,
-the outer root of that same executable archive is also host-owned. Copies in other archives, including nested
-dependency jars, are foreign. Any foreign copy or multiple host-owned copies fail with TL0091 naming every origin.
-Without a main application class, a sole jar copy also qualifies. Reuse an existing generated source only when its
-origin matches the selected resource (D-247).
+the outer root of that same executable archive is also host-owned. Match the decoded archive path for Boot's
+`jar:nested:` and standard `jar:file:` URLs. Copies in other archives, including nested dependency jars, are
+foreign. Any foreign copy or multiple host-owned copies fail with TL0091 naming every origin. Without a main
+application class, a sole jar copy also qualifies. In a native image, a sole embedded `resource:` copy qualifies
+after build-time AOT ownership validation. Multiple copies still fail with TL0091 and runtime settings drift is
+checked with TL0063. Reuse an existing generated source only when its origin matches the selected resource (D-247).
 
 The processor inserts the generated source directly above `defaultProperties`, or last when that source is absent,
 below every other source. Boot's `DefaultPropertiesPropertySource.moveToEnd` keeps `defaultProperties` last;
@@ -131,9 +133,11 @@ packaged exception to this resource-origin discriminator (D-241, D-242).
 A packaged value disagreeing with a generated key fails startup with TL0090, naming the key, both values, both
 origins and a fix. Check each packaged source even when an outside source overrides it. Compare resolved values,
 applying R-MODE-01's mode normalization (D-242). Compare partially resolved text when both sides have unresolved
-placeholders. Defer when only one side is unresolved. Install the source in Spring Cloud's nested bootstrap
-context, then validate the main application's environment after ConfigData. Recheck before topology resolution
-for activation and AOT, including late properties (D-248).
+placeholders. Defer when only one side is unresolved or a resolver throws without returning partially resolved
+text, including on a cycle. Install the source in Spring Cloud's nested bootstrap context and defer validation in
+its dedicated environment. Validate the main application's environment after ConfigData even if a host property
+source is named `bootstrap`. Recheck before topology resolution for activation and AOT, including late properties
+(D-248).
 
 Outside sources win according to Boot's ordering. The actuator reports each running mode's origin as captured
 during resolution, preserving source identity and available file/line or property-source information (R-VAL-05).
@@ -149,10 +153,12 @@ Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
 - AC-TOPO-13 (M14.4): Differing packaged application YAML/properties, active profile files, class-path imports and
   default properties each fail startup with TL0090 naming the key, both values and origins and a fix, including
   when an outside value overrides the conflict; the generated source never conflicts with itself. In a Cloud
-  bootstrap startup, disagreement in the main application's resolved values still fails.
+  bootstrap startup, disagreement in the main application's resolved values still fails. A host property source
+  named `bootstrap` does not bypass the check.
 - AC-TOPO-14 (M14.4): Equal packaged/default values start, including normalized equal modes and resolved equal
   placeholder values; a file that is not loaded contributes no conflict. Equal generated and packaged values
   also pass Spring Cloud bootstrap and ConfigData refresh with the placeholder resolved in the main application.
+  A circular placeholder defers the comparison without a resolver exception or TL0090 from the comparison.
 - AC-TOPO-15 (M14.4): Command-line, system-property, environment-variable and test-property overrides win in Boot's
   order, as do filesystem files loaded by location or import; R-VAL-05 reports their effective mode origins.
   A late `@DynamicPropertySource` value can resolve a packaged comparison before activation. Disagreeing
@@ -161,9 +167,10 @@ Implements INV-4, D-217, D-241, D-242, D-247 and D-248.
   TL0001 for a missing known module's mode and accepting its existing packaged settings. A dependency-only jar
   copy, a host copy and dependency jar in either class-path order, or two exploded copies fail with TL0091 naming
   every origin. A sole host jar or exploded copy is accepted, including split class and resource roots. A sole
-  outer-root copy in the host's executable JAR or WAR is accepted. A nested dependency copy fails with TL0091
-  whether or not an outer-root copy exists. With no main application class, one jar or exploded copy is accepted
-  and two copies fail.
+  outer-root copy in the host's executable JAR or WAR is accepted with Boot's nested URLs or a standard jar URL.
+  A nested dependency copy fails with TL0091 whether or not an outer-root copy exists. With no main application
+  class, one jar or exploded copy is accepted and two copies fail. Native startup accepts one embedded copy and
+  rejects multiple copies with TL0091.
 - AC-TOPO-17 (M14.4): AOT processing reads the generated file's settings and records the R-AOT-01 topology; unchanged
   JVM AOT startup passes and changing a recorded mode, expose or service id from the file fails with TL0063 naming
   the recorded and runtime values. Runtime URLs retain R-AOT-01's runtime behavior. A late placeholder that resolves

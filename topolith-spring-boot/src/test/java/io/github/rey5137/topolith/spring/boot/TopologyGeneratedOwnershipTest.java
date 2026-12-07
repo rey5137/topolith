@@ -1,11 +1,17 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.zip.CRC32;
@@ -85,6 +91,53 @@ class TopologyGeneratedOwnershipTest {
             process(environment, loader, loader.loadClass(Owner.class.getName()));
             assertThat(environment.getProperty(MODE)).isEqualTo("none");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void ac_topo_16_standard_war_url_checks_which_archive_owns_the_outer_root(boolean sameArchive) throws Exception {
+        Path withTopology = executableArchive("WEB-INF", true);
+        Path host = withTopology;
+        if (!sameArchive) {
+            withTopology = Files.move(withTopology, temp.resolve("other app.war"));
+            host = executableArchive("WEB-INF", false);
+        }
+        URL classes = URI.create("jar:" + host.toUri() + "!/WEB-INF/classes/").toURL();
+        try (var loader = new URLClassLoader(new URL[] {classes, withTopology.toUri().toURL()},
+                ClassLoader.getPlatformClassLoader())) {
+            var environment = new StandardEnvironment();
+            Class<?> main = loader.loadClass(Owner.class.getName());
+            assertThat(main.getProtectionDomain().getCodeSource().getLocation()).hasToString(classes.toString());
+            if (sameArchive) {
+                process(environment, loader, main);
+                assertThat(environment.getProperty(MODE)).isEqualTo("none");
+            } else {
+                var failure = assertThrows(TopolithException.class, () -> process(environment, loader, main));
+                assertThat(failure.code()).isEqualTo(TopolithCode.TL0091);
+                assertThat(failure).hasMessageContaining("other%20app.war!/" + RESOURCE);
+            }
+        }
+    }
+
+    @Test
+    void ac_topo_16_sole_embedded_copy_is_host_owned_only_in_a_native_image() throws Exception {
+        URL embedded = embeddedResource("host");
+        var application = embeddedApplication(embedded);
+        assertThat(TopologyEnvironmentPostProcessor.ownedResource(application, true)).isSameAs(embedded);
+        var failure = assertThrows(TopolithException.class,
+                () -> TopologyEnvironmentPostProcessor.ownedResource(application, false));
+        assertThat(failure.code()).isEqualTo(TopolithCode.TL0091);
+    }
+
+    @Test
+    void ac_topo_16_multiple_embedded_copies_fail_in_a_native_image() throws Exception {
+        URL host = embeddedResource("host");
+        URL dependency = embeddedResource("dependency");
+        var application = embeddedApplication(host, dependency);
+        var failure = assertThrows(TopolithException.class,
+                () -> TopologyEnvironmentPostProcessor.ownedResource(application, true));
+        assertThat(failure.code()).isEqualTo(TopolithCode.TL0091);
+        assertThat(failure).hasMessageContaining(host.toString()).hasMessageContaining(dependency.toString());
     }
 
     @ParameterizedTest
@@ -180,6 +233,27 @@ class TopologyGeneratedOwnershipTest {
         var application = new SpringApplication(new DefaultResourceLoader(loader), Owner.class);
         application.setMainApplicationClass(main);
         new TopologyEnvironmentPostProcessor().postProcessEnvironment(environment, application);
+    }
+
+    private static SpringApplication embeddedApplication(URL... urls) {
+        ClassLoader loader = new ClassLoader() {
+            @Override
+            public Enumeration<URL> getResources(String name) throws IOException {
+                return name.equals(RESOURCE) ? Collections.enumeration(List.of(urls)) : super.getResources(name);
+            }
+        };
+        var application = new SpringApplication(new DefaultResourceLoader(loader), Owner.class);
+        application.setMainApplicationClass(Owner.class);
+        return application;
+    }
+
+    private static URL embeddedResource(String root) throws IOException {
+        return URL.of(URI.create("resource:/" + root + "/" + RESOURCE), new URLStreamHandler() {
+            @Override
+            protected URLConnection openConnection(URL url) throws IOException {
+                throw new IOException("Ownership checks only enumerate resources");
+            }
+        });
     }
 
     private Path exploded(String path, String mode) throws IOException {

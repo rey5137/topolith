@@ -225,7 +225,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-213 | **The call recorder ships in 0.2.0: an `ObservationHandler` on `topolith.module.call` in `topolith-spring-test`, on with `topolith.test.record-calls=true`, writing `target/topolith/calls/<test class>.jsonl`; the report adds chatty calls (above `topolith.report.chatty-threshold`, default 10, per root call), bounce-back call chains and measured volume, each naming its test** (RFC 0005 R-3) | Chatty calls and call chains are the costs adopters underestimate most, and bytecode cannot rank them | RFC 0005, 2026-12-05; owner |
 | D-214 | **The topology file model and checks and the report analysis live in a new build-time module `topolith-tooling` (JDK, `topolith-core`, ASM, SnakeYAML) behind an `@Incubating` API; `topolith-maven-plugin` is a thin front end, and an ArchUnit rule keeps `topolith-tooling` off every runtime module** (RFC 0005 R-4) | A Gradle task or a JUnit call can reuse it; `topolith-core` stays JDK-only and the runtime never parses YAML (INV-7) | RFC 0005, 2026-12-05; owner |
 | D-215 | **`topology.yml` (default at the Maven multi-module root, `version: 1`) lists deployables, each with a module map mirroring `topolith.modules.<id>.*` (mode, `expose`, `remote`), an optional `service-id`, `url` and `port`; `service: <deployable>` points an external module at a deployable of the file. Timeouts, resilience and audiences stay in host configuration** (RFC 0005 T-1; replaces RFC 0001 §9's lists) | The keys and docs adopters already use; lists cannot carry exposure or a per-module remote | RFC 0005, 2026-12-05; owner |
-| D-216 | **`topolith:generate` (phase `generate-resources`, deployable `topolith.deployable`, default the artifact id) checks the file against the host's class path and the other deployables and writes `META-INF/topolith/topology.properties`; a missing or unknown module, a `service:` naming no internal exposed deployable, a required module `none` in the deployable, and an invalid file fail the build. No goal reads another host's build; a host without the goal or the resource is unchanged** (RFC 0005 T-2, T-3, T-5) | INV-3 and INV-4 at build time and across processes; the file is in the JAR before AOT, so D-170 covers it unchanged (INV-9) | RFC 0005, 2026-12-05; owner |
+| D-216 | **`topolith:generate` (phase `generate-resources`, deployable `topolith.deployable`, default the artifact id) checks the file against the host's class path and the other deployables and writes `META-INF/topolith/topology.properties`; a missing or unknown module, a `service:` naming no internal exposed deployable, a required module `none` in the deployable, and an invalid file fail the build. No goal reads another host's build; a host without the goal or the resource is unchanged** (RFC 0005 T-2, T-3, T-5). Phase and output: Superseded by D-245. | INV-3 and INV-4 at build time and across processes; the file is in the JAR before AOT, so D-170 covers it unchanged (INV-9) | RFC 0005, 2026-12-05; owner |
 | D-217 | **The generated resource is the lowest-precedence property source. A packaged config file setting a generated key to another value fails startup naming both values and origins; the same value is allowed; outside sources (command line, system properties, environment, test property sources) win and the `topolith` actuator endpoint shows each mode's origin** (RFC 0005 T-4) | No silent winner inside the artifact (INV-4), while operators, the mode matrix and container tests keep Boot's ordering | RFC 0005, 2026-12-05; owner |
 | D-218 | **With `<kubernetes>true</kubernetes>`, `topolith:generate` writes a `Service` (named by the `service-id`, port default 8080, selector `app.kubernetes.io/name`) and a Helm values fragment with the `topolith.modules` map per serving deployable; no chart, `Deployment`, `Ingress` or probes** (RFC 0005 K-1, K-2) | Topolith writes only what the topology decides, so names cannot drift; image, resources and rollout differ per adopter | RFC 0005, 2026-12-05; owner |
 | D-219 | **Loop calls; see below** | Common chatty calls | RFC 0005 spike 1, 2026-12-05; owner |
@@ -250,6 +250,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-242 | **Packaged origins and conflict comparison; see below** | No silent packaged winner | M14.1, 2026-12-07 |
 | D-243 | **Topology diagnostic groups; see below** | One code per repair | M14.1, 2026-12-07 |
 | D-244 | **Topology schema and generated metadata; see below** | Stable build input | M14.1, 2026-12-07 |
+| D-245 | **Generation after compile; see below** | Host-defined descriptors | M14.3, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -598,12 +599,24 @@ Duplicate mapping keys fail, including deployable and module ids; a missing sele
 Other runtime knobs stay in host configuration as D-215 requires. Deployable port is serving metadata, never an
 implicit `server.port` setting.
 
-The goal writes beneath `${project.build.directory}/generated-resources/topolith`, added as a Maven resource.
+The goal writes directly beneath `${project.build.outputDirectory}` (location amended by D-245).
 `topolith.topology.deployable` identifies the selection and `topolith.topology.sha256` is lowercase SHA-256 over the
 input bytes. Identical input produces identical resource bytes without timestamps. Metadata is outside the module
 namespace; a `none` module emits only mode (INV-2). These choices make generated artifacts inspectable and repeatable
 without changing D-170's existing recorded-topology boundary.
 Source: M14.1, 2026-12-07. R-TOPO-01 through R-TOPO-03, AC-TOPO-01 through AC-TOPO-07.
+
+### D-245 — Topology generation after compilation
+
+One `topolith:generate` goal binds to `process-classes`, replacing the earlier `generate-resources` phase because
+the annotation processor produces host-defined module descriptors during `compile`. All file-only and class-path
+checks run before writing, using the host's output directory plus its runtime dependency class path. This supports
+modules declared in the host itself as well as modules supplied by dependency artifacts.
+The goal writes `META-INF/topolith/topology.properties` directly into `${project.build.outputDirectory}`; no
+generated-resources directory or Maven resource registration is needed. Packaging, tests and later AOT processing
+consume the same output. The default topology file is `topology.yml` beneath the Maven session's top-level project
+basedir (`session.getTopLevelProject().getBasedir()`), with `topolith.topology.file` overriding it.
+Source: M14.3, 2026-12-07; owner. R-TOPO-02, R-TOPO-03, AC-TOPO-06.
 
 ### D-225 — Unreadable inputs
 

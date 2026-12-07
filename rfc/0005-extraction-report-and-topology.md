@@ -353,11 +353,12 @@ deployables:
 - Timeouts, retry, circuit breakers and audiences stay in each host's own configuration. The file holds only the
   topology: modes, exposure and where each external module is served.
 
-**T-2. The goal.** `topolith:generate`, bound to `generate-resources` in each host project. The host's deployable name
+**T-2. The goal.** `topolith:generate`, bound to `process-classes` in each host project (D-245), after compilation
+has produced the host's own module descriptors. The host's deployable name
 is `topolith.deployable`, by default the artifact id. It writes the deployable's settings as
-`META-INF/topolith/topology.properties` into the generated resources, with the deployable name and a hash of the
-file. Because the file is in the JAR before AOT processing, N-1's build-time record (D-170) covers it unchanged
-(INV-9).
+`META-INF/topolith/topology.properties` directly into the build output directory, with the deployable name and a hash
+of the file. Because the file is in build output before AOT processing, N-1's build-time record (D-170) covers it
+unchanged (INV-9).
 
 **T-3. Build-time checks.** Each fails the goal with a new build-time TL code naming the deployable, the module and the
 fix:

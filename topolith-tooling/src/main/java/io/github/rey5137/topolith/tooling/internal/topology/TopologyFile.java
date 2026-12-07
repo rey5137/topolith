@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.tooling.internal.topology;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import io.github.rey5137.topolith.core.Diagnostic;
@@ -19,9 +20,7 @@ public record TopologyFile(Path file, int version, Map<String, Deployable> deplo
     }
 
     public static TopologyFile read(Path file) {
-        TopologyFile topology = new TopologyParser(file).read();
-        topology.checkServices();
-        return topology;
+        return new TopologyParser(file).read();
     }
 
     public Deployable deployable(String name) {
@@ -56,25 +55,41 @@ public record TopologyFile(Path file, int version, Map<String, Deployable> deplo
         return Collections.unmodifiableMap(properties);
     }
 
-    private void checkServices() {
+    void checkServices(Map<String, List<String>> discoveryGroups) {
         for (var caller : deployables.entrySet()) {
             for (var entry : caller.getValue().modules().entrySet()) {
                 String service = entry.getValue().service();
                 if (service == null) continue;
+                String module = entry.getKey();
+                String reference = "Topology file '" + file + "', deployable '" + caller.getKey() + "', module '"
+                        + module + "': service target '" + service + "'";
                 Deployable target = deployables.get(service);
-                Module served = target == null ? null : target.modules().get(entry.getKey());
-                if (served == null || served.mode() != Mode.INTERNAL || !Boolean.TRUE.equals(served.expose())) {
+                if (target == null) {
                     throw new TopolithException(new Diagnostic(TopolithCode.TL0088,
-                            "Topology file '" + file + "', deployable '" + caller.getKey() + "', module '"
-                                    + entry.getKey() + "': service target '" + service + "' "
-                                    + (target == null ? "is absent."
-                                    : "does not serve this module internally and exposed."),
-                            "Point service to a listed deployable serving module '" + entry.getKey()
+                            reference + " is absent.",
+                            "Point service to a listed deployable serving module '" + module
                                     + "', or add the module to target '" + service
                                     + "' with mode: internal and expose: true."));
                 }
+                boolean discovery = target.url() == null;
+                List<String> candidates = discovery ? discoveryGroups.get(target.serviceId()) : List.of(service);
+                List<String> missing = candidates.stream()
+                        .filter(name -> !serves(deployables.get(name).modules().get(module)))
+                        .toList();
+                if (!missing.isEmpty()) {
+                    String location = discovery ? reference + " resolves to service-id '" + target.serviceId() + "'"
+                            : reference;
+                    throw new TopolithException(new Diagnostic(TopolithCode.TL0088,
+                            location + ". Deployables without this module internal and exposed: " + missing + ".",
+                            "Set mode: internal and expose: true for module '" + module + "' on those deployables,"
+                                    + " or point service to a location that serves it."));
+                }
             }
         }
+    }
+
+    private static boolean serves(Module module) {
+        return module != null && module.mode() == Mode.INTERNAL && Boolean.TRUE.equals(module.expose());
     }
 
     @Incubating

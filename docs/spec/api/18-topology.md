@@ -16,8 +16,10 @@ boolean `expose`, and optional `service` or `remote`. Modes follow R-MODE-01; `e
 `remote.url` and `remote.service-id` are mutually exclusive (D-244).
 
 For an external module, `service: <deployable>` resolves to `remote.url` when that deployable declares `url`, or to
-`remote.service-id` using its explicit service id or deployable name otherwise. A referenced deployable must run the
-same module as `internal` with `expose: true` (R-TOPO-03). URL placeholders are retained for runtime resolution.
+`remote.service-id` using its explicit service id or deployable name otherwise. A URL reference checks the target's
+module. A discovery reference checks the module on every listed deployable sharing the resolved id (D-249). Each
+checked deployable must run the module as `internal` with `expose: true` (R-TOPO-03).
+URL placeholders are retained for runtime resolution.
 For example, a deployable URL `${PAYMENT_URL}` produces that placeholder as the external module's `remote.url`.
 The optional deployable `port` is metadata for serving outputs; it does not set the host's server port.
 
@@ -27,7 +29,8 @@ Unknown keys, including these misplaced settings, fail R-TOPO-03. Implements D-2
 
 - AC-TOPO-01 (M14.2): The parser reads version 1, deployables with optional service id, URL and port, and module maps
   with mode, expose and remote settings; mode-string shorthand has the same model as the equivalent map.
-- AC-TOPO-02 (M14.2): `service` resolves to the target's explicit service id, or its deployable name by default.
+- AC-TOPO-02 (M14.2): A discovery-based `service` resolves to the target's explicit service id or its deployable name
+  by default. A group sharing that id resolves successfully when all members serve every referenced module.
 - AC-TOPO-03 (M14.2): A target URL produces `remote.url` with its placeholder unchanged; an outside service's explicit
   `remote.url` or `remote.service-id` needs no deployable entry. The file path override selects the requested file.
 
@@ -65,14 +68,17 @@ The goal fails the build with a diagnostic naming the file, deployable and modul
 fix. The following checks run before a resource is emitted (D-216, D-243):
 
 - TL0085: an unreadable or malformed file, unsupported version, unknown key, duplicate mapping key (including a
-  duplicate deployable name), invalid schema/value, or a selected deployable absent from the file. Fix the file or
-  selection. This includes missing `mode`, invalid mode, non-boolean `expose`, and conflicting location forms.
+  duplicate deployable name), YAML merge key, invalid schema/value, or a selected deployable absent from the file.
+  Fix the file or selection. Replace YAML merge keys (`<<`) with explicit entries at the named mapping location.
+  Anchors and aliases are supported without merge keys. Invalid values include missing `mode`, invalid mode,
+  non-boolean `expose`, and conflicting location forms.
 - TL0086: a module known from either a module or API descriptor on this host's class path is missing from the selected
   deployable's module map. List its mode explicitly; even a standalone host using the goal must list it (INV-3).
 - TL0087: a listed module has neither descriptor on this host's class path, or is `internal`/`loopback` without its
   module descriptor. Correct the id or add the required artifact; these are the build-time TL0016/TL0002 conditions.
-- TL0088: `service` names an absent deployable, or the target does not list that module as internal and exposed.
-  Point to a deployable that serves it, or correct the target's mode and exposure.
+- TL0088: `service` names an absent deployable, its URL target does not serve the module internally and exposed, or
+  any listed member of its resolved discovery id does not serve the module internally and exposed (D-249). Correct
+  the service reference or the mode and exposure of each offending deployable.
 - TL0089: an internal module's descriptor `requires` a module whose selected mode is `none`. Enable that required
   module in this deployable or remove the dependency.
 
@@ -82,10 +88,12 @@ remains in the existing mode and external-setting rules. Without the generated r
 startup with TL0001 under R-MODE-01; the goal moves the explicit-list check to build time where it runs.
 
 - AC-TOPO-04 (M14.2): Unreadable/malformed YAML, unsupported version, unknown keys at every schema level, duplicate
-  deployable/module keys, invalid schema or mode, absent mode, non-boolean expose, conflicting `service`/`remote` or
-  URL/service-id, and a selected deployable absent from the file each fail with TL0085 and a fix.
+  deployable/module keys, YAML merge keys at any depth, invalid schema or mode, absent mode, non-boolean expose,
+  conflicting `service`/`remote` or URL/service-id, and a selected deployable absent from the file each fail with
+  TL0085 and a fix. A merge-key diagnostic names the containing mapping.
 - AC-TOPO-05 (M14.2): An unknown service target, a target missing the module, and a target with that module external,
-  loopback, none or unexposed each fail with TL0088 naming the caller, module and target with a fix.
+  loopback, none or unexposed each fail with TL0088 naming the caller, module and target with a fix. A referenced
+  discovery id with any such member fails with TL0088 naming the reference, shared id and every failing deployable.
 - AC-TOPO-08 (M14.3): A known module missing from the selected map fails with TL0086, for both module-descriptor and
   API-only discovery, including a standalone host; listing it explicitly as `none` satisfies this check.
 - AC-TOPO-09 (M14.3): A listed id without either descriptor fails with TL0087 in every mode; an API-only module set

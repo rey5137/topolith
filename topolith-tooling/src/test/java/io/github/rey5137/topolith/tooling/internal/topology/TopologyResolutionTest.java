@@ -41,6 +41,44 @@ class TopologyResolutionTest {
     }
 
     @Test
+    void ac_topo_02_discovery_resolves_a_replica_group_serving_every_referenced_module() throws Exception {
+        var topology = read("""
+                version: 1
+                deployables:
+                  host:
+                    modules:
+                      user: {mode: external, service: worker}
+                      payment: {mode: external, service: replica}
+                  worker:
+                    service-id: commerce
+                    modules: &served
+                      user: {mode: internal, expose: true}
+                      payment: {mode: internal, expose: true}
+                  replica: {service-id: commerce, modules: *served}
+                """);
+        var properties = topology.resolvedProperties("host");
+        assertEquals("commerce", properties.get("topolith.modules.user.remote.service-id"));
+        assertEquals("commerce", properties.get("topolith.modules.payment.remote.service-id"));
+    }
+
+    @Test
+    void ac_topo_02_unreached_discovery_ids_do_not_require_matching_modules() throws Exception {
+        var topology = read("""
+                version: 1
+                deployables:
+                  host:
+                    modules:
+                      user: {mode: external, remote: {service-id: commerce}}
+                      payment: {mode: external, remote: {url: '${PAYMENT_URL}'}}
+                  worker: {service-id: commerce, modules: {user: none}}
+                  replica: {service-id: commerce, modules: {payment: internal}}
+                """);
+        var properties = topology.resolvedProperties("host");
+        assertEquals("commerce", properties.get("topolith.modules.user.remote.service-id"));
+        assertEquals("${PAYMENT_URL}", properties.get("topolith.modules.payment.remote.url"));
+    }
+
+    @Test
     void ac_topo_03_target_url_takes_precedence_and_keeps_placeholders_verbatim() throws Exception {
         var topology = read(withTarget("{user: {mode: internal, expose: true}}", """
                 service-id: user-service
@@ -50,6 +88,34 @@ class TopologyResolutionTest {
         assertEquals(Map.of("topolith.modules.user.mode", "external",
                         "topolith.modules.user.remote.url", "${USER_URL:http://localhost:8080}"),
                 topology.resolvedProperties("host"));
+    }
+
+    @Test
+    void ac_topo_03_url_target_does_not_reach_a_discovery_group() throws Exception {
+        var topology = read("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: external, service: worker}}}
+                  worker:
+                    service-id: commerce
+                    url: ${USER_URL}
+                    modules: {user: {mode: internal, expose: true}}
+                  replica: {service-id: commerce, modules: {user: none}}
+                """);
+        assertEquals(Map.of("topolith.modules.user.mode", "external",
+                        "topolith.modules.user.remote.url", "${USER_URL}"), topology.resolvedProperties("host"));
+    }
+
+    @Test
+    void ac_topo_02_url_only_deployable_does_not_join_a_group_with_its_name() throws Exception {
+        var topology = read("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: external, service: worker}}}
+                  worker: {service-id: commerce, modules: {user: {mode: internal, expose: true}}}
+                  commerce: {url: '${USER_URL}', modules: {user: none}}
+                """);
+        assertEquals("commerce", topology.resolvedProperties("host").get("topolith.modules.user.remote.service-id"));
     }
 
     @Test
@@ -178,6 +244,41 @@ class TopologyResolutionTest {
     }
 
     @Test
+    void ac_topo_05_mixed_discovery_group_names_every_failing_member() throws Exception {
+        assertInvalidTarget("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: external, service: worker}}}
+                  worker: {service-id: commerce, modules: {user: {mode: internal, expose: true}}}
+                  missing: {service-id: commerce, modules: {}}
+                  disabled: {service-id: commerce, modules: {user: none}}
+                  direct:
+                    service-id: commerce
+                    url: ${USER_URL}
+                    modules: {user: {mode: internal, expose: false}}
+                """, "service target 'worker' resolves to service-id 'commerce'",
+                "[missing, disabled, direct]");
+    }
+
+    @Test
+    void ac_topo_05_default_deployable_name_participates_in_referenced_discovery_groups() throws Exception {
+        assertInvalidTarget("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: external, service: worker}}}
+                  worker: {service-id: commerce, modules: {user: {mode: internal, expose: true}}}
+                  commerce: {modules: {user: none}}
+                """, "service target 'worker' resolves to service-id 'commerce'", "[commerce]");
+        assertInvalidTarget("""
+                version: 1
+                deployables:
+                  host: {modules: {user: {mode: external, service: worker}}}
+                  worker: {modules: {user: {mode: internal, expose: true}}}
+                  replica: {service-id: worker, modules: {user: none}}
+                """, "service target 'worker' resolves to service-id 'worker'", "[replica]");
+    }
+
+    @Test
     void ac_topo_05_references_use_deployable_names_not_service_ids() throws Exception {
         assertInvalidTarget("""
                 version: 1
@@ -215,7 +316,7 @@ class TopologyResolutionTest {
         return TopologyFile.read(Files.writeString(temp.resolve("topology.yml"), yaml));
     }
 
-    private void assertInvalidTarget(String yaml) throws Exception {
+    private void assertInvalidTarget(String yaml, String... details) throws Exception {
         Path file = Files.writeString(temp.resolve("topology.yml"), yaml);
         var failure = assertThrows(TopolithException.class, () -> TopologyFile.read(file));
         assertEquals(TopolithCode.TL0088, failure.code());
@@ -223,6 +324,7 @@ class TopologyResolutionTest {
         for (String detail : List.of(file.toString(), "host", "user", "worker")) {
             assertTrue(failure.getMessage().contains(detail), failure.getMessage());
         }
+        for (String detail : details) assertTrue(failure.getMessage().contains(detail), failure.getMessage());
         assertFalse(failure.diagnostics().getFirst().action().isBlank());
         assertTrue(failure.diagnostics().getFirst().action().contains("mode: internal"));
         assertTrue(failure.diagnostics().getFirst().action().contains("expose: true"));

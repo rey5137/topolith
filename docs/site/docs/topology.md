@@ -36,10 +36,18 @@ optional `expose`. To use a deployable as a `service` target, list the same modu
 `expose: true` there.
 
 For an external module, `service` uses the target's `url` if present. Otherwise, it uses the target's
-`service-id` or its deployable name for discovery. To reach a service outside the file, use `remote` with
-exactly one of `url` or `service-id` in place of `service`. URL placeholders such as `${PAYMENT_URL}`
-are resolved at runtime. A deployable's optional `port` is metadata. Set the listening port with
-`server.port` in Spring Boot configuration.
+`service-id` or its deployable name for discovery. Every deployable in the file sharing that discovery ID
+must run each module referenced through it with `mode: internal` and `expose: true`. A deployable with a URL
+joins a discovery group only if it also declares a `service-id`. If a group member cannot serve the module,
+the build fails with `TL0088` and names each member to fix. Manage registry members outside the file in your
+deployment configuration.
+
+To reach a service outside the file, use `remote` with exactly one of `url` or `service-id` in place of
+`service`. URL placeholders such as `${PAYMENT_URL}` are resolved at runtime. A deployable's optional `port`
+is metadata. Set the listening port with `server.port` in Spring Boot configuration.
+
+YAML merge keys (`<<`) fail with `TL0085` at the containing mapping. Write the entries explicitly. Anchors
+and aliases work without merge keys.
 
 Keep timeouts, retries, circuit breakers, audiences and credentials in Spring Boot configuration.
 

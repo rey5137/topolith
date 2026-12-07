@@ -127,6 +127,33 @@ class TopologyFileTest {
     }
 
     @Test
+    void ac_topo_04_rejects_single_merge_keys_before_yaml_flattening() throws Exception {
+        assertInvalid(write("<<: {version: 1, deployables: {}}"), "root:", "YAML merge key '<<'");
+        assertInvalid(write(topology("{user: {<<: {mode: none}, mode: internal}}")),
+                "root.deployables.host.modules.user:", "YAML merge key '<<'");
+    }
+
+    @Test
+    void ac_topo_04_rejects_nested_merge_keys_in_sequence_item_mappings() throws Exception {
+        assertInvalid(write(topology("{user: [{<<: {mode: none}}]}")),
+                "root.deployables.host.modules.user:", "YAML merge key '<<'");
+    }
+
+    @Test
+    void ac_topo_04_rejects_merge_keys_in_nested_mappings_used_as_keys() throws Exception {
+        assertInvalid(write(topology("{? {<<: {module: user}} : internal}")),
+                "root.deployables.host.modules.[key]:", "YAML merge key '<<'");
+    }
+
+    @Test
+    void ac_topo_01_accepts_anchors_and_aliases_without_merge_keys() throws Exception {
+        var topology = read(topology("{user: &served {mode: internal, expose: true}, payment: *served}"));
+        var modules = topology.deployable("host").modules();
+        assertEquals(new TopologyFile.Module(Mode.INTERNAL, true, null, null), modules.get("user"));
+        assertEquals(modules.get("user"), modules.get("payment"));
+    }
+
+    @Test
     void ac_topo_04_deployable_and_module_maps_and_ids_are_checked() throws Exception {
         for (String deployables : List.of("{host: null}", "{host: []}", "{host: {}}",
                 "{host: {modules: null}}", "{host: {modules: []}}", "{1: {modules: {}}}",

@@ -21,6 +21,16 @@ class TopologyGenerationTest {
     @TempDir Path temp;
 
     @Test
+    void ac_topo_18_none_generation_emits_only_mode_with_implementation_descriptor_present() throws Exception {
+        module("user", "");
+        Properties properties = load(generate(read(
+                "{user: {mode: none, expose: true, remote: {url: http://localhost:8090}}}")));
+        assertEquals(java.util.Set.of("topolith.modules.user.mode", "topolith.topology.deployable",
+                "topolith.topology.sha256"), properties.stringPropertyNames());
+        assertEquals("none", properties.getProperty("topolith.modules.user.mode"));
+    }
+
+    @Test
     void ac_topo_07_failed_publication_removes_temporary_file() throws Exception {
         TopologyFile topology = TopologyFile.read(yaml("""
                 version: 1

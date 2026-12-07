@@ -29,6 +29,10 @@ import io.github.rey5137.topolith.spring.cloud.fixture.aot.api.AotContract;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aot.test.generate.TestGenerationContext;
+import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.SpringApplication;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -55,6 +59,22 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 public class TopologyAotServiceIdTest {
     @TempDir
     Path temp;
+
+    @Test
+    void ac_topo_17_generated_file_service_id_records_and_unchanged_jvm_aot_starts() throws Exception {
+        generated(settings(), Map.of(), false, true, (build, runtime) -> {
+            assertNull(runtime.getStartupFailure());
+            RecordedTopology recorded = runtime.getBean(RecordedTopology.class);
+            assertEquals(Map.of("sample", "external"), recorded.modes());
+            assertEquals(Map.of("sample", "sample-service"), recorded.serviceIds());
+        });
+    }
+
+    @Test
+    void ac_topo_17_generated_file_service_id_change_fails_tl0063_with_both_values() throws Exception {
+        generated(settings(), Map.of("topolith.modules.sample.remote.service-id", "other-service"), false, true,
+                (build, runtime) -> drift(runtime, "other-service"));
+    }
 
     @Test
     void ac_aot_01_external_service_id_is_recorded_in_generated_code() throws Exception {
@@ -199,6 +219,12 @@ public class TopologyAotServiceIdTest {
 
     private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings, boolean clients,
             BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
+        generated(settings, runtimeSettings, clients, false, check);
+    }
+
+    private void generated(Map<String, Object> settings, Map<String, Object> runtimeSettings, boolean clients,
+            boolean fromFile,
+            BiConsumer<AnnotationConfigApplicationContext, AssertableApplicationContext> check) throws IOException {
         for (String key : settings.keySet()) {
             if (!key.startsWith("topolith.modules.") || !key.endsWith(".mode")) {
                 continue;
@@ -222,25 +248,59 @@ public class TopologyAotServiceIdTest {
             build.setClassLoader(loader);
             Map<String, Object> buildSettings = new HashMap<>(settings);
             if (clients) { buildSettings.putAll(hostProperties()); }
+            if (fromFile) {
+                topologyFile(settings);
+                buildSettings.keySet().removeIf(key -> key.startsWith("topolith."));
+            }
             build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", buildSettings));
+            if (fromFile) { loadTopology(build); }
             build.register(clients ? hostConfiguration() : TopolithAutoConfiguration.class);
             TestGenerationContext generation = new TestGenerationContext(TopologyAotServiceIdTest.class);
             String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
                     .canonicalName();
             generation.writeGeneratedContent();
+            if (fromFile) {
+                Map<String, Object> values = new HashMap<>(settings);
+                values.putAll(runtimeSettings);
+                topologyFile(values);
+            }
             TestCompiler.forSystem().with(generation).compile(compiled -> {
                 new ApplicationContextRunner(GenericApplicationContext::new).withClassLoader(loader)
                         .withInitializer(runtime -> {
                             Map<String, Object> values = new HashMap<>(settings);
                             if (clients) { values.putAll(hostProperties()); }
                             values.putAll(runtimeSettings);
+                            if (fromFile) { values.keySet().removeIf(key -> key.startsWith("topolith.")); }
                             runtime.getEnvironment().getPropertySources()
                                     .addFirst(new MapPropertySource("runtime", values));
+                            if (fromFile) { loadTopology(runtime); }
                             ApplicationContextInitializer<GenericApplicationContext> generated = compiled.getInstance(
                                     ApplicationContextInitializer.class, initializer);
                             generated.initialize((GenericApplicationContext) runtime);
                         }).run(runtime -> check.accept(build, runtime));
             });
         }
+    }
+
+    private void topologyFile(Map<String, Object> settings) throws IOException {
+        java.util.Properties values = new java.util.Properties();
+        settings.forEach((key, value) -> {
+            if (key.startsWith("topolith.")) { values.setProperty(key, value.toString()); }
+        });
+        Path file = temp.resolve("META-INF/topolith/topology.properties");
+        Files.createDirectories(file.getParent());
+        try (Writer writer = Files.newBufferedWriter(file)) {
+            values.store(writer, null);
+        }
+    }
+
+    private static void loadTopology(ConfigurableApplicationContext context) {
+        EnvironmentPostProcessor processor = (EnvironmentPostProcessor) org.springframework.beans.BeanUtils
+                .instantiateClass(org.springframework.util.ClassUtils.resolveClassName(
+                        "io.github.rey5137.topolith.spring.boot.TopologyEnvironmentPostProcessor",
+                        context.getClassLoader()));
+        processor.postProcessEnvironment(context.getEnvironment(),
+                new SpringApplication(new DefaultResourceLoader(context.getClassLoader()),
+                        TopolithAutoConfiguration.class));
     }
 }

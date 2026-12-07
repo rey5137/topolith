@@ -31,6 +31,9 @@ final class TopologyRuntimeHints {
 
     static void register(RuntimeHints hints, ClassLoader loader, TopologyResolver.Resolution resolution,
             DescriptorDiscovery.Found found, ConfigurableListableBeanFactory factory) {
+        if (loader.getResource(TopologyEnvironmentPostProcessor.RESOURCE) != null) {
+            hints.resources().registerPattern(TopologyEnvironmentPostProcessor.RESOURCE);
+        }
         Set<String> active = new TreeSet<>(resolution.topology().known());
         active.removeIf(id -> resolution.topology().mode(id) == Mode.NONE);
         if (active.isEmpty()) {

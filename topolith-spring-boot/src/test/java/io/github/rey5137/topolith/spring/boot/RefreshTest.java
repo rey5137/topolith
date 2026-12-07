@@ -39,6 +39,8 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.web.client.support.RestClientHttpServiceGroupConfigurer;
 
+import static io.github.rey5137.topolith.spring.boot.TopologyModeOriginTest.testOrigin;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -583,11 +585,11 @@ class RefreshTest {
     }
 
     @Test
-    void endpoint_reports_no_restart_pending_by_default() throws Exception {
+    void ac_val_19_endpoint_reports_origin_and_no_restart_pending_by_default() throws Exception {
         caller(context -> {
             Map<String, Object> report = context.getBean(TopolithEndpoint.class).modules();
             assertEquals(false, report.get("restartPending"));
-            assertEquals(Map.of("mode", "external"), module(context, "separate"));
+            assertEquals(Map.of("mode", "external", "origin", testOrigin("separate")), module(context, "separate"));
         }, NoExtra.class, URL + "=http://127.0.0.1:1");
     }
 }

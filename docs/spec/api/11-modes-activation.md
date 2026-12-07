@@ -15,6 +15,11 @@ it is `internal` or `loopback`. Resolution is deterministic from configuration a
 bean. A module whose descriptor has no `api-packages` (R-DESC-01, D-115) has no contracts to call, so `external` or
 `loopback` for it fails with TL0003. Implements INV-3, INV-4, INV-9, P-3, D-5, D-8, D-31 and D-115.
 
+Modes may come from the generated topology source (R-TOPO-04), with packaged-conflict validation and outside
+source precedence as that rule specifies. Where `topolith:generate` runs, R-TOPO-03 checks at build time that the
+selected deployable explicitly lists every known module, including a standalone host (INV-3). Hosts without the
+generated resource retain the startup TL0001 check and standalone exception above.
+
 - AC-MODE-01 (M1.3): Each explicit mode resolves to its declared value regardless of an implementation JAR's presence.
 - AC-MODE-02 (M1.3): A host missing a known module's mode fails with TL0001 rather than activating it implicitly.
 - AC-MODE-03 (M1.3): A standalone service defaults only its own module to `internal`.

@@ -246,6 +246,10 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-234 | **Coordinator run ownership** | One Maven opt-in, no stale evidence | M13.4, 2026-12-06; owner |
 | D-235 | **Recorder-only adapters** | Attribution without changing host semantics | M13.4, 2026-12-06; owner |
 | D-236 | **HTTP recording redirect guard** | Opt-in guard and one context warning | M13.6, 2026-12-06; owner |
+| D-241 | **Topology source placement and defaults; see below** | Resolves spike 3 | M14.1, 2026-12-07; owner |
+| D-242 | **Packaged origins and conflict comparison; see below** | No silent packaged winner | M14.1, 2026-12-07 |
+| D-243 | **Topology diagnostic groups; see below** | One code per repair | M14.1, 2026-12-07 |
+| D-244 | **Topology schema and generated metadata; see below** | Stable build input | M14.1, 2026-12-07 |
 
 ### D-226 — Record internal calls only
 
@@ -549,6 +553,57 @@ competing class-file claims and class-owned attributed/late starts in context au
 not hide malformed evidence. Both fail-on settings preserve this split; ingestion does not replace test-time
 verification (D-233).
 Source: M13 gate group A owner decision, 2026-12-07. R-REP-03, AC-REP-33, D-231, D-232.
+
+### D-241 — Topology source placement and default properties (M14.1, owner)
+
+Insert the generated topology source directly above `defaultProperties`, below every other source; Boot's
+`DefaultPropertiesPropertySource.moveToEnd` keeps defaults last. `SpringApplication.setDefaultProperties` values
+count as packaged configuration: a generated-key disagreement fails startup with TL0090 naming both values and
+origins, while equal values are allowed. `applicationInfo` carries no `topolith.*` keys and is irrelevant.
+This resolves the failed lowest-precedence claim of RFC 0005 spike 3 and amends D-217's source placement.
+Source: owner decision, 2026-12-07. R-TOPO-04, AC-TOPO-12 through AC-TOPO-14.
+
+### D-242 — Packaged origins and conflict comparison
+
+Exclude the generated source itself by identity and handle `defaultProperties` as packaged (D-241). For ConfigData's
+`OriginTrackedMapPropertySource`, obtain `PropertySourceOrigin.get(source, key)`, unwrap the underlying origin to
+`TextResourceOrigin`, then unwrap `OriginTrackedResource` to its underlying resource. `ClassPathResource` means
+packaged, including active profile files and class-path imports; filesystem resources mean outside, including
+imports and explicit locations. Command line, system properties, environment variables and test property sources
+are outside. Keep the source identity and available file/line or source information in reported origins.
+
+Check every loaded packaged value for each generated key, even when an outside value wins, so Boot ordering
+cannot conceal an artifact's disagreement (INV-4). Compare resolved values with the property's existing semantics,
+including R-MODE-01's mode normalization; equal resolved placeholders are allowed. The spike established the
+resource discriminator; checking all packaged values follows D-217's no-conflicting-packaged-value rule.
+Source: M14.1, 2026-12-07. R-TOPO-04, R-VAL-05, AC-TOPO-13 through AC-TOPO-15, AC-VAL-19.
+
+### D-243 — Topology diagnostic groups
+
+Reserve failure codes TL0085 through TL0089 for build checks and TL0090 for the startup packaged conflict.
+TL0085 groups invalid/unreadable file and selection errors: fix the topology input. TL0086 requires listing a known
+module's mode. TL0087 requires correcting a listed id or supplying its required descriptor/artifact, grouping the
+runtime TL0016/TL0002 conditions. TL0088 requires correcting a service target's identity or internal exposure.
+TL0089 requires enabling a required module or removing the dependency. TL0090 requires reconciling packaged and
+generated settings. These codes name distinct repairs; parser variants share TL0085 rather than one code per key.
+Runtime TL0001, TL0016 and TL0002 keep their existing meanings for hosts without generated topology (INV-10).
+Source: M14.1, 2026-12-07. R-TOPO-03, R-TOPO-04, R-CAT-01.
+
+### D-244 — Topology schema and generated metadata
+
+Version 1 accepts root `version`/`deployables`, deployable `modules`/`service-id`/`url`/`port`, and module
+`mode`/boolean `expose`/`service`/`remote`; a remote contains only `url` or `service-id`. Mode-string shorthand
+matches the RFC example, boolean exposure flattens to `expose.enabled`, and competing location forms are invalid.
+Duplicate mapping keys fail, including deployable and module ids; a missing selected deployable is invalid input.
+Other runtime knobs stay in host configuration as D-215 requires. Deployable port is serving metadata, never an
+implicit `server.port` setting.
+
+The goal writes beneath `${project.build.directory}/generated-resources/topolith`, added as a Maven resource.
+`topolith.topology.deployable` identifies the selection and `topolith.topology.sha256` is lowercase SHA-256 over the
+input bytes. Identical input produces identical resource bytes without timestamps. Metadata is outside the module
+namespace; a `none` module emits only mode (INV-2). These choices make generated artifacts inspectable and repeatable
+without changing D-170's existing recorded-topology boundary.
+Source: M14.1, 2026-12-07. R-TOPO-01 through R-TOPO-03, AC-TOPO-01 through AC-TOPO-07.
 
 ### D-225 — Unreadable inputs
 

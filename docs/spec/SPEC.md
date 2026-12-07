@@ -34,6 +34,7 @@ Child files are written in milestone M0 (`docs/plan/mvp-plan.md` §1, slice M0.1
 | Event declaration, listeners, placement, transports, externalization and inbound delivery | `api/15-events.md` |
 | Native images, AOT topology, drift, generated sets and runtime hints | `api/16-aot.md` |
 | Extraction report goal, static findings, precision and output | `api/17-report.md` |
+| Topology file, generation, build checks, runtime source and origins | `api/18-topology.md` |
 | ArchUnit boundary rules, the frozen baseline, the startup ownership check | `test/20-boundaries.md` |
 | `topolith-spring-test`: mode test configuration, test helpers | `test/21-test-helpers.md` |
 | Test layers, CI gates, the AC audit | `delivery/60-quality-ci.md` |

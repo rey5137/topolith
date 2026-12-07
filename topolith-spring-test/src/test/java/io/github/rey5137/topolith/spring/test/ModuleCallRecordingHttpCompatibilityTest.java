@@ -172,6 +172,26 @@ class ModuleCallRecordingHttpCompatibilityTest {
     }
 
     @Test
+    void ac_test_40_reactive_token_is_released_when_the_exchange_throws_before_returning() throws Exception {
+        try (var host = new ModuleCallRecordingHttpClientsTest.Host(true)) {
+            var support = host.context.getBean(RecordingHttpSupport.class);
+            var filter = RecordingReactiveClients.filter(support, () -> host.uri);
+            var request = org.springframework.web.reactive.function.client.ClientRequest
+                    .create(org.springframework.http.HttpMethod.GET, host.uri.resolve("/reactive")).build();
+            host.begin("throwing");
+            var failure = new IllegalStateException("connector refused");
+            var thrown = assertThrows(IllegalStateException.class, () -> filter.filter(request, outgoing -> {
+                assertNotNull(outgoing.headers().getFirst(
+                        io.github.rey5137.topolith.spring.boot.internal.TestRecordingHeader.NAME));
+                throw failure;
+            }));
+            assertSame(failure, thrown);
+            assertTrue(((Map<?, ?>) RecordingTransports.field(host.recorder, "httpTokens")).isEmpty());
+            host.recorder.end();
+        }
+    }
+
+    @Test
     void ac_test_40_http_runtime_hints_cover_proxies_and_transport_access() {
         var hints = new org.springframework.aot.hint.RuntimeHints();
         new SpringTestRuntimeHints().registerHints(hints, getClass().getClassLoader());

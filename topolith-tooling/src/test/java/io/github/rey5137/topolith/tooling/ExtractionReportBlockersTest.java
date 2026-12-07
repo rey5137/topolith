@@ -417,7 +417,8 @@ class ExtractionReportBlockersTest {
         Map<String, Object> json = ExtractionReportWritersTest.parseJson(ReportWriters.json(report));
         assertEquals(report.findings().stream().map(ExtractionReportWritersTest::fields).toList(),
                 json.get("findings"));
-        assertEquals(json, ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
+        assertEquals(ExtractionReportWritersTest.withoutRecording(json),
+                ExtractionReportWritersTest.parseMarkdown(ReportWriters.markdown(report)));
         Map<Kind, Set<List<String>>> keys = new java.util.EnumMap<>(Kind.class);
         for (int i = 0; i < report.findings().size(); i++) {
             keys.computeIfAbsent(report.findings().get(i).kind(), kind -> new HashSet<>())

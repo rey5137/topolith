@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class ModuleCallRecordingAsyncRoundTwoTest {
+class ModuleCallRecordingExecutorCompatibilityTest {
     @Test
     void ac_test_41_recording_without_spring_tx_keeps_zero_transaction_counts() throws Exception {
         URL[] urls = Arrays.stream(System.getProperty("surefire.test.class.path").split(java.io.File.pathSeparator))

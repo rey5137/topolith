@@ -52,7 +52,12 @@ final class RecordingReactiveClients {
                 headers.remove(TestRecordingHeader.NAME);
                 if (token != null) { headers.set(TestRecordingHeader.NAME, token); }
             }).build();
-            return next.exchange(outgoing).doFinally(signal -> support.release(token));
+            try {
+                return next.exchange(outgoing).doFinally(signal -> support.release(token));
+            } catch (RuntimeException | Error e) {
+                support.release(token); // a filter or connector that throws instead of returning an error Mono
+                throw e;
+            }
         };
     }
 }

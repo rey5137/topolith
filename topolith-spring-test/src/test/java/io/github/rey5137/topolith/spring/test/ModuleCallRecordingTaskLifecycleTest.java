@@ -40,7 +40,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class ModuleCallRecordingAsyncReviewTest {
+class ModuleCallRecordingTaskLifecycleTest {
     @Test
     void ac_test_42_dormant_autonomous_schedules_do_not_block_verification() {
         var recorder = new ModuleCallRecorder(id -> Mode.INTERNAL);
@@ -312,7 +312,7 @@ class ModuleCallRecordingAsyncReviewTest {
         private final ObservationRegistry registry;
         DefaultAsyncCalls(ObservationRegistry registry) { this.registry = registry; }
         @Async public CompletableFuture<Void> call() {
-            ModuleCallRecordingAsyncReviewTest.call(registry).stop();
+            ModuleCallRecordingTaskLifecycleTest.call(registry).stop();
             return CompletableFuture.completedFuture(null);
         }
     }

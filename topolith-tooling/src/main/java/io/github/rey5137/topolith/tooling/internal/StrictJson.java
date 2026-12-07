@@ -7,115 +7,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
+
 /** Minimal strict JSON reader for recorded evidence. */
 final class StrictJson {
-    private final String input;
-    private int offset;
-
-    private StrictJson(String input) { this.input = input; }
+    private StrictJson() { }
 
     static Node parse(String input) {
-        StrictJson reader = new StrictJson(input);
-        Node result = reader.value(0);
-        reader.space();
-        if (reader.offset != input.length()) throw new IllegalArgumentException();
-        return result;
+        return node(RecordingFiles.parse(input));
     }
 
-    private Node value(int depth) {
-        if (depth > 128) throw new IllegalArgumentException();
-        space();
-        if (offset == input.length()) throw new IllegalArgumentException();
-        char c = input.charAt(offset);
-        if (c == '"') return new Node(string());
-        if (c == '{') {
-            offset++;
+    private static Node node(Object value) {
+        if (value instanceof Map<?, ?> map) {
             Map<String, Node> object = new LinkedHashMap<>();
-            if (!take('}')) {
-                do {
-                    space();
-                    if (offset == input.length() || input.charAt(offset) != '"') throw new IllegalArgumentException();
-                    String key = string();
-                    if (!take(':') || object.putIfAbsent(key, value(depth + 1)) != null) {
-                        throw new IllegalArgumentException();
-                    }
-                } while (take(','));
-                if (!take('}')) throw new IllegalArgumentException();
-            }
+            map.forEach((key, item) -> object.put((String) key, node(item)));
             return new Node(object);
         }
-        if (c == '[') {
-            offset++;
+        if (value instanceof List<?> list) {
             List<Node> array = new ArrayList<>();
-            if (!take(']')) {
-                do { array.add(value(depth + 1)); } while (take(','));
-                if (!take(']')) throw new IllegalArgumentException();
-            }
+            for (Object item : list) { array.add(node(item)); }
             return new Node(array);
         }
-        for (String literal : List.of("true", "false", "null")) {
-            if (input.startsWith(literal, offset)) {
-                offset += literal.length();
-                return new Node(literal.equals("null") ? null : Boolean.valueOf(literal));
-            }
-        }
-        int start = offset;
-        if (c == '-') offset++;
-        if (offset == input.length() || input.charAt(offset) < '0' || input.charAt(offset) > '9') {
-            throw new IllegalArgumentException();
-        }
-        if (input.charAt(offset++) != '0') {
-            while (offset < input.length() && input.charAt(offset) >= '0' && input.charAt(offset) <= '9') offset++;
-        }
-        BigInteger number = new BigInteger(input.substring(start, offset));
-        if (number.bitLength() > 63) throw new IllegalArgumentException();
-        return new Node(number);
-    }
-
-    private String string() {
-        offset++;
-        StringBuilder result = new StringBuilder();
-        while (offset < input.length()) {
-            char c = input.charAt(offset++);
-            if (c == '"') return result.toString();
-            if (c < 0x20) throw new IllegalArgumentException();
-            if (c != '\\') { result.append(c); continue; }
-            if (offset == input.length()) throw new IllegalArgumentException();
-            char escape = input.charAt(offset++);
-            switch (escape) {
-                case '"', '\\', '/' -> result.append(escape);
-                case 'b' -> result.append('\b');
-                case 'f' -> result.append('\f');
-                case 'n' -> result.append('\n');
-                case 'r' -> result.append('\r');
-                case 't' -> result.append('\t');
-                case 'u' -> {
-                    if (offset + 4 > input.length()) throw new IllegalArgumentException();
-                    int code = 0;
-                    for (int i = 0; i < 4; i++) {
-                        char hex = input.charAt(offset++);
-                        int digit = hex >= '0' && hex <= '9' ? hex - '0'
-                                : hex >= 'a' && hex <= 'f' ? hex - 'a' + 10
-                                : hex >= 'A' && hex <= 'F' ? hex - 'A' + 10 : -1;
-                        if (digit < 0) throw new IllegalArgumentException();
-                        code = code * 16 + digit;
-                    }
-                    result.append((char) code);
-                }
-                default -> throw new IllegalArgumentException();
-            }
-        }
-        throw new IllegalArgumentException();
-    }
-
-    private boolean take(char c) {
-        space();
-        if (offset < input.length() && input.charAt(offset) == c) { offset++; return true; }
-        return false;
-    }
-
-    private void space() {
-        while (offset < input.length() && " \t\r\n".indexOf(input.charAt(offset)) >= 0) offset++;
+        return new Node(value instanceof Long number ? BigInteger.valueOf(number) : value);
     }
 
     static final class Node implements Iterable<Node> {

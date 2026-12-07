@@ -231,6 +231,14 @@ class ExtractionReportWritersTest {
                 "message", finding.message(), "fix", finding.fix());
     }
 
+    /** The JSON report without its recording block, which {@link #parseMarkdown} does not read (compared on its own
+     * in the recording-details tests). */
+    static Map<String, Object> withoutRecording(Map<String, Object> json) {
+        Map<String, Object> copy = new LinkedHashMap<>(json);
+        copy.remove("recording");
+        return copy;
+    }
+
     static Map<String, Object> parseMarkdown(String text) {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> inputs = new LinkedHashMap<>();

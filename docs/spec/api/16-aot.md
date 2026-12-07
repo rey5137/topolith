@@ -13,13 +13,16 @@ audiences into generated code. It also records each external module's `service-i
 decide imports or write generated bean definitions (D-188): each configured audience's source path, which audiences
 have `gateway.enabled`, the served `(module, client prefix)` gateway pairs, and each external or loopback module's
 `remote.http-interface` mappings. With AOT enabled, startup resolves the same keys from the runtime environment and
-compares them with the recorded values. Any difference fails startup with TL0063, naming the module or audience, the
-recorded value and the runtime value. This applies to JVM AOT and native hosts. For the same misconfiguration (an
-external module with `expose`, a loopback module with `expose=false`) AOT startup reports TL0063 where a JVM host
-reports TL0003.
-For a `none` module, `RecordedTopology` records only its `none` mode (descriptor content and import owners are still recorded for every discovered module, D-186); it contributes no eager-load client, gateway pair, mapping,
-module bean or activation at build time or runtime (INV-2). An audience's path is host-wide configuration, recorded
-even when only `none` modules declare the audience. Implements INV-9, D-170 and D-188.
+compares them with the recorded values. On JVM AOT and native hosts, a mode mismatch between module configuration
+selection and activation fails first with TL0095 under R-CONF-01. Otherwise, a difference from the recorded topology
+fails startup with TL0063, naming the module or audience, the recorded value and the runtime value. For the same
+misconfiguration (an external module with `expose`, a loopback module with `expose=false`) AOT startup reports TL0063
+where a JVM host reports TL0003.
+For a `none` module, `RecordedTopology` records its `none` mode, descriptor content, import owners (D-186), and
+whether its descriptor root contains a module configuration resource (R-AOT-02). The module contributes no
+eager-load client, gateway pair, mapping, module bean or activation at build time or runtime (INV-2). An audience's
+path is host-wide configuration, recorded even when only `none` modules declare the audience.
+Implements INV-9, D-170 and D-188.
 
 Endpoints (`url`), timeouts and resilience settings remain runtime settings, read at startup rather than fixed by the
 AOT topology. Audience paths, gateway enablement and client prefixes, and `remote.http-interface` mappings are fixed at
@@ -49,6 +52,7 @@ restrictions:
   contract; a plain JVM still skips it, and a bean class from the bootstrap class loader is never drift. Unchanged
   topology starts, including a `remote.http-interface` mapping to an interface inside the external module's own
   package; a bean that module declares still fails AOT startup with TL0007.
+  A mode mismatch between module configuration selection and activation fails first with TL0095 (AC-CONF-11).
 - AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
   topology drift and take effect at startup; an AOT host does not refresh them afterward.
 - AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming
@@ -56,9 +60,9 @@ restrictions:
 - AC-AOT-05 (M10.2): AOT processing adds every external module's `service-id` to
   `spring.cloud.loadbalancer.eager-load.clients`, retaining host-listed clients; those module ids are recorded and
   checked for drift, and the generated LoadBalancer child contexts can serve their calls.
-- AC-AOT-06 (M10.2): A `none` module adds no eager-load client, recorded `expose` set or `service-id`, even with
-  leftover module settings; only its `none` mode is recorded. It contributes no module bean or activation in the
-  generated AOT host or at runtime.
+- AC-AOT-06 (M10.2): A `none` module records its mode and descriptor metadata. It adds no eager-load client,
+  recorded `expose` set or `service-id`, even with leftover module settings, and contributes no module bean or
+  activation in the generated AOT host or at runtime.
 
 ### R-AOT-02 — Generated sets and runtime hints
 
@@ -96,6 +100,15 @@ A `RuntimeHintsRegistrar` registers the following for every module whose mode is
 - actuator payload types.
 
 A `none` module contributes no hint (INV-2), checked against the generated hint files. External modules need hints too.
+
+`TopologyAotProcessor` records whether each module with a descriptor ships any `config/modules/<id>*` resource in
+its descriptor root, in every build-time mode. A base file or any profile variant in `.yml` or `.properties` counts,
+including variants for inactive profiles. AOT startup uses this record to decide whether to compare the mode at
+file selection with the activation mode under R-CONF-01 (AC-CONF-07, AC-CONF-11).
+
+For build-time `internal` and `loopback` modules, the processor records the full candidate inventory and registers
+native resource hints for those candidates through `TopologyRuntimeHints`. This includes inactive profile variants,
+so a newly selected variant can trigger drift at runtime (AC-CONF-08).
 
 A contract provider bean from a factory declared to return an interface gets no pre-generated boundary proxy
 (D-187): its concrete class is unknown at build time. A native image cannot generate that class proxy at runtime, so

@@ -270,6 +270,8 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-262 | **Frozen cross-owner table access is a `table <module> -> <table>` line in the existing `META-INF/topolith/baseline/<id>.txt`, written from a `warn` run, shrink-only, malformed lines TL0030** (RFC 0006 O-3) | One baseline format and one failure code (D-4, P-4) | RFC 0006, 2026-12-08; owner |
 | D-263 | **In a recording build the ownership listener also records cross-owner hits; `topolith:report` adds them as `SHARED_TABLE` findings with `source: recorded`, calling site and count, an additive format change** (RFC 0006 O-4) | Completes the runtime side RFC 0005 deferred | RFC 0006, 2026-12-08; owner |
 | D-264 | **The pilot is `samples/legacy/inventory-service`, a legacy-shaped service checked by `topolith:adopt` against a committed expected report, and its adopted copy `samples/legacy/inventory` running standalone and in the monolith with the same contract tests** (RFC 0006 P-1) | Tracked files can't name a real legacy repo; the sample proves RFC 0001 §10's success criterion in CI | RFC 0006, 2026-12-08; owner |
+| D-265 | **Reserve host prefixes in module config (see below)** | Host-wide keys | M16.1, 2026-12-08; owner |
+| D-266 | **Fail on late mode changes for modules shipping config** | Mode and files agree | M16.1, 2026-12-08; owner |
 
 ### D-226 — Record internal calls only
 
@@ -739,6 +741,20 @@ file, whatever `<kubernetes>` is set to, as it does the stale `topology.properti
 off leaves no stale pair. It skips the delete when the name fails the label-value rule (D-252), since no file can
 exist under such a name and it rules out path separators and `..`.
 Source: M15 gate, 2026-12-07; owner. R-TOPO-05, AC-TOPO-25, D-251, D-252.
+
+### D-265 — Reserved prefixes in module configuration
+
+TL0093 rejects keys under the reserved top-level prefixes `spring`, `server`, `management`, `logging`, `debug`,
+`trace` and `topolith` regardless of the module id. These prefixes are valid module ids. A module named `server`
+still gets TL0093 for `server.port` in its module configuration file (R-CONF-01).
+
+### D-266 — Late mode changes for modules that ship configuration
+
+Activation resolves modes at context refresh. Compare that mode with the one at file selection only for modules
+that ship at least one `config/modules/<id>*` resource in their descriptor root. A base file or any profile variant
+in `.yml` or `.properties` qualifies. A mismatch fails with TL0095, naming the module and both modes (R-CONF-01).
+This includes a mode absent at selection and supplied later by an initializer or `@DynamicPropertySource`.
+Modules without these resources use the mode resolved at context refresh, including late overrides.
 
 ### D-225 — Unreadable inputs
 

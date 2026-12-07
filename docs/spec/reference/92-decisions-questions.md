@@ -259,6 +259,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-251 | **Shared Service selector** | One Service spans deployables sharing an id | M15.1, 2026-12-07; owner |
 | D-252 | **TL0092 for invalid Kubernetes names** | Report the violated rule | M15.1, 2026-12-07; owner |
 | D-253 | **Selection-scoped Kubernetes checks** | Own group only; goal deletes the stale pair up front | M15 gate, 2026-12-07; owner |
+| D-254 | **Tag and publish 0.2.0 (M12–M15) to Maven Central** | M15 verified; changelog dated 2026-12-07 | Owner, 2026-12-07 |
 
 ### D-226 — Record internal calls only
 

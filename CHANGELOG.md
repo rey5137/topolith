@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-07
 
 - Added opt-in Kubernetes Service and Helm values generation to `topolith:generate`. Serving deployables get
   a Service named by their resolved service id and a values fragment with their generated module settings.

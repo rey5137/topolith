@@ -216,8 +216,7 @@ public final class ExtractionReport {
     }
 
     private static Set<String> colocatedPeers(String moduleId, Target target) {
-        Set<String> peers = new HashSet<>();
-        if (target == null) return peers;
+        if (target == null) return Collections.emptySet();
         TopologyFile topology = TopologyFile.read(target.topologyFile());
         var modules = topology.deployable(target.deployable()).modules();
         var moved = modules.get(moduleId);
@@ -228,6 +227,7 @@ public final class ExtractionReport {
                     "Select a deployable that runs '" + moduleId
                             + "' internally, or set its mode to internal in the target deployable."));
         }
+        Set<String> peers = new HashSet<>();
         modules.forEach((id, entry) -> {
             if (!moduleId.equals(id) && entry.mode() == Mode.INTERNAL) peers.add(id);
         });

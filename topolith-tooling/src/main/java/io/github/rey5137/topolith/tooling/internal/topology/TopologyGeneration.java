@@ -65,17 +65,18 @@ public final class TopologyGeneration {
         for (var entry : new TreeMap<>(selected).entrySet()) {
             String id = entry.getKey();
             Mode mode = entry.getValue().mode();
+            ModuleDescriptor implementation = implementations.get(id);
             if (!known.contains(id)) {
                 failures.add(problem(topology, deployable, id, TopolithCode.TL0087,
                         "listed module has neither a module nor an API descriptor on this host's class path.",
                         "Correct module '" + id + "' or add its descriptor artifact to this host."));
-            } else if ((mode == Mode.INTERNAL || mode == Mode.LOOPBACK) && !implementations.containsKey(id)) {
+            } else if ((mode == Mode.INTERNAL || mode == Mode.LOOPBACK) && implementation == null) {
                 failures.add(problem(topology, deployable, id, TopolithCode.TL0087,
                         "mode '" + mode.id() + "' requires a module descriptor; only an API descriptor is present.",
                         "Add the implementation artifact for module '" + id + "' to this host."));
             }
-            if (mode == Mode.INTERNAL && implementations.containsKey(id)) {
-                checkRequires(topology, deployable, selected, implementations.get(id), failures);
+            if (mode == Mode.INTERNAL && implementation != null) {
+                checkRequires(topology, deployable, selected, implementation, failures);
             }
         }
         if (!failures.isEmpty()) throw new TopolithException(failures);

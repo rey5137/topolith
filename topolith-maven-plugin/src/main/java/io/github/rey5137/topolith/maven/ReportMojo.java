@@ -87,14 +87,12 @@ public final class ReportMojo extends AbstractMojo {
             getLog().info("Skipping extraction report: pom packaging has no classes; run with -pl <host>.");
             return;
         }
-        if (!Files.isDirectory(classesDirectory.toPath())) {
+        Path classes = classesDirectory.toPath();
+        if (!Files.isDirectory(classes)) {
             throw new MojoFailureException("Host classes directory " + classesDirectory
                     + " does not exist; compile the host first (for example mvn compile topolith:report).");
         }
-        List<Path> classpath = new ArrayList<>();
-        classpath.add(classesDirectory.toPath());
-        runtimeClasspathElements.stream().map(Path::of).filter(path -> !classpath.contains(path))
-                .forEach(classpath::add);
+        List<Path> classpath = GenerateMojo.runtimeClassPath(classes, runtimeClasspathElements, true);
         var reportTarget = target == null ? null
                 : ExtractionReport.withTarget(GenerateMojo.topologyPath(session, topologyFile), target);
         ExtractionReport.Options options = ExtractionReport.Options.defaults().withChattyThreshold(threshold);
@@ -128,8 +126,7 @@ public final class ReportMojo extends AbstractMojo {
             Path markdown = directory.resolve(module + ".md");
             Path json = directory.resolve(module + ".json");
             getLog().info("Extraction reports: " + markdown + ", " + json);
-            long blockers = report.findings().stream()
-                    .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
+            long blockers = blockerCount(report);
             List<String> unreadable = report.inputs().unreadable();
             List<Diagnostic> failures = new ArrayList<>();
             if (!unreadable.isEmpty()) {
@@ -295,13 +292,17 @@ public final class ReportMojo extends AbstractMojo {
                 reportTarget)
                 .withRecording(recording).withUnreadable(unreadable);
         Path directory = writeReports(report);
-        long blockers = report.findings().stream()
-                .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
+        long blockers = blockerCount(report);
         if (blockers == 0 || !"blocker".equals(failOn)) return failure;
         List<Diagnostic> failures = new ArrayList<>(failure.diagnostics());
         failures.add(new Diagnostic(TopolithCode.TL0082, blockers + " blocker(s) under fail-on=blocker.",
                 "Resolve the blockers in the report: " + directory.resolve(module + ".md")));
         return new TopolithException(failures);
+    }
+
+    private static long blockerCount(ExtractionReport report) {
+        return report.findings().stream()
+                .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
     }
 
     private Path writeReports(ExtractionReport report) throws IOException {

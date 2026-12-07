@@ -4,7 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import io.github.rey5137.topolith.core.Incubating;
@@ -52,6 +52,14 @@ public final class GenerateMojo extends AbstractMojo {
                 : override.toPath();
     }
 
+    static List<Path> runtimeClassPath(Path classes, List<String> runtimeElements, boolean includeClasses) {
+        var classPath = new LinkedHashSet<Path>();
+        classPath.add(classes);
+        runtimeElements.stream().map(Path::of).forEach(classPath::add);
+        if (!includeClasses) classPath.remove(classes);
+        return List.copyOf(classPath);
+    }
+
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
         if ("pom".equals(packaging)) {
@@ -60,15 +68,12 @@ public final class GenerateMojo extends AbstractMojo {
         }
         Path file = topologyPath(session, topologyFile);
         try {
-            Files.deleteIfExists(classesDirectory.toPath().resolve("META-INF/topolith/topology.properties"));
+            Path classes = classesDirectory.toPath();
+            Files.deleteIfExists(classes.resolve("META-INF/topolith/topology.properties"));
             TopologyFile topology = TopologyFile.read(file);
             topology.deployable(deployable);
-            var classPath = new ArrayList<Path>();
-            if (Files.exists(classesDirectory.toPath())) classPath.add(classesDirectory.toPath());
-            runtimeClasspathElements.stream().map(Path::of).filter(path -> !path.equals(classesDirectory.toPath()))
-                    .filter(path -> !classPath.contains(path)).forEach(classPath::add);
-            Path output = TopologyGeneration.write(topology, deployable, ClassPathModel.read(classPath),
-                    classesDirectory.toPath());
+            var classPath = runtimeClassPath(classes, runtimeClasspathElements, Files.exists(classes));
+            Path output = TopologyGeneration.write(topology, deployable, ClassPathModel.read(classPath), classes);
             getLog().info("Generated topology for '" + deployable + "': " + output);
         } catch (TopolithException failure) {
             throw new MojoFailureException(failure.getMessage(), failure);

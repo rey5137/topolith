@@ -358,11 +358,12 @@ public final class RecordedEvidence {
                         "Review the most frequently used groups for batching or other remote-call costs."));
             }
             for (Nested nested : row.nested()) {
-                if (!nested.chain().contains(module)) continue;
+                List<String> chain = nested.chain();
+                if (!chain.contains(module)) continue;
                 boolean crosses = false;
-                for (int i = 1; i < nested.chain().size(); i++) {
-                    String from = nested.chain().get(i - 1);
-                    String to = nested.chain().get(i);
+                for (int i = 1; i < chain.size(); i++) {
+                    String from = chain.get(i - 1);
+                    String to = chain.get(i);
                     boolean fromTarget = from.equals(module) || colocatedPeers.contains(from);
                     boolean toTarget = to.equals(module) || colocatedPeers.contains(to);
                     if (fromTarget != toTarget) {
@@ -373,7 +374,7 @@ public final class RecordedEvidence {
                 if (!crosses) continue;
                 var evidence = evidence("test", key.test(), "caller", key.caller(), "callee", key.callee(),
                         "contract", key.contract(), "method", key.method(),
-                        "chain", String.join(" -> ", nested.chain()),
+                        "chain", String.join(" -> ", chain),
                         "count", Long.toString(nested.count()));
                 result.add(finding(Kind.BOUNCE_BACK, Severity.COST, evidence, List.of(row), sites,
                         "This recorded chain adds remote round trips; sites are possible group origins.",

@@ -78,9 +78,10 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
             URL location = codeSource == null ? null : codeSource.getLocation();
             if (resources.size() == 1) {
                 URL resource = resources.getFirst();
-                if (resource.getProtocol().equals("file") || belongsTo(resource, location)
-                        || (main == null && resource.getProtocol().equals("jar"))
-                        || (nativeImage && resource.getProtocol().equals("resource"))) {
+                String protocol = resource.getProtocol();
+                if (protocol.equals("file") || belongsTo(resource, location)
+                        || (main == null && protocol.equals("jar"))
+                        || (nativeImage && protocol.equals("resource"))) {
                     return resource;
                 }
             }

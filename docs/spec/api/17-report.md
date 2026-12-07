@@ -11,9 +11,10 @@ The reactor and dependency boundaries are in `delivery/61-build-release.md`; dia
 `topolith:report` is an unbound Maven goal run in a host project with `-Dtopolith.module=<id>` (D-211). It reads the
 host runtime class path: module and API descriptors, compiled classes, packaged baselines and every migration script.
 It treats `db/modules/<id>` scripts as the selected module's own. It does not start a Spring context. The report models
-this host with the selected module moved to
-another process; other modules retain their host placement. M14.5 adds `-Dtopolith.target=<deployable>` to obtain the
-moved module's peers from the topology file instead.
+this host with the selected module moved to another process and other modules retaining their host placement.
+With `-Dtopolith.target=<deployable>`, the target's `internal` peers are co-located with the moved module for boundary
+findings. All other peers are across the boundary. The target must run the moved module `internal` (TL0088).
+File selection follows R-TOPO-02 (D-246).
 
 The `@Incubating` `ExtractionReport.analyze(classPath, moduleId, options)` API lives in build-time
 `topolith-tooling` (D-214). It writes, through its report writers, Markdown at `target/topolith/report/<id>.md` and

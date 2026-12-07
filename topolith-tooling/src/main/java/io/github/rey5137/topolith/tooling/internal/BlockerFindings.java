@@ -31,23 +31,26 @@ public final class BlockerFindings {
     private final ClassPathModel model;
     private final ModuleDescriptor moved;
     private final CallSiteIndex calls;
+    private final Set<String> colocatedPeers;
     private final BytecodeIndex types;
     private final List<ApiDescriptor> apis = new ArrayList<>();
     private final Set<Finding> findings = new HashSet<>();
     private List<ClassNode> interfaces;
 
-    private BlockerFindings(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls) throws IOException {
+    private BlockerFindings(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls,
+                         Set<String> colocatedPeers) throws IOException {
         this.model = model;
         this.moved = moved;
         this.calls = calls;
+        this.colocatedPeers = colocatedPeers;
         types = new BytecodeIndex(model, calls);
         model.modules().forEach(module -> apis.add(module.api()));
         apis.addAll(model.apis());
     }
 
-    public static List<Finding> analyze(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls)
-            throws IOException {
-        BlockerFindings analysis = new BlockerFindings(model, moved, calls);
+    public static List<Finding> analyze(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls,
+                                        Set<String> colocatedPeers) throws IOException {
+        BlockerFindings analysis = new BlockerFindings(model, moved, calls, colocatedPeers);
         analysis.frozen();
         analysis.prohibited();
         analysis.unroutable();
@@ -100,6 +103,7 @@ public final class BlockerFindings {
                 String toOwner = owner(to);
                 if (fromOwner == null || toOwner == null || fromOwner.equals(toOwner) || api(to)
                         || !moved.id().equals(fromOwner) && !moved.id().equals(toOwner)
+                        || colocatedPeers.contains(fromOwner) || colocatedPeers.contains(toOwner)
                         || type(from) == null || type(to) == null
                         || !types.referencedTypes(from).contains(to)) continue;
                 add(Kind.FROZEN_NON_API_REFERENCE, evidence("from", binary(from), "to", binary(to)),
@@ -470,7 +474,9 @@ public final class BlockerFindings {
             String name = table.toString();
             for (ClassNode other : types.localClasses().values()) {
                 String otherOwner = owner(other.name);
-                if (otherOwner == null || otherOwner.equals(moved.id())) continue;
+                if (otherOwner == null || otherOwner.equals(moved.id()) || colocatedPeers.contains(otherOwner)) {
+                    continue;
+                }
                 Table otherTable = table(other);
                 Severity severity = match(table, otherTable);
                 if (severity != null) {
@@ -483,7 +489,7 @@ public final class BlockerFindings {
                 }
             }
             for (var migration : model.migrations()) {
-                if (moved.id().equals(migration.moduleId())) continue;
+                if (moved.id().equals(migration.moduleId()) || colocatedPeers.contains(migration.moduleId())) continue;
                 Severity severity = null;
                 Table touched = null;
                 for (Table candidate : MigrationTables.touched(migration)) {

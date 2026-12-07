@@ -1,4 +1,4 @@
-# Port scheme: user-service 8080, payment-service 8081; the hybrid host's payment url and user-service's agree.
+# Port scheme: user-service 8080, payment-service 8081; see samples/topology.yml for the hybrid endpoint.
 server:
   port: 8081
 spring:
@@ -24,14 +24,10 @@ spring:
     consul:
       # Standalone runs and the hybrid fixed-URL case stay discovery-free; the Consul test enables it (D-69).
       enabled: false
-# snippet:start payment-service-modes
+# snippet:start standalone
 topolith:
   standalone: payment
-  modules:
-    payment:
-      expose:
-        enabled: true
-# snippet:end payment-service-modes
+# snippet:end standalone
   # R-EXT-12: the MDC key a caller's calls carry to this service
   context:
     mdc-keys: requestId

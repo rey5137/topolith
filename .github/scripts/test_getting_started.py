@@ -14,10 +14,10 @@ def guide_commands(guide):
     if not section:
         raise AssertionError('Getting-started section 5 not found')
     blocks = re.findall(r'^```bash\s*\n(.*?)^```', section.group(1), re.MULTILINE | re.DOTALL)
-    commands = [line.strip() for block in blocks for line in block.splitlines()
-                if line.strip().startswith(('./mvnw', 'docker run'))]
+    commands = [command for block in blocks for command in
+                re.findall(r'^(?:\./mvnw|docker run|curl --fail)(?:[^\\\n]|\\\n)+', block, re.MULTILINE)]
     if not commands:
-        raise AssertionError('No Maven commands found in section 5 bash blocks')
+        raise AssertionError('No runnable commands found in section 5 bash blocks')
     return commands
 
 
@@ -42,8 +42,22 @@ class GettingStartedTest(unittest.TestCase):
             check_commands(guide.replace('apache/kafka:3.9.1', 'apache/kafka:missing'), SCRIPT.read_text())
 
     def test_empty_section_fails(self):
-        with self.assertRaisesRegex(AssertionError, 'No Maven commands'):
+        with self.assertRaisesRegex(AssertionError, 'No runnable commands'):
             guide_commands('## 5. Running\n```bash\necho hello\n```\n## 6. Testing\n')
+
+    def test_monolith_order_is_checked_before_stopping_the_host(self):
+        script = SCRIPT.read_text()
+        check = script[script.index('wait_up "${pids[1]}"'):script.index('wait_down http://localhost:8080/')]
+        with self.assertRaisesRegex(AssertionError, 'Missing guide command: curl --fail'):
+            check_commands(GUIDE.read_text().replace('order-42', 'a-different-order'), script)
+        setup = ('curl_status="$1"; pids=(0 1); wait_up() { :; }; stop_group() { echo stop; }; '
+                 'curl() { [[ "$1" == --fail ]]; echo order; return "$curl_status"; };\n')
+        for curl_status, expected in ((0, ['order', 'stop']), (22, ['order'])):
+            result = subprocess.run(
+                ['bash', '-ec', setup + check, 'monolith', str(curl_status)],
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(curl_status, result.returncode, result.stderr)
+            self.assertEqual(expected, result.stdout.splitlines())
 
     def run_readiness(self, docker, timeout=5):
         script = SCRIPT.read_text()

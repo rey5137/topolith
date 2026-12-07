@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Added opt-in `topology.yml` configuration and `topolith:generate` for module placement and service addresses.
+  Packaged conflicts fail with TL0090, outside settings can override generated values, and the actuator reports
+  effective mode origins. `topolith:report -Dtopolith.target` uses a deployable's peer placement. The sample hosts
+  and `payment-service` share a topology file.
+
 - Added opt-in test call recording with explicit attribution, v2 run files and audits, Maven prepare/finalize goals,
   HTTP, async and reactive adapters, and coverage output in extraction reports, including `not-requested` for static
   reports in JSON and Markdown. TL0084 reports incomplete inventory or unresolved recording coverage; malformed

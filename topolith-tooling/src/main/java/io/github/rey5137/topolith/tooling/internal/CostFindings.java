@@ -45,22 +45,25 @@ public final class CostFindings {
     private final ClassPathModel model;
     private final ModuleDescriptor moved;
     private final CallSiteIndex calls;
+    private final Set<String> colocatedPeers;
     private final BytecodeIndex types;
     private final List<ApiDescriptor> apis = new ArrayList<>();
     private final List<Finding> findings = new ArrayList<>();
 
-    private CostFindings(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls) throws IOException {
+    private CostFindings(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls,
+                         Set<String> colocatedPeers) throws IOException {
         this.model = model;
         this.moved = moved;
         this.calls = calls;
+        this.colocatedPeers = colocatedPeers;
         types = new BytecodeIndex(model, calls);
         model.modules().forEach(module -> apis.add(module.api()));
         apis.addAll(model.apis());
     }
 
-    public static List<Finding> analyze(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls)
-            throws IOException {
-        CostFindings analysis = new CostFindings(model, moved, calls);
+    public static List<Finding> analyze(ClassPathModel model, ModuleDescriptor moved, CallSiteIndex calls,
+                                        Set<String> colocatedPeers) throws IOException {
+        CostFindings analysis = new CostFindings(model, moved, calls, colocatedPeers);
         analysis.remoteCalls();
         analysis.events();
         analysis.requiredPeers();
@@ -80,8 +83,10 @@ public final class CostFindings {
 
     private boolean remote(Method caller, Method target) throws IOException {
         String provider = owner(target.owner());
-        if (provider == null || provider.equals(owner(caller.owner()))) return false;
-        if (!moved.id().equals(provider) && !moved.id().equals(owner(caller.owner()))) return false;
+        String callerModule = owner(caller.owner());
+        if (provider == null || provider.equals(callerModule)) return false;
+        if (!moved.id().equals(provider) && !moved.id().equals(callerModule)) return false;
+        if (colocatedPeers.contains(provider) || colocatedPeers.contains(callerModule)) return false;
         if (apis.stream().noneMatch(api -> api.id().equals(provider)
                 && api.apiPackages().contains(BytecodeIndex.pkg(target.owner())))) return false;
         ClassNode type = types.get(target.owner());
@@ -124,6 +129,7 @@ public final class CostFindings {
             for (String event : events(moved.id(), outbound)) {
                 Set<String> peers = new TreeSet<>();
                 apis.stream().map(ApiDescriptor::id).filter(id -> !id.equals(moved.id()))
+                        .filter(id -> !colocatedPeers.contains(id))
                         .filter(id -> events(id, !outbound).contains(event)).forEach(peers::add);
                 if (peers.isEmpty()) continue;
                 List<String> members = new ArrayList<>();

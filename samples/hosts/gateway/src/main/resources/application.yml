@@ -24,11 +24,6 @@ management:
         include: topolith
 # snippet:start gateway-audiences
 topolith:
-  modules:
-    user:
-      mode: loopback
-    payment:
-      mode: internal
   audiences:
     mobile:
       path: /source/mobile

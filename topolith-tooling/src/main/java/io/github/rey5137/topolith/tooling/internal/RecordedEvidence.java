@@ -43,6 +43,11 @@ public final class RecordedEvidence {
 
     public static Result read(Path directory, String module, int threshold, ClassPathModel model, CallSiteIndex index)
             throws IOException {
+        return read(directory, module, threshold, model, index, Set.of());
+    }
+
+    public static Result read(Path directory, String module, int threshold, ClassPathModel model,
+                              CallSiteIndex index, Set<String> colocatedPeers) throws IOException {
         if (directory == null) return new Result(0, 0, List.of(), List.of());
         if (!Files.exists(directory)) {
             return new Result(0, 0, List.of(), List.of(),
@@ -52,13 +57,13 @@ public final class RecordedEvidence {
         try (var paths = Files.list(directory)) {
             files = paths.filter(path -> path.getFileName().toString().endsWith(".jsonl")).sorted().toList();
         }
-        Result result = readFiles(files, null, module, threshold, model, index);
+        Result result = readFiles(files, null, module, threshold, model, index, colocatedPeers);
         return new Result(result.files(), result.tests(), result.unreadable(), result.findings(),
                 new Recording(1, null, "unknown", "unknown", "unknown", "unknown", List.of(), null));
     }
 
     private static Result readFiles(List<Path> files, String runId, String module, int threshold,
-                                    ClassPathModel model, CallSiteIndex index) {
+                                    ClassPathModel model, CallSiteIndex index, Set<String> colocatedPeers) {
         List<Row> rows = new ArrayList<>();
         Set<Key> keys = new HashSet<>();
         List<String> unreadable = new ArrayList<>();
@@ -104,13 +109,19 @@ public final class RecordedEvidence {
         }
         int tests = (int) rows.stream().map(row -> row.key().test()).distinct().count();
         List<Site> sites = sites(model, index);
-        List<Finding> findings = findings(rows, module, threshold, sites);
+        List<Finding> findings = findings(rows, module, threshold, sites, colocatedPeers);
         return new Result(files.size(), tests, List.copyOf(unreadable), findings);
     }
 
     /** Reads only the files explicitly owned by a completed recording run. */
     public static Result readRun(Path root, String id, String module, int threshold,
                                  ClassPathModel model, CallSiteIndex index) throws IOException {
+        return readRun(root, id, module, threshold, model, index, Set.of());
+    }
+
+    public static Result readRun(Path root, String id, String module, int threshold,
+                                 ClassPathModel model, CallSiteIndex index, Set<String> colocatedPeers)
+            throws IOException {
         if (id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
             throw incomplete("Invalid recording run id");
         }
@@ -174,7 +185,7 @@ public final class RecordedEvidence {
                         .forEach(path -> actual.add(path.getFileName().toString()));
                 if (!names.equals(actual)) throw incomplete(directory.toString());
             }
-            Result result = readFiles(files, id, module, threshold, model, index);
+            Result result = readFiles(files, id, module, threshold, model, index, colocatedPeers);
             if (!result.unreadable().isEmpty()) {
                 throw new TopolithException(result.unreadable().stream()
                         .map(name -> malformedDiagnostic(id, name.substring("calls/".length()))).toList());
@@ -326,14 +337,15 @@ public final class RecordedEvidence {
                 origin.owner().replace('/', '.') + "#" + origin.name() + origin.descriptor()));
     }
 
-    private static List<Finding> findings(List<Row> rows, String module, int threshold, List<Site> sites) {
+    private static List<Finding> findings(List<Row> rows, String module, int threshold, List<Site> sites,
+                                          Set<String> colocatedPeers) {
         List<Finding> result = new ArrayList<>();
         Map<Chat, Map<Long, Long>> totals = new LinkedHashMap<>();
         Map<Chat, List<Row>> contributors = new LinkedHashMap<>();
         for (Row row : rows) {
             Key key = row.key();
             boolean boundary = key.caller().equals(module) || key.callee().equals(module);
-            if (boundary) {
+            if (boundary && !colocatedPeers.contains(key.caller()) && !colocatedPeers.contains(key.callee())) {
                 Chat chat = new Chat(key.test(), key.callee(), key.contract(), key.method());
                 Map<Long, Long> roots = totals.computeIfAbsent(chat, ignored -> new HashMap<>());
                 row.roots().forEach((root, count) -> roots.merge(root, count, Long::sum));
@@ -346,10 +358,16 @@ public final class RecordedEvidence {
                         "Review the most frequently used groups for batching or other remote-call costs."));
             }
             for (Nested nested : row.nested()) {
+                if (!nested.chain().contains(module)) continue;
                 boolean crosses = false;
                 for (int i = 1; i < nested.chain().size(); i++) {
-                    if (nested.chain().get(i - 1).equals(module) != nested.chain().get(i).equals(module)) {
+                    String from = nested.chain().get(i - 1);
+                    String to = nested.chain().get(i);
+                    boolean fromTarget = from.equals(module) || colocatedPeers.contains(from);
+                    boolean toTarget = to.equals(module) || colocatedPeers.contains(to);
+                    if (fromTarget != toTarget) {
                         crosses = true;
+                        break;
                     }
                 }
                 if (!crosses) continue;

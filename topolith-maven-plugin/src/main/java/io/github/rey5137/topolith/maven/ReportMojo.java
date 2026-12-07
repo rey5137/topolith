@@ -13,6 +13,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.ExtractionReport;
 import io.github.rey5137.topolith.tooling.ReportWriters;
+import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
@@ -38,6 +39,15 @@ public final class ReportMojo extends AbstractMojo {
 
     @Parameter(property = "topolith.module")
     String module;
+
+    @Parameter(property = "topolith.target")
+    String target;
+
+    @Parameter(property = "topolith.topology.file")
+    File topologyFile;
+
+    @Parameter(defaultValue = "${session}", readonly = true, required = true)
+    MavenSession session;
 
     @Parameter(property = "topolith.report.fail-on", defaultValue = "none")
     String failOn = "none";
@@ -86,6 +96,9 @@ public final class ReportMojo extends AbstractMojo {
                 .forEach(classpath::add);
         try {
             ExtractionReport.Options options = ExtractionReport.Options.defaults().withChattyThreshold(threshold);
+            if (target != null) {
+                options = options.withTarget(GenerateMojo.topologyPath(session, topologyFile), target);
+            }
             if ("v1".equals(recordedFormat)) {
                 if (recordingRunId != null || recordingDirectory == null) {
                     throw new MojoFailureException("v1 requires a recording directory and no run id.");
@@ -106,15 +119,19 @@ public final class ReportMojo extends AbstractMojo {
             try {
                 report = ExtractionReport.analyze(classpath, module, options);
             } catch (TopolithException failure) {
-                if (options.runId() != null) throw persistFailure(classpath, options, failure);
+                if (options.runId() != null) {
+                    if (options.target() != null && failure.diagnostics().stream().anyMatch(item ->
+                            item.code() == TopolithCode.TL0085 || item.code() == TopolithCode.TL0088)) {
+                        persistTargetFailure(classpath, options, failure);
+                        throw failure;
+                    }
+                    throw persistFailure(classpath, options, failure);
+                }
                 throw failure;
             }
-            Path directory = buildDirectory.toPath().resolve("topolith/report");
-            Files.createDirectories(directory);
+            Path directory = writeReports(report);
             Path markdown = directory.resolve(module + ".md");
             Path json = directory.resolve(module + ".json");
-            Files.writeString(markdown, ReportWriters.markdown(report));
-            Files.writeString(json, ReportWriters.json(report));
             getLog().info("Extraction reports: " + markdown + ", " + json);
             long blockers = report.findings().stream()
                     .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
@@ -156,6 +173,18 @@ public final class ReportMojo extends AbstractMojo {
             throw new MojoExecutionException("Could not create extraction report", e);
         }
     }
+    private void persistTargetFailure(List<Path> classpath, ExtractionReport.Options options,
+                                      TopolithException failure) throws IOException {
+        String path = options.topologyFile().toString();
+        String diagnostic = failure.getMessage().replace("Topology file '" + path + "'", "Topology file")
+                .replace(path, "topology file");
+        var recording = new ExtractionReport.Recording(2, options.runId(), "unknown", "unknown", "unknown",
+                "unknown", List.of(), java.util.Map.of("diagnostic", diagnostic, "class-audits", List.of()));
+        ExtractionReport report = ExtractionReport.analyze(classpath, module,
+                ExtractionReport.Options.defaults().withChattyThreshold(options.chattyThreshold()));
+        writeReports(report.withRecording(recording));
+    }
+
     private TopolithException persistFailure(List<Path> classpath, ExtractionReport.Options options,
                                               TopolithException failure)
             throws IOException {
@@ -220,13 +249,9 @@ public final class ReportMojo extends AbstractMojo {
                 .filter(item -> item.code() == TopolithCode.TL0083)
                 .map(Diagnostic::description).filter(value -> value.startsWith("Malformed recording: calls/"))
                 .map(value -> value.substring("Malformed recording: ".length())).toList();
-        ExtractionReport report = ExtractionReport.analyze(classpath, module,
-                ExtractionReport.Options.defaults().withChattyThreshold(options.chattyThreshold()))
+        ExtractionReport report = ExtractionReport.analyze(classpath, module, options.withRecordedCalls(null))
                 .withRecording(recording).withUnreadable(unreadable);
-        Path directory = buildDirectory.toPath().resolve("topolith/report");
-        Files.createDirectories(directory);
-        Files.writeString(directory.resolve(module + ".md"), ReportWriters.markdown(report));
-        Files.writeString(directory.resolve(module + ".json"), ReportWriters.json(report));
+        Path directory = writeReports(report);
         long blockers = report.findings().stream()
                 .filter(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER).count();
         if (blockers == 0 || !"blocker".equals(failOn)) return failure;
@@ -234,6 +259,14 @@ public final class ReportMojo extends AbstractMojo {
         failures.add(new Diagnostic(TopolithCode.TL0082, blockers + " blocker(s) under fail-on=blocker.",
                 "Resolve the blockers in the report: " + directory.resolve(module + ".md")));
         return new TopolithException(failures);
+    }
+
+    private Path writeReports(ExtractionReport report) throws IOException {
+        Path directory = buildDirectory.toPath().resolve("topolith/report");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(module + ".md"), ReportWriters.markdown(report));
+        Files.writeString(directory.resolve(module + ".json"), ReportWriters.json(report));
+        return directory;
     }
 
 }

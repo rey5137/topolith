@@ -144,6 +144,43 @@ class ExtractionReportBlockersTest {
         assertEquals(2, findings.size());
     }
 
+    @Test
+    void ac_topo_19_target_peer_placement_changes_boundary_blockers() throws IOException {
+        Path host = fixture();
+        Path topology = temp.resolve("topology.yml");
+        Files.writeString(topology, """
+                version: 1
+                deployables:
+                  colocated:
+                    modules: {order: {mode: internal}, payment: {mode: internal}}
+                  separated:
+                    modules: {order: {mode: internal}}
+                """);
+        Path migration = host.resolve("db/modules/payment/V1__payment.sql");
+        Files.createDirectories(migration.getParent());
+        Files.writeString(migration, "CREATE TABLE shared_orders (id integer);");
+
+        var options = ExtractionReport.Options.defaults();
+        var colocated = ExtractionReport.analyze(List.of(host), "order", options.withTarget(topology, "colocated"));
+        assertTrue(kind(colocated.findings(), Kind.FROZEN_NON_API_REFERENCE).isEmpty());
+        var tables = kind(colocated.findings(), Kind.SHARED_TABLE);
+        assertTrue(tables.stream().noneMatch(finding -> finding.evidence().containsKey("other-entity")));
+        assertTrue(tables.stream()
+                .noneMatch(finding -> finding.members().contains("db/modules/payment/V1__payment.sql")));
+        assertTrue(tables.stream().anyMatch(finding -> finding.members().contains("db/shared/V1__shared.sql")));
+        assertFalse(kind(colocated.findings(), Kind.PROHIBITED_TYPE).isEmpty());
+
+        var separated = ExtractionReport.analyze(List.of(host), "order", options.withTarget(topology, "separated"));
+        assertEquals(2, kind(separated.findings(), Kind.FROZEN_NON_API_REFERENCE).size());
+        tables = kind(separated.findings(), Kind.SHARED_TABLE);
+        assertTrue(tables.stream().anyMatch(finding -> finding.evidence().containsKey("other-entity")));
+        assertTrue(tables.stream()
+                .anyMatch(finding -> finding.members().contains("db/modules/payment/V1__payment.sql")));
+        var legacy = ExtractionReport.analyze(List.of(host), "order", options);
+        assertEquals(ReportWriters.json(legacy), ReportWriters.json(separated));
+        assertEquals(ReportWriters.markdown(legacy), ReportWriters.markdown(separated));
+    }
+
     private static Set<String> prohibitedKeys() {
         return Set.of(
                 prohibited(ORDER_API + "Provided", "java.io.InputStream",

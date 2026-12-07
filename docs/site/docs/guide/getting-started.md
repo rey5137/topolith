@@ -196,51 +196,38 @@ module on its classpath. Any host that configures an `external` module must also
 discovery via `remote.service-id` additionally requires `org.springframework.cloud:spring-cloud-starter-loadbalancer`
 (`TL0009`).
 
+The samples declare placement in `samples/topology.yml`. See [Topology as configuration](../topology.md)
+for the file format and Maven setup.
+
 In a **monolith** host, both `user` and `payment` run `internal`:
 
-<!-- snippet: samples/hosts/monolith/src/main/resources/application.yml#monolith-modes -->
+<!-- snippet: samples/topology.yml#monolith-modes -->
 ```yaml
-topolith:
+monolith:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: internal
+    user: {mode: internal, expose: true}
+    payment: internal
 ```
 
-In a **hybrid** host, `user` runs `internal` while `payment` is `external` over HTTP (`remote.url` or
-`remote.service-id`):
+In a **hybrid** host, `user` runs `internal` while `payment` is `external` over HTTP at the `payment-service` URL:
 
-<!-- snippet: samples/hosts/hybrid/src/main/resources/application.yml#hybrid-modes -->
+<!-- snippet: samples/topology.yml#hybrid-modes -->
 ```yaml
-topolith:
+hybrid:
   modules:
-    user:
-      mode: internal
-      expose:
-        enabled: true
-    payment:
-      mode: external
-      remote:
-        # payment-service's port (8081); HybridPaymentTest overrides it with the container's mapped port
-        url: http://localhost:8081
-        connect-timeout: 2s
-        read-timeout: 5s
+    user: {mode: internal, expose: true}
+    payment: {mode: external, service: payment-service}
 ```
 
 In a **payment-only** host, `payment` is `internal` and `user` is `none` (contributing no beans, routes, entities or
 migrations even when `user-module` is on the classpath):
 
-<!-- snippet: samples/hosts/payment-host/src/main/resources/application.yml#payment-host-modes -->
+<!-- snippet: samples/topology.yml#payment-host-modes -->
 ```yaml
-topolith:
+payment-host:
   modules:
-    payment:
-      mode: internal
-    user:
-      mode: none
+    payment: internal
+    user: none
 ```
 
 ## 5. Running Monolith vs Hybrid
@@ -265,9 +252,12 @@ run the monolith host (port 8080, both modules in-process):
 
 In another terminal, place an order:
 
+```bash
+curl --fail --silent --show-error --max-time 10 -H 'Content-Type: application/json' \
+  -d '{"reference":"order-42","amount":25.00}' http://localhost:8080/user/orders
+```
+
 ```console
-$ curl -s -H 'Content-Type: application/json' \
-    -d '{"reference":"order-42","amount":25.00}' localhost:8080/user/orders
 {"id":"7e828dbf-4aed-432e-a634-1a06da23b2c8","paymentId":"7a62e59f-0b06-4827-853f-4d249f4f9699","reference":"order-42","amount":25.00}
 ```
 

@@ -147,3 +147,14 @@ audits and counters that cannot reconcile are malformed (TL0083), even alongside
 TL0084 fails under either setting when a requested recording run is missing, unresolved, unfinalized or incomplete.
 Missing or extra expected-class inventory members in otherwise well-formed evidence are TL0084, including alongside
 foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspect its audit and correct its setup.
+
+## Topology diagnostics
+
+| Code | Meaning | Severity | Likely fix |
+| --- | --- | --- | --- |
+| `TL0085` | Invalid topology file or selection | failure | Fix the named file, setting or deployable selection. |
+| `TL0086` | Known module omitted from the deployable | failure | List the module and its mode. |
+| `TL0087` | Listed module lacks a required descriptor | failure | Correct the id or add the required artifact. |
+| `TL0088` | Invalid deployable target for a module | failure | Use an internal target, exposed for `service`. |
+| `TL0089` | Internal module requires a `none` module | failure | Enable the required module or remove the dependency. |
+| `TL0090` | Packaged property conflicts with topology | failure | Remove the duplicate or match the generated value. |

@@ -3,6 +3,9 @@
 The `samples/` directory is a reference adopter. It builds like an outside project would, and the code shown in the
 guides is taken from it and checked against it by the build.
 
+The hosts below and `payment-service` share `samples/topology.yml`. See [Topology as configuration](topology.md)
+for their module placements and the Maven goal that packages them.
+
 ```mermaid
 flowchart TB
     subgraph modules["Modules"]

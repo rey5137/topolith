@@ -88,6 +88,8 @@ pids[0]=''
 ( exec ./mvnw -pl samples/hosts/monolith spring-boot:run ) >"$logs/monolith.log" 2>&1 &
 pids+=("$!")
 wait_up "${pids[1]}" http://localhost:8080/ "$logs/monolith.log" MonolithApplication
+curl --fail --silent --show-error --max-time 10 -H 'Content-Type: application/json' \
+  -d '{"reference":"order-42","amount":25.00}' http://localhost:8080/user/orders
 stop_group "${pids[1]}"
 wait_down http://localhost:8080/
 pids[1]=''

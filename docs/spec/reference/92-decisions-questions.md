@@ -251,6 +251,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-243 | **Topology diagnostic groups; see below** | One code per repair | M14.1, 2026-12-07 |
 | D-244 | **Topology schema and generated metadata; see below** | Stable build input | M14.1, 2026-12-07 |
 | D-245 | **Generation after compile; see below** | Host-defined descriptors | M14.3, 2026-12-07; owner |
+| D-246 | **Extraction target placement; see below** | Co-located peers | M14.5, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -617,6 +618,16 @@ generated-resources directory or Maven resource registration is needed. Packagin
 consume the same output. The default topology file is `topology.yml` beneath the Maven session's top-level project
 basedir (`session.getTopLevelProject().getBasedir()`), with `topolith.topology.file` overriding it.
 Source: M14.3, 2026-12-07; owner. R-TOPO-02, R-TOPO-03, AC-TOPO-06.
+
+### D-246 — Extraction target placement
+
+`topolith:report -Dtopolith.target=<deployable>` reads the same topology model and file location as generation
+(D-245), including the `topolith.topology.file` override. For findings that depend on the moved module's process
+boundary, peers that run `internal` in the target are co-located. All other peers are across the boundary. The target
+must run the moved module `internal` (TL0088). An unknown target uses the shared TL0085 diagnostic. There is no
+exposure requirement for selecting a report target. Without a target both reports are byte-identical.
+Tooling selects a target with `Options.defaults().withTarget(file, deployable)`. `report-version` stays 1 (D-223).
+Source: M14.5, 2026-12-07; owner. R-REP-01, AC-TOPO-19.
 
 ### D-225 — Unreadable inputs
 

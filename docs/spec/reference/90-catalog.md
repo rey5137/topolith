@@ -96,6 +96,20 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0082 | Report found a blocker under `topolith.report.fail-on=blocker` (D-211) | failure | M12.5 (AC-REP-05) |
 | TL0083 | Report input unreadable or malformed (D-225, D-229, D-240) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27) |
 | TL0084 | Recording coverage unavailable, including incomplete inventory (D-232, D-240) | failure | M13.5 (AC-TEST-47), M13.9 (AC-REP-33) |
+| TL0085 | Invalid topology file or selection (D-243) | failure | M14.2 (AC-TOPO-04) |
+| TL0086 | Known module missing from deployable (D-243) | failure | M14.3 (AC-TOPO-08) |
+| TL0087 | Listed module lacks required descriptor (D-243) | failure | M14.3 (AC-TOPO-09) |
+| TL0088 | Invalid service target (D-243) | failure | M14.2 (AC-TOPO-05) |
+| TL0089 | Internal module requires a none module (D-243) | failure | M14.3 (AC-TOPO-10) |
+| TL0090 | Packaged configuration conflicts with topology (D-241, D-243) | failure | M14.4 (AC-TOPO-13) |
+
+TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
+unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
+an entirely unknown id and an internal/loopback entry without a module descriptor; TL0016/TL0002 remain the runtime
+codes for those conditions. TL0088 requires a named deployable serving that module internally and exposed. Each
+message names the file, deployable/module where applicable and a fix. TL0090 names the generated key, both values
+and both origins for a packaged conflict, including `defaultProperties` (R-TOPO-04). It allows equal values and
+does not reject outside overrides. Missing modes without a generated resource retain startup TL0001 (R-MODE-01).
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,
@@ -142,8 +156,8 @@ AC-EXT-24, AC-EXT-30, AC-VAL-10 through AC-VAL-12, AC-MODE-39, AC-MODE-42, AC-MO
 AC-MODE-47, AC-MODE-51, AC-EXT-39, AC-EXT-46, AC-EXT-47, AC-EXT-51, AC-EXT-52, AC-EXT-55, AC-EXT-56, AC-EXT-67,
 AC-EXT-68, AC-MODE-55, AC-MODE-57, AC-MODE-58, AC-MODE-61, AC-MODE-62, AC-DESC-16, AC-EXT-71, AC-EXT-76, AC-EXT-78,
 AC-EXT-81, AC-EXT-82, AC-TEST-27, AC-AUD-01, AC-AUD-02, AC-AUD-03, AC-AUD-05, AC-AUD-09, AC-AUD-12, AC-AUD-13,
-AC-AUD-16, AC-AUD-17, AC-AUD-19, AC-AUD-24, AC-AUD-27, AC-AOT-02, AC-AOT-04, AC-AOT-08, AC-AOT-17, AC-BUILD-22 and
-AC-BUILD-23.
+AC-AUD-16, AC-AUD-17, AC-AUD-19, AC-AUD-24, AC-AUD-27, AC-AOT-02, AC-AOT-04, AC-AOT-08, AC-AOT-17,
+AC-BUILD-22, AC-BUILD-23, AC-TOPO-04, AC-TOPO-05, AC-TOPO-08 through AC-TOPO-10 and AC-TOPO-13.
 
 ### R-CAT-02 — Exception catalog
 

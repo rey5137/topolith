@@ -537,3 +537,40 @@ The internal parent-link spike passed; the loopback parent-link spike failed wit
 and the throwaway test was removed. M13 spec work stops for the owner decision required by the spike gate.
 
 D-226 (M13.1, 2026-12-05; owner) resolves the gate: record internal calls only and skip loopback/external calls.
+
+**M14, spike 3.** Six throwaway tests ran against Spring Boot 4.2.0 with a real `SpringApplication` and an
+`EnvironmentPostProcessor` registered in a fixture's `META-INF/spring.factories`. The processor loaded class-path
+`META-INF/topolith/topology.properties` with `PropertiesPropertySourceLoader` and inserted it with `addLast`.
+
+Claim 1 failed its lowest-precedence requirement, although AOT visibility passed. `ApplicationContextAotGenerator`
+ran Topolith's `TopologyAotProcessor`; the compiled generated initializer registered `RecordedTopology` with the
+file's `sample=none` mode. `AotTopologySettings.check` accepted the unchanged file and raised exactly TL0063 after
+the file's mode changed to `internal`. The source was last when the processor inserted it, but `SpringApplication`
+subsequently moved `applicationInfo` and `defaultProperties` to the end. In a separate precedence test,
+`SpringApplication.setDefaultProperties` supplied `topolith.modules.sample.mode=internal`; the generated `none`
+won instead, and `defaultProperties` was last. An EPP's `addLast` alone therefore did not preserve lowest precedence.
+
+Claim 2 passed. `OriginLookup.getOrigin` returned a `TextResourceOrigin` for the generated mode key, including the
+class-path resource and line/column. `PropertySourceOrigin.get` and `ConfigurationPropertySources` returned
+`PropertySourceOrigin` wrappers identifying that same source; unwrapping `getOrigin()` reached the same text origin.
+The actuator could therefore report the generated property's origin through Boot's real lookup APIs.
+
+Claim 3 passed. The tested discriminator first excluded the generated source itself, retained the underlying
+property source from `PropertySourceOrigin`, and unwrapped its `getOrigin()` chain to `TextResourceOrigin`. For an
+`OriginTrackedMapPropertySource`, it then unwrapped `OriginTrackedResource.getResource()` around the text origin's
+resource: `ClassPathResource` meant packaged configuration; a filesystem resource meant outside configuration.
+ConfigData's class-path `application.yml`, profile-specific `application-blue.yml`, and an imported class-path
+`.properties` file were packaged. A filesystem file supplied through either `spring.config.location` or
+`spring.config.import` was outside (`FileUrlResource`). These checks did not infer packaging from `isFile()` or
+parse a resource's display name. Command-line arguments, a real JVM system property, an environment-variable
+property source processed by Boot, and `TestPropertySourceUtils` inlined test properties were outside; each won
+over the generated value and retained an identifying origin. The variable's origin named
+`TOPOLITH_MODULES_SAMPLE_MODE`.
+
+The test-compile command passed. The final targeted test run reported six tests, one failure, no errors and no
+skips: only the lowest-precedence test failed. No main code changed, and the throwaway test was removed. M14 spec
+work stopped for the owner decision required by the failed-spike gate: how to preserve the generated source's
+lowest precedence after `SpringApplication` reordered its sources.
+
+D-241 (M14.1, 2026-12-07; owner) resolves the gate: insert the generated source directly above `defaultProperties`,
+whose disagreeing values count as packaged conflicts, while `applicationInfo` carries no `topolith.*` keys.

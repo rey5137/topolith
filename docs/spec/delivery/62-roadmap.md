@@ -55,7 +55,8 @@ The 0.2.0 milestone exits are (D-210):
   matrix and CI consume the named finalized run (AC-REP-30, AC-REP-32..35).
 - M14: every sample host starts from `samples/topology.yml` and passes its suite, each build check and the startup
   conflict fail with their TL codes in tests, outside sources override with their origin shown, an AOT host built from
-  the file passes the drift check, and a host without the file is unchanged.
+  the file passes the drift check, and a host without the file is unchanged (R-TOPO-01 through R-TOPO-04,
+  AC-TOPO-01 through AC-TOPO-21, AC-VAL-19; `api/18-topology.md`).
 - M15: the sample's serving deployables get a `Service` and values fragment whose names match each host's
   `remote.service-id`, and 0.2.0 is ready to tag on the owner's decision.
 
@@ -102,6 +103,17 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | RFC 0004 Part N, N-2 and N-3: generated sets, descriptors and hints | R-AOT-02 |
 | RFC 0004 Part N, N-4: Maven plugin and verify goal | R-BUILD-01, R-BUILD-02 |
 | RFC 0004 Part N, N-5: JVM AOT and native CI, scope and exceptions | R-AOT-02, R-BUILD-05, R-BUILD-06 |
+
+## RFC 0005 Part T coverage (0.2)
+
+| RFC section | Binding rules |
+|---|---|
+| T-1: versioned file, module settings and service resolution | R-TOPO-01 |
+| T-2: goal, generated resource and AOT | R-TOPO-02, R-AOT-01 |
+| T-3: file and host class-path build checks | R-TOPO-03, R-MODE-01 |
+| T-4: source placement, packaged conflicts and outside origins | R-TOPO-04, R-VAL-05 |
+| T-5: hosts without the file | R-TOPO-02, R-TOPO-04 |
+| T-6: sample migration | R-TOPO-04 (AC-TOPO-20) |
 
 ## RFC 0002 0.1 coverage
 

@@ -150,6 +150,96 @@ class GenerateMojoTest {
         assertFalse(Files.exists(resource(mojo)));
     }
 
+    private static final String SERVING = "modules: {user: {mode: internal, expose: true}}";
+
+    @Test
+    void ac_topo_22_stale_kubernetes_pair_is_removed_when_the_option_is_off() throws Exception {
+        GenerateMojo mojo = fixture();
+        topology(temp.resolve("topology.yml"), "host", "{user: {mode: internal, expose: true}}");
+        module(mojo.classesDirectory.toPath(), "user", "");
+        mojo.kubernetes = true;
+        mojo.execute();
+        assertTrue(Files.isRegularFile(service(mojo, "host")));
+        assertTrue(Files.isRegularFile(values(mojo, "host")));
+        mojo.kubernetes = false;
+        mojo.execute();
+        assertFalse(Files.exists(service(mojo, "host")));
+        assertFalse(Files.exists(values(mojo, "host")));
+    }
+
+    @Test
+    void ac_topo_25_own_group_port_mismatch_fails_with_tl0092_and_removes_the_stale_pair() throws Exception {
+        GenerateMojo mojo = fixture();
+        Path file = temp.resolve("topology.yml");
+        Files.writeString(file, "version: 1\ndeployables:\n  host: {service-id: x, " + SERVING + "}\n"
+                + "  peer: {service-id: x, " + SERVING + "}\n");
+        module(mojo.classesDirectory.toPath(), "user", "");
+        mojo.kubernetes = true;
+        mojo.execute();
+        assertTrue(Files.isRegularFile(service(mojo, "host")));
+        Files.writeString(file, "version: 1\ndeployables:\n  host: {service-id: x, " + SERVING + "}\n"
+                + "  peer: {service-id: x, port: 9090, " + SERVING + "}\n");
+        assertFailure(mojo, "TL0092", "x");
+        assertFalse(Files.exists(service(mojo, "host")));
+        assertFalse(Files.exists(values(mojo, "host")));
+    }
+
+    @Test
+    void ac_topo_25_another_groups_port_mismatch_does_not_fail_an_unrelated_selection() throws Exception {
+        GenerateMojo mojo = fixture();
+        Path file = temp.resolve("topology.yml");
+        Files.writeString(file, "version: 1\ndeployables:\n  host: {" + SERVING + "}\n"
+                + "  a: {service-id: x, " + SERVING + "}\n  b: {service-id: x, port: 9090, " + SERVING + "}\n");
+        module(mojo.classesDirectory.toPath(), "user", "");
+        mojo.kubernetes = true;
+        mojo.execute();
+        assertTrue(Files.isRegularFile(service(mojo, "host")));
+        assertTrue(Files.isRegularFile(values(mojo, "host")));
+        Files.writeString(file, "version: 1\ndeployables:\n  host: {modules: {user: internal}}\n"
+                + "  a: {service-id: x, " + SERVING + "}\n  b: {service-id: x, port: 9090, " + SERVING + "}\n");
+        mojo.execute();
+        assertFalse(Files.exists(service(mojo, "host")));
+        assertFalse(Files.exists(values(mojo, "host")));
+    }
+
+    @Test
+    void ac_topo_11_unreadable_topology_file_removes_the_stale_pair() throws Exception {
+        GenerateMojo mojo = fixture();
+        Path file = temp.resolve("topology.yml");
+        topology(file, "host", "{user: {mode: internal, expose: true}}");
+        module(mojo.classesDirectory.toPath(), "user", "");
+        mojo.kubernetes = true;
+        mojo.execute();
+        Files.writeString(file, "version: [unclosed");
+        assertFailure(mojo, "TL0085", "topology.yml");
+        assertFalse(Files.exists(service(mojo, "host")));
+        assertFalse(Files.exists(values(mojo, "host")));
+        Files.delete(file);
+        assertFailure(mojo, "TL0085", "topology.yml");
+    }
+
+    @Test
+    void ac_topo_25_invalid_deployable_name_deletes_nothing_and_fails_cleanly() throws Exception {
+        GenerateMojo mojo = fixture();
+        Path outside = Files.createDirectories(temp.resolve("host/target/topolith")).resolve("x-service.yaml");
+        Files.writeString(outside, "keep");
+        topology(temp.resolve("topology.yml"), "host", "{}");
+        for (String name : List.of("../x", "..\\x", "a/b")) {
+            mojo.deployable = name;
+            var failure = assertThrows(MojoFailureException.class, mojo::execute);
+            assertTrue(failure.getMessage().contains("TL0085"), failure::getMessage);
+            assertEquals("keep", Files.readString(outside));
+        }
+    }
+
+    private Path service(GenerateMojo mojo, String name) {
+        return mojo.buildDirectory.toPath().resolve("topolith/kubernetes/" + name + "-service.yaml");
+    }
+
+    private Path values(GenerateMojo mojo, String name) {
+        return mojo.buildDirectory.toPath().resolve("topolith/helm/" + name + "-values.yaml");
+    }
+
     private GenerateMojo fixture() throws Exception {
         var root = new MavenProject();
         root.setFile(temp.resolve("pom.xml").toFile());
@@ -165,6 +255,7 @@ class GenerateMojoTest {
         mojo.session = session;
         mojo.classesDirectory = temp.resolve("host/target/classes").toFile();
         mojo.runtimeClasspathElements = List.of(mojo.classesDirectory.toString());
+        mojo.buildDirectory = temp.resolve("host/target").toFile();
         mojo.deployable = host.getArtifactId();
         return mojo;
     }

@@ -141,6 +141,8 @@ writes these files under `target/topolith/` (or `${project.build.directory}/topo
 
 The goal writes both files only for the selected deployable if it has an `internal` module with `expose: true`.
 If the selected deployable exposes no internal module, the goal removes its stale Service and values files.
+Before it reads `topology.yml`, the goal always deletes the selected deployable's two files from an earlier build,
+whether the option is on or off, so a failed build or a switched-off option leaves no stale pair in `target/`.
 
 The Service name is the resolved `service-id`, which defaults to the deployable name, even for a deployable
 with a URL. When callers use discovery, this name matches their generated `remote.service-id`.
@@ -154,8 +156,8 @@ Label all serving pods in that group with the shared value and use the same port
 You supply the Deployment, Helm chart, Ingress and probes.
 
 [TL0092](diagnostics.md#topology-diagnostics) identifies an invalid DNS-1035 Service name, an invalid
-Kubernetes label value (including the selected deployable name), or differing resolved ports for a shared
-service id. The selected deployable name is checked even if it exposes no module or uses a shared selector (D-252).
+Kubernetes label value (including the selected deployable name), or differing resolved ports within the
+selected deployable's shared service id (other groups are not checked). The selected deployable name is checked even if it exposes no module or uses a shared selector (D-252).
 
 The sample emits a Service named `payment-service`, which matches the hybrid host's discovery service id.
 The default sample topology uses a fixed URL so the hybrid host can call a locally running payment service

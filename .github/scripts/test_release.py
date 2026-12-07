@@ -239,14 +239,16 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(entry, release)
         self.assertIn('[0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0', changelog)
 
-    def test_ac_build_31_bundle_check_defaults_to_0_2_0(self):
+    def test_ac_build_31_bundle_check_defaults_to_the_live_pom_revision(self):
         checker = load_check_module()
+        version = checker.release_version(ROOT_POM)
+        other = '0.0.1' if version != '0.0.1' else '0.0.2'
         with tempfile.TemporaryDirectory() as tmp:
-            populate_valid_bundle(tmp, '0.2.0')
+            populate_valid_bundle(tmp, version)
             checker.check_bundle(tmp)
             self.assertEqual(0, checker.main([tmp]))
-            self.assertEqual(0, checker.main([tmp, '0.2.0']))
-            self.assertEqual(1, checker.main([tmp, '0.1.0']))
+            self.assertEqual(0, checker.main([tmp, version]))
+            self.assertEqual(1, checker.main([tmp, other]))
 
     def test_ac_build_31_bundle_default_tracks_pom_revision(self):
         checker = load_check_module()

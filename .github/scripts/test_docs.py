@@ -386,7 +386,8 @@ class DocsTest(unittest.TestCase):
         self.assertRegex(DIAGNOSTICS.read_text(), r'(?m)^\| `TL0092` \| .+ \| failure \|')
 
         roadmap = ROADMAP.read_text()
-        released = roadmap.partition('## Released: 0.2.0\n')[2].split('\n## ', 1)[0]
+        self.assertNotIn('## Released: 0.2.0', roadmap)  # until the v0.2.0 tag exists
+        released = roadmap.partition('## Next release: 0.2.0\n')[2].split('\n## ', 1)[0]
         for entry in ('extraction report', 'Recorded call evidence', 'topology.yml', 'Kubernetes output'):
             self.assertIn(entry, released)
         self.assertIn('| 0.3 | Legacy adoption tooling (D-210)', roadmap)

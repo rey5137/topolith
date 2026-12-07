@@ -386,6 +386,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
                 else if (chain.size() > ancestors.size()) { ancestors = new ArrayList<>(chain); }
             }
         }
+        ancestors.removeIf(ancestor -> ancestor.invocation != null && ancestor.invocation.run.released);
+        gap |= sources.removeIf(ancestor -> ancestor.invocation != null && ancestor.invocation.run.released);
         excluded |= ancestors.stream().anyMatch(Start::excluded);
         gap |= ancestors.stream().anyMatch(Start::gap);
         Invocation explicit = state == null || state.token == null ? null : invocations.get(state.token);
@@ -394,7 +396,6 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         boolean conflict = state != null && state.conflict;
         for (Start ancestor : sources) {
             if (ancestor.invocation == null) { continue; }
-            if (ancestor.invocation.run.released) { return; }
             if (invocation == null) { invocation = ancestor.invocation; }
             else if (invocation != ancestor.invocation) { conflict = true; }
         }
@@ -478,14 +479,15 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         Start start = context.get(startKey);
         if (start == null) { return; }
         Deque<State> stack = scopes.get();
-        if (released) { current.remove(); scopes.remove(); return; }
-        if (start.invocation != null && start.invocation.run.released) { return; }
-        if (stack == null || stack.isEmpty()) { return; }
+        if (stack == null || stack.isEmpty()) {
+            if (released) { current.remove(); scopes.remove(); }
+            return;
+        }
         State previous = stack.pop();
-        if (previous.token == null && previous.ancestor == null && previous.activity == Activity.NORMAL) {
+        if (released || previous.token == null && previous.ancestor == null && previous.activity == Activity.NORMAL) {
             current.remove();
         } else { current.set(previous); }
-        if (stack.isEmpty()) { scopes.remove(); }
+        if (released || stack.isEmpty()) { scopes.remove(); }
     }
 
     private boolean eligible(ModuleCallContext context) {

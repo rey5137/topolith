@@ -693,7 +693,8 @@ creates an immutable `@Incubating` `ExtractionReport.Target`. The additive overl
 The existing overload uses host placement and preserves both report renderings byte for byte.
 
 When target selection fails with TL0085 or TL0088, Maven fails and writes both reports with a path-free
-diagnostic, any independently available recording scope and an empty findings list. `report-version` stays 1.
+diagnostic and empty findings. The diagnostic omits target values that are not plain deployable names (R-REP-03).
+Recording scope and status come only from a version 2 manifest with the requested run ID. `report-version` stays 1.
 Source: M14 gate, 2026-12-07; owner. R-REP-01, R-REP-03, AC-TOPO-19.
 
 ### D-225 — Unreadable inputs

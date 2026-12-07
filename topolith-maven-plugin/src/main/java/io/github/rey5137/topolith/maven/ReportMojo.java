@@ -165,7 +165,7 @@ public final class ReportMojo extends AbstractMojo {
         } catch (TopolithException e) {
             if (reportTarget != null && isTargetFailure(e)) {
                 try {
-                    persistTargetFailure(classpath, options, reportTarget, e);
+                    persistTargetFailure(classpath, options, reportTarget.deployable(), e.code());
                 } catch (IOException outputFailure) {
                     throw new MojoExecutionException("Could not create extraction report", outputFailure);
                 }
@@ -180,12 +180,22 @@ public final class ReportMojo extends AbstractMojo {
         return failure.code() == TopolithCode.TL0085 || failure.code() == TopolithCode.TL0088;
     }
 
+    private Diagnostic targetDiagnostic(TopolithCode code, String deployable) {
+        boolean plainName = deployable.matches("[A-Za-z0-9][A-Za-z0-9_-]*");
+        if (code == TopolithCode.TL0085) {
+            String description = plainName ? "Could not select deployable '" + deployable + "' from the topology file."
+                    : "The requested target is not a deployable in the topology file.";
+            return new Diagnostic(code, description, "Check the topology file and select a listed deployable.");
+        }
+        String selected = plainName ? "The report target '" + deployable + "'" : "The requested target";
+        return new Diagnostic(code, selected + " does not run module '" + module + "' internally.",
+                "Select a deployable that runs the module internally or set its mode to internal.");
+    }
+
     private void persistTargetFailure(List<Path> classpath, ExtractionReport.Options options,
-                                      ExtractionReport.Target reportTarget, TopolithException failure)
+                                      String deployable, TopolithCode code)
             throws IOException {
-        String path = reportTarget.topologyFile().toString();
-        String diagnostic = failure.getMessage().replace("Topology file '" + path + "'", "Topology file");
-        if (!path.isEmpty()) diagnostic = diagnostic.replace(path, "topology file");
+        String diagnostic = targetDiagnostic(code, deployable).toString();
         String scope = "unknown";
         String status = "unknown";
         Path manifest = recordingManifest(options);
@@ -193,7 +203,8 @@ public final class ReportMojo extends AbstractMojo {
             try {
                 Object parsed = io.github.rey5137.topolith.core.internal.RecordingFiles.parse(
                         Files.readString(manifest));
-                if (parsed instanceof Map<?, ?> map && options.runId().equals(map.get("run-id"))) {
+                if (parsed instanceof Map<?, ?> map && Long.valueOf(2).equals(map.get("format-version"))
+                        && options.runId().equals(map.get("run-id"))) {
                     if (map.get("coverage-scope") instanceof String value
                             && List.of("launcher-session", "maven-executions").contains(value)) scope = value;
                     if (map.get("status") instanceof String value

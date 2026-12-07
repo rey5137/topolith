@@ -3,9 +3,11 @@ package io.github.rey5137.topolith.tooling.internal.topology;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -17,6 +19,7 @@ import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.ScalarNode;
 import org.yaml.snakeyaml.nodes.SequenceNode;
+import org.yaml.snakeyaml.nodes.Tag;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
@@ -40,7 +43,7 @@ final class TopologyParser {
             document = new Yaml(constructor).load(reader);
         } catch (IOException | YAMLException invalid) {
             throw invalid(constructor.failureLocation, "cannot read valid YAML: " + invalid.getMessage(),
-                    "Make the file readable and correct its YAML, including any duplicate mapping keys.");
+                    "Make the file readable and correct its YAML. Remove duplicate keys and expand any merge keys.");
         }
         Map<?, ?> root = mapping(document, "root");
         keys(root, "root", Set.of("version", "deployables"));
@@ -49,16 +52,23 @@ final class TopologyParser {
         }
         Map<?, ?> entries = mapping(root.get("deployables"), "deployables");
         var deployables = new LinkedHashMap<String, TopologyFile.Deployable>();
+        var discoveryGroups = new LinkedHashMap<String, List<String>>();
         for (var entry : entries.entrySet()) {
             String name = text(entry.getKey(), "deployable name");
-            deployables.put(name, deployable(name, entry.getValue()));
+            String location = "deployable '" + name + "'";
+            Map<?, ?> settings = mapping(entry.getValue(), location);
+            TopologyFile.Deployable deployable = deployable(name, location, settings);
+            deployables.put(name, deployable);
+            if (deployable.url() == null || settings.containsKey("service-id")) {
+                discoveryGroups.computeIfAbsent(deployable.serviceId(), id -> new ArrayList<>()).add(name);
+            }
         }
-        return new TopologyFile(file, 1, deployables);
+        var topology = new TopologyFile(file, 1, deployables);
+        topology.checkServices(discoveryGroups);
+        return topology;
     }
 
-    private TopologyFile.Deployable deployable(String name, Object value) {
-        String location = "deployable '" + name + "'";
-        Map<?, ?> settings = mapping(value, location);
+    private TopologyFile.Deployable deployable(String name, String location, Map<?, ?> settings) {
         keys(settings, location, Set.of("modules", "service-id", "url", "port"));
         Map<?, ?> entries = mapping(settings.get("modules"), location + " modules");
         var modules = new LinkedHashMap<String, TopologyFile.Module>();
@@ -180,14 +190,20 @@ final class TopologyParser {
         private void index(Node node, String location) {
             if (locations.putIfAbsent(node, location) != null) return;
             if (node instanceof MappingNode mapping) {
-                // Check raw keys before SafeConstructor flattens YAML merge mappings.
+                // Check raw keys before SafeConstructor processes YAML merge mappings.
                 var keys = new HashSet<String>();
                 for (var entry : mapping.getValue()) {
-                    String key = entry.getKeyNode() instanceof ScalarNode scalar ? scalar.getValue() : "[key]";
-                    if (entry.getKeyNode() instanceof ScalarNode && !keys.add(key)) {
+                    Node keyNode = entry.getKeyNode();
+                    if (Tag.MERGE.equals(keyNode.getTag())) {
+                        failureLocation = location;
+                        throw new YAMLException("YAML merge key '<<' is unsupported");
+                    }
+                    String key = keyNode instanceof ScalarNode scalar ? scalar.getValue() : "[key]";
+                    if (keyNode instanceof ScalarNode && !keys.add(key)) {
                         failureLocation = location;
                         throw new YAMLException("duplicate mapping key '" + key + "'");
                     }
+                    if (!(keyNode instanceof ScalarNode)) index(keyNode, location + ".[key]");
                     index(entry.getValueNode(), location + "." + key);
                 }
             } else if (node instanceof SequenceNode sequence) {

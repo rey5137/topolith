@@ -254,6 +254,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-246 | **Extraction target placement; see below** | Co-located peers | M14.5, 2026-12-07; owner |
 | D-247 | **Generated topology ownership** | See D-247 below | M14 gate, 2026-12-07; owner |
 | D-248 | **Packaged conflict validation timing** | See D-248 below | M14 gate, 2026-12-07; owner |
+| D-249 | **Referenced discovery groups** | Every member serves each referenced module | M14 gate, 2026-12-07; owner |
 
 ### D-226 — Record internal calls only
 
@@ -599,7 +600,8 @@ Source: M14.1, 2026-12-07. R-TOPO-03, R-TOPO-04, R-CAT-01.
 Version 1 accepts root `version`/`deployables`, deployable `modules`/`service-id`/`url`/`port`, and module
 `mode`/boolean `expose`/`service`/`remote`; a remote contains only `url` or `service-id`. Mode-string shorthand
 matches the RFC example, boolean exposure flattens to `expose.enabled`, and competing location forms are invalid.
-Duplicate mapping keys fail, including deployable and module ids; a missing selected deployable is invalid input.
+Duplicate mapping keys fail, including deployable and module ids. YAML merge keys fail at any depth. A missing selected
+deployable is invalid input.
 Other runtime knobs stay in host configuration as D-215 requires. Deployable port is serving metadata, never an
 implicit `server.port` setting.
 
@@ -662,6 +664,18 @@ placeholders, compare their text after any partial resolution. When only one sid
 comparison until both resolve. A resolved disagreement in a packaged source still fails even if an outside source
 overrides the key. Equal values also pass when Spring Cloud refresh reprocesses ConfigData.
 Source: M14 gate, 2026-12-07; owner. R-TOPO-04, AC-TOPO-13, AC-TOPO-14, AC-TOPO-15.
+
+### D-249 — Referenced discovery groups
+
+When `service:` resolves through discovery, every listed deployable sharing the resolved `service-id` must run
+each referenced module as `internal` with `expose: true`. This covers explicit ids and ids defaulted to the names
+of deployables without a URL. A failure is TL0088 and names the reference, shared id and every deployable lacking
+the required module, mode or exposure. A load balancer can route to any member of the discovery group.
+
+A `service:` reference that resolves to a URL checks the target alone. A deployable with a URL joins a discovery
+group only when it declares an explicit `service-id`. Group validation applies only to ids reached through a
+symbolic `service:` reference. Managing registry members outside the topology file remains a deployment concern.
+Source: M14 gate, 2026-12-07; owner. R-TOPO-01, R-TOPO-03, AC-TOPO-02, AC-TOPO-05.
 
 ### D-225 — Unreadable inputs
 

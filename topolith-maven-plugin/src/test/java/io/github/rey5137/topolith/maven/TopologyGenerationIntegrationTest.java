@@ -89,10 +89,14 @@ class TopologyGenerationIntegrationTest {
                                 <version>%s</version>
                             </path></annotationProcessorPaths></configuration>
                         </plugin>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
+                            <version>%s</version>
+                        </plugin>
                         %s
                     </plugins></build>
                 </project>
-                """.formatted(required("version"), required("version"), goal));
+                """.formatted(required("version"), required("version"), required("surefireVersion"), goal));
         return host;
     }
 

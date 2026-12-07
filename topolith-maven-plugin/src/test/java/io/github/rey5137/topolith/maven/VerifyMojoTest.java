@@ -18,8 +18,9 @@ class VerifyMojoTest {
             var descriptor = factory.newDocumentBuilder().parse(stream);
             var xpath = XPathFactory.newInstance().newXPath();
             assertEquals("topolith", xpath.evaluate("/plugin/goalPrefix", descriptor));
-            assertEquals("4", xpath.evaluate("count(/plugin/mojos/mojo)", descriptor));
-            assertEquals("initialize", xpath.evaluate("/plugin/mojos/mojo[goal='prepare-recording']/phase", descriptor));
+            assertEquals("5", xpath.evaluate("count(/plugin/mojos/mojo)", descriptor));
+            assertEquals("initialize",
+                    xpath.evaluate("/plugin/mojos/mojo[goal='prepare-recording']/phase", descriptor));
             assertEquals("verify", xpath.evaluate("/plugin/mojos/mojo[goal='finalize-recording']/phase", descriptor));
             var goal = "/plugin/mojos/mojo[goal='verify']/";
             assertEquals("verify", xpath.evaluate(goal + "phase", descriptor));

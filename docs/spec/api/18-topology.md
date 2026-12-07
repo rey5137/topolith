@@ -33,10 +33,10 @@ Unknown keys, including these misplaced settings, fail R-TOPO-03. Implements D-2
 
 ### R-TOPO-02 — Host generation
 
-`topolith:generate`, bound to `generate-resources` when the host configures the goal, selects `topolith.deployable`,
+`topolith:generate`, bound to `process-classes` when the host configures the goal, selects `topolith.deployable`,
 defaulting to the host's Maven artifact id. It validates the file and selected deployable (R-TOPO-03), then writes
-`META-INF/topolith/topology.properties` beneath `${project.build.directory}/generated-resources/topolith` and adds
-that directory as a Maven resource. The resource reaches the host JAR and AOT processing before either consumes
+`META-INF/topolith/topology.properties` directly beneath `${project.build.outputDirectory}` (D-245).
+The resource reaches the host JAR, tests and AOT processing before they consume
 configuration. It contains the selected deployable's flattened `topolith.modules.<id>.*` keys, with `service`
 resolved as R-TOPO-01 specifies, and metadata `topolith.topology.deployable` and `topolith.topology.sha256` (the
 lowercase SHA-256 of the topology file's bytes). It contains no timestamp; identical input and selection produce
@@ -47,10 +47,14 @@ generated exposure or remote key (INV-2). Other deployables' settings and deploy
 are not host properties. A host without the goal gets no generated resource and retains its existing configuration.
 The generated module settings are ordinary environment properties before AOT; R-AOT-01 records the settings it
 already owns and applies TL0063 drift checks unchanged (INV-9, D-170, D-188). A runtime URL remains a runtime setting.
-Implements D-216 and D-244.
+The default file is `topology.yml` in `session.getTopLevelProject().getBasedir()`; `topolith.topology.file` overrides
+it. Checks see the host's own compiled descriptors and its runtime dependency class path (D-245).
+Implements D-216, D-244 and D-245.
 
-- AC-TOPO-06 (M14.3): The configured goal runs in `generate-resources`, selects the artifact id by default or the
-  `topolith.deployable` override, and adds the generated resource to the host JAR; a host without the goal is unchanged.
+- AC-TOPO-06 (M14.3): The configured goal runs in `process-classes`, selects the artifact id by default or the
+  `topolith.deployable` override, and writes the generated resource into the host's build output directory for the
+  JAR, tests and AOT; a host without the goal is unchanged. A module descriptor in the host's own output directory
+  is discovered: listing it as internal passes TL0087, and leaving it unlisted fails TL0086.
 - AC-TOPO-07 (M14.3): Generated properties flatten the selected module map, resolve service references and include
   the selected name and file hash; a second identical goal request writes identical bytes, with no other deployable's
   settings and no non-mode keys for a `none` module.

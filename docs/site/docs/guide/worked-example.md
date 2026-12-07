@@ -297,7 +297,9 @@ On the other side, `payment-service` runs the payment module alone and exposes i
 <!-- snippet: samples/topology.yml#payment-service-modes -->
 ```yaml
 payment-service:
+  # The hybrid sample can call a locally running payment service without a discovery registry.
   url: http://localhost:8081
+  port: 8081
   modules:
     payment: {mode: internal, expose: true}
 ```

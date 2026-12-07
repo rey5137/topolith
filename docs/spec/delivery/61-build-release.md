@@ -123,6 +123,8 @@ strict mode on every pull request and published to GitHub Pages from `main` (D-7
 - AC-BUILD-24 (M10.6): The documentation site explains JVM AOT and native builds, recorded topology and drift, generated
   sets and hints, `topolith:verify`, and the refresh and service-id restrictions of R-AOT-01, and includes the TL0063 to
   TL0066 diagnostic entries in `docs/site/docs/diagnostics.md`.
+- AC-BUILD-32 (M15.2): The documentation site describes Kubernetes Service and Helm values output and TL0092, and
+  its roadmap lists the 0.2.0 release scope and legacy adoption as 0.3 (R-TOPO-05, D-210).
 
 ### R-BUILD-06 — Publication and compatibility
 
@@ -134,6 +136,8 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-15 (M4.4): Public types carry `@Incubating` before 1.0 (the Maven plugin's `VerifyMojo` included, M10 gate).
 - AC-BUILD-25 (M10.6): The `0.1.0` changelog describes native and AOT support; D-209 tags and publishes it
   (D-184, D-209).
+- AC-BUILD-31 (M15.2): The `0.2.0` changelog covers the extraction report, test call recording, topology as
+  configuration and Kubernetes Service and Helm values output. The release bundle check targets 0.2.0 by default.
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).

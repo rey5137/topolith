@@ -1,5 +1,12 @@
 # Roadmap
 
+## Released: 0.2.0
+
+- The [extraction report](guide/extraction-report.md) uses bytecode to identify extraction blockers and costs.
+- [Recorded call evidence](testing.md#recording-calls) adds test-attributed call costs and coverage to the report.
+- [Topology as configuration](topology.md) generates host settings from `topology.yml`.
+- [Kubernetes output](topology.md#kubernetes-service-and-helm-values) generates a Service and Helm values.
+
 ## Released: 0.1.0
 
 Version 0.1.0 is on Maven Central. It ships:
@@ -18,19 +25,17 @@ Version 0.1.0 is on Maven Central. It ships:
 - **AOT and native builds** ([guide](native.md)) and the `topolith:verify` Maven goal.
 - **Samples:** a reference app whose monolith, hybrid and `none` hosts pass the same payment tests.
 
-## In development
-
-The [extraction report](guide/extraction-report.md) is available in the unreleased version.
-
 ## What comes after
 
-Plans are ordered, not dated; release numbers are provisional. No scope is fixed yet for 0.2 and 0.3.
+Plans are ordered, not dated.
 
 | Release | Scope |
 |---|---|
-| 0.4 | Topology as configuration (`topology.yml`) and Helm and Kubernetes generation. |
-| 0.5 | Legacy adoption tooling: an `adopt` goal for the [checklist](guide/legacy-adoption.md), per-module configuration files and data-ownership checks. |
+| 0.3 | Legacy adoption tooling (D-210), described below. |
 | Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups, a Backstage catalog export and a Consul registrar SPI. |
+
+Legacy adoption includes an `adopt` goal for the [checklist](guide/legacy-adoption.md), per-module
+configuration files and data-ownership checks.
 
 ## Native exceptions and restrictions
 

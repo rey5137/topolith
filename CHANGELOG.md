@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - Unreleased
+
+- Added opt-in Kubernetes Service and Helm values generation to `topolith:generate`. Serving deployables get
+  a Service named by their resolved service id and a values fragment with their generated module settings.
+  TL0092 reports invalid names or labels and mismatched ports for a shared service id.
+
 - Added opt-in `topology.yml` configuration and `topolith:generate` for module placement and service addresses.
   Packaged conflicts fail with TL0090, and foreign or ambiguous generated copies fail with TL0091. Outside settings
   can override generated values, and the actuator reports the running mode's origin after refresh.
@@ -148,5 +154,6 @@ All notable changes to this project are documented here. The format follows
 - **Deferred environment coverage (D-132).** See [Tested environments](docs/site/docs/roadmap.md#tested-environments)
   for integrations and environments still awaiting end-to-end coverage.
 
-[Unreleased]: https://github.com/rey5137/topolith/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0

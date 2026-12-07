@@ -5,8 +5,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 EXPECTED_GROUP = 'io.github.rey5137'
-EXPECTED_VERSION = '0.1.0'
 POM_NS = {'m': 'http://maven.apache.org/POM/4.0.0'}
+ROOT_POM = Path(__file__).resolve().parent.parent.parent / 'pom.xml'
 
 PUBLISHED_ARTIFACTS = {
     'topolith-parent': 'pom',
@@ -68,7 +68,16 @@ def check_pom(pom_path, expected_artifact_id, expected_version):
         raise ValueError(f'{pom_path}: license must be Apache-2.0')
 
 
-def check_bundle(staging_dir, expected_version=EXPECTED_VERSION):
+def release_version(pom_path):
+    revision = ET.parse(pom_path).findtext('m:properties/m:revision', namespaces=POM_NS)
+    if not revision or not revision.strip():
+        raise ValueError(f'{pom_path}: missing Maven revision')
+    return revision.strip().removesuffix('-SNAPSHOT')
+
+
+def check_bundle(staging_dir, expected_version=None):
+    if expected_version is None:
+        expected_version = release_version(ROOT_POM)
     staging_path = Path(staging_dir)
     if not staging_path.is_dir():
         raise ValueError(f'{staging_path}: staging directory does not exist')
@@ -138,10 +147,10 @@ def main(argv=None):
     if len(args) not in (1, 2):
         print('Usage: check_release_bundle.py <staging-dir> [<version>]', file=sys.stderr)
         return 2
-    version = args[1] if len(args) == 2 else EXPECTED_VERSION
     try:
+        version = args[1] if len(args) == 2 else release_version(ROOT_POM)
         check_bundle(Path(args[0]), version)
-    except ValueError as exc:
+    except (OSError, ET.ParseError, ValueError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1
     print(f'Release bundle OK: {len(PUBLISHED_ARTIFACTS)} artifacts at {version} verified in {args[0]}')

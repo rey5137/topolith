@@ -20,6 +20,7 @@ GETTING_STARTED = GUIDE / 'getting-started.md'
 LEGACY_ADOPTION = GUIDE / 'legacy-adoption.md'
 CONFIGURATION = GUIDE / 'configuration.md'
 TOPOLOGY = SITE_DOCS / 'topology.md'
+ROADMAP = SITE_DOCS / 'roadmap.md'
 
 SHELL_LANGS = {'bash', 'sh', 'shell', 'console', 'text', 'mermaid'}
 MARKER_RE = re.compile(r'^<!--\s*snippet:\s*([^#\s]+)#([A-Za-z0-9_.-]+)\s*-->$')
@@ -361,7 +362,7 @@ class DocsTest(unittest.TestCase):
         for page in ('index.md', 'guide/getting-started.md', 'guide/legacy-adoption.md', 'guide/configuration.md'):
             self.assertIn(page, pages)
 
-    def test_ac_topo_21_topology_guide_and_unreleased_changelog_cover_configuration(self):
+    def test_ac_topo_21_topology_guide_and_0_2_0_changelog_cover_configuration(self):
         guide = TOPOLOGY.read_text()
         for entry in ('samples/topology.yml#sample-topology', 'topolith:generate', 'process-classes', 'TL0090',
                       'outside overrides', 'defaultProperties', '/actuator/topolith', 'topolith.target',
@@ -369,9 +370,26 @@ class DocsTest(unittest.TestCase):
             self.assertIn(entry, guide)
         for filename in ('samples.md', 'modes.md'):
             self.assertIn('(topology.md)', (SITE_DOCS / filename).read_text())
-        unreleased = (ROOT / 'CHANGELOG.md').read_text().split('## [Unreleased]', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('topology.yml', unreleased)
-        self.assertIn('topolith:generate', unreleased)
+        release = (ROOT / 'CHANGELOG.md').read_text().partition('## [0.2.0]')[2].split('\n## ', 1)[0]
+        self.assertIn('topology.yml', release)
+        self.assertIn('topolith:generate', release)
+
+    def test_ac_build_32_kubernetes_guide_and_roadmap_cover_0_2_0(self):
+        guide = TOPOLOGY.read_text()
+        self.assertIn('<kubernetes>true</kubernetes>', guide)
+        kubernetes = guide.partition('## Kubernetes Service and Helm values\n')[2].split('\n## ', 1)[0]
+        for entry in ('-Dtopolith.kubernetes=true', 'kubernetes/<deployable>-service.yaml',
+                      'helm/<deployable>-values.yaml', 'expose: true', 'stale', 'remote.service-id', '8080',
+                      'app.kubernetes.io/name', 'shared service id', 'spec.template.metadata.labels',
+                      'DNS-1035', '[TL0092](diagnostics.md#topology-diagnostics)'):
+            self.assertIn(entry, kubernetes)
+        self.assertRegex(DIAGNOSTICS.read_text(), r'(?m)^\| `TL0092` \| .+ \| failure \|')
+
+        roadmap = ROADMAP.read_text()
+        released = roadmap.partition('## Released: 0.2.0\n')[2].split('\n## ', 1)[0]
+        for entry in ('extraction report', 'Recorded call evidence', 'topology.yml', 'Kubernetes output'):
+            self.assertIn(entry, released)
+        self.assertIn('| 0.3 | Legacy adoption tooling (D-210)', roadmap)
 
     def test_ac_build_16_diagnostics_page_lists_exactly_the_catalog_codes(self):
         catalog_codes = set(TL_CODE_RE.findall(CATALOG.read_text()))

@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
 import java.lang.annotation.Annotation;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -60,12 +61,14 @@ class ModuleConfigurationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"internal", " LOOPBACK "})
-    void ac_conf_01_loads_both_formats_from_the_descriptor_root_without_generated_topology(String mode)
+    void ac_conf_01_loads_all_formats_from_the_descriptor_root_without_generated_topology(String mode)
             throws IOException {
         module(root, "sample");
-        Fixtures.resource(root, MODULES + "sample.yml", "sample: {shared: yaml, only-yaml: present}");
+        Fixtures.resource(root, MODULES + "sample.yml", "sample: {shared: yml, format: yml}");
+        Fixtures.resource(root, MODULES + "sample.yaml", "sample: {shared: yaml, format: yaml, only-yaml: present}");
         Fixtures.resource(root, MODULES + "sample.properties", "sample.shared=properties");
-        Fixtures.resource(root, MODULES + "sample-a.yml", "sample: {profile-shared: yaml}");
+        Fixtures.resource(root, MODULES + "sample-a.yml", "sample: {profile-shared: yml, profile-format: yml}");
+        Fixtures.resource(root, MODULES + "sample-a.yaml", "sample: {profile-format: yaml, profile-only: present}");
         Fixtures.resource(root, MODULES + "sample-a.properties", "sample.profile-shared=properties");
         Path other = Fixtures.dir(root, "other");
         Fixtures.resource(other, MODULES + "sample.yml", "sample: {foreign: wrong}");
@@ -73,12 +76,95 @@ class ModuleConfigurationTest {
         try (var loader = new Fixtures.RecordingLoader(other, root)) {
             var environment = prepared(loader, Map.of(MODE, mode), "a", "b");
             assertEquals("properties", environment.getProperty("sample.shared"));
+            assertEquals("yml", environment.getProperty("sample.format"));
             assertEquals("present", environment.getProperty("sample.only-yaml"));
             assertEquals("properties", environment.getProperty("sample.profile-shared"));
+            assertEquals("yml", environment.getProperty("sample.profile-format"));
+            assertEquals("present", environment.getProperty("sample.profile-only"));
             assertNull(environment.getProperty("sample.foreign"));
             assertFalse(environment.getPropertySources().contains(TopologyEnvironmentPostProcessor.SOURCE_NAME));
-            assertEquals(List.of(source("sample-a.properties"), source("sample-a.yml"),
-                    source("sample.properties"), source("sample.yml")), moduleSources(environment));
+            assertEquals(List.of(source("sample-a.properties"), source("sample-a.yml"), source("sample-a.yaml"),
+                    source("sample.properties"), source("sample.yml"), source("sample.yaml")),
+                    moduleSources(environment));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"BOOT-INF", "WEB-INF"})
+    void ac_conf_01_ac_topo_16_loads_from_executable_classes_with_an_outer_root_descriptor(String layout)
+            throws Exception {
+        Path classes = Fixtures.dir(root, "classes");
+        Path descriptors = Fixtures.dir(root, "descriptors");
+        module(descriptors, "sample");
+        String mainName = writeBootConfiguration(classes, false);
+        Fixtures.resource(classes, MODULES + "sample.yml", "sample: {key: classes}");
+        Fixtures.resource(descriptors, MODULES + "sample.yml", "sample: {key: outer, foreign: wrong}");
+        URL[] urls = executableClasspath(root, layout, classes, descriptors);
+        try (var loader = new URLClassLoader(urls, getClass().getClassLoader())) {
+            var application = application(loader);
+            application.setMainApplicationClass(loader.loadClass(mainName));
+            var environment = new StandardEnvironment();
+            environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(MODE, "internal")));
+            new TopologyEnvironmentPostProcessor().postProcessEnvironment(environment, application);
+            assertEquals(List.of(source("sample.yml")), moduleSources(environment));
+            assertEquals("classes", environment.getProperty("sample.key"));
+            assertNull(environment.getProperty("sample.foreign"));
+            assertFalse(environment.getPropertySources().contains(TopologyEnvironmentPostProcessor.SOURCE_NAME));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback", "none", "external"})
+    void ac_conf_01_ac_conf_02_split_roots_fail_in_every_mode_before_loading_configuration(String mode)
+            throws IOException {
+        Path classes = Fixtures.dir(root, "classes");
+        Path resources = Fixtures.dir(root, "resources");
+        module(classes, "sample");
+        Fixtures.resource(resources, MODULES + "sample.yml", "sample: {key: misplaced}");
+        var environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(MODE, mode)));
+        try (var loader = new Fixtures.RecordingLoader(classes, resources)) {
+            new ApplicationContextRunner().withClassLoader(loader).withInitializer(context -> {
+                context.setEnvironment(environment);
+                new TopologyEnvironmentPostProcessor().postProcessEnvironment(environment, application(loader));
+            }).run(context -> assertMisplaced(context.getStartupFailure(), "sample.yml"));
+        }
+        assertEquals(List.of(), moduleSources(environment));
+        assertNull(environment.getProperty("sample.key"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"sample,sample-extra", "sample-extra,sample"})
+    void ac_conf_01_configuration_owned_by_one_module_is_not_misplaced_for_the_other(String owner, String other)
+            throws IOException {
+        Path ownRoot = Fixtures.dir(root, "owner");
+        Path otherRoot = Fixtures.dir(root, "other");
+        module(ownRoot, owner);
+        module(otherRoot, other);
+        Fixtures.resource(ownRoot, MODULES + "sample-extra.yml", owner + ": {key: owned}");
+        try (var loader = new Fixtures.RecordingLoader(ownRoot, otherRoot)) {
+            var environment = prepared(loader, Map.of("topolith.modules." + owner + ".mode", "internal",
+                    "topolith.modules." + other + ".mode", "none"), "extra");
+            assertEquals(List.of(source(owner, "sample-extra.yml")), moduleSources(environment));
+            assertEquals("owned", environment.getProperty(owner + ".key"));
+            assertNull(environment.getProperty(other + ".key"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"<absent>,default", "x,x"})
+    void ac_conf_01_loads_the_default_profile_variant_with_no_active_profile(String configured, String expected)
+            throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, MODULES + "sample-default.yml", "sample: {key: default}");
+        Fixtures.resource(root, MODULES + "sample-x.yml", "sample: {key: x}");
+        var properties = configured.equals("<absent>") ? Map.<String, Object>of(MODE, "internal")
+                : Map.<String, Object>of(MODE, "internal", "spring.profiles.default", configured);
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            var environment = prepared(loader, properties);
+            assertEquals(0, environment.getActiveProfiles().length);
+            assertEquals(expected, environment.getProperty("sample.key"));
+            assertEquals(List.of(source("sample-" + expected + ".yml")), moduleSources(environment));
         }
     }
 
@@ -420,7 +506,7 @@ class ModuleConfigurationTest {
         }
     }
 
-    private static String writeBootConfiguration(Path root, boolean inherited) throws IOException {
+    static String writeBootConfiguration(Path root, boolean inherited) throws IOException {
         String name = "fixture/configuration/BootHost";
         if (inherited) {
             String base = "fixture/base/BaseBootHost";
@@ -457,9 +543,35 @@ class ModuleConfigurationTest {
     private URL archiveClasses(Path classes) throws IOException {
         String prefix = "BOOT-INF/classes/";
         Path archive = root.resolve("host.jar");
-        try (var out = new JarOutputStream(Files.newOutputStream(archive)); var files = Files.walk(classes)) {
+        try (var out = new JarOutputStream(Files.newOutputStream(archive))) {
+            archiveEntries(out, prefix, classes);
+        }
+        Handlers.register();
+        return JarUrl.create(archive.toFile(), prefix);
+    }
+
+    static URL[] executableClasspath(Path directory, String layout, Path classes, Path descriptors)
+            throws IOException {
+        boolean war = layout.equals("WEB-INF");
+        String prefix = layout + "/classes/";
+        Path archive = directory.resolve(war ? "app host.war" : "app host.jar");
+        try (var out = new JarOutputStream(Files.newOutputStream(archive))) {
+            archiveEntries(out, prefix, classes);
+            archiveEntries(out, "", descriptors);
+        }
+        Handlers.register();
+        URL classesUrl = war ? URI.create("jar:" + archive.toUri() + "!/" + prefix).toURL()
+                : JarUrl.create(archive.toFile(), prefix);
+        return new URL[] {archive.toUri().toURL(), classesUrl};
+    }
+
+    private static void archiveEntries(JarOutputStream out, String prefix, Path root) throws IOException {
+        try (var files = Files.walk(root)) {
             for (Path file : files.toList()) {
-                String path = prefix + classes.relativize(file).toString().replace('\\', '/');
+                String path = prefix + root.relativize(file).toString().replace('\\', '/');
+                if (path.isEmpty()) {
+                    continue;
+                }
                 boolean directory = Files.isDirectory(file);
                 out.putNextEntry(new JarEntry(directory && !path.endsWith("/") ? path + "/" : path));
                 if (!directory) {
@@ -468,8 +580,6 @@ class ModuleConfigurationTest {
                 out.closeEntry();
             }
         }
-        Handlers.register();
-        return JarUrl.create(archive.toFile(), prefix);
     }
 
     private static void assertBootConfigRejected(ClassLoader loader, String mode, String resource) {
@@ -521,13 +631,51 @@ class ModuleConfigurationTest {
             throws IOException {
         module(root, "sample");
         Path foreign = Fixtures.dir(root, "foreign");
-        Fixtures.resource(foreign, MODULES + "sample-inactive.yml", "sample: {key: wrong}");
+        Fixtures.resource(foreign, MODULES + "unrelated-inactive.yml", "unrelated: {key: wrong}");
         try (var loader = new Fixtures.RecordingLoader(foreign, root)) {
             lateMode(loader, early.equals("<absent>") ? null : early, late).run(context -> {
                 assertNull(context.getStartupFailure());
                 assertEquals(Mode.parse(late).orElseThrow(), context.getBean(Topology.class).mode("sample"));
             });
         }
+    }
+
+    @Test
+    void ac_conf_01_foreign_only_configuration_fails_before_a_late_mode_change() throws IOException {
+        module(root, "sample");
+        Path foreign = Fixtures.dir(root, "foreign");
+        Fixtures.resource(foreign, MODULES + "sample.yml", "sample: {key: misplaced}");
+        try (var loader = new Fixtures.RecordingLoader(foreign, root)) {
+            lateMode(loader, "internal", "none").run(context -> assertMisplaced(context.getStartupFailure(),
+                    "sample.yml"));
+        }
+    }
+
+    @Test
+    void ac_conf_11_inactive_yaml_variant_counts_as_shipping_configuration() throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, MODULES + "sample-inactive.yaml", "sample: {key: inactive}");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            lateMode(loader, "none", "internal").run(context -> {
+                var failure = topolith(context.getStartupFailure());
+                assertEquals(List.of(TopolithCode.TL0095), failure.diagnostics().stream().map(d -> d.code()).toList());
+                assertTrue(failure.getMessage().contains("module 'sample' has mode 'none'"), failure.getMessage());
+            });
+        }
+    }
+
+    private static void assertMisplaced(Throwable error, String file) {
+        var failure = topolith(error);
+        assertEquals(List.of(TopolithCode.TL0096), failure.diagnostics().stream().map(d -> d.code()).toList());
+        assertTrue(failure.getMessage().contains("'sample'"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(MODULES + file), failure.getMessage());
+    }
+
+    private static TopolithException topolith(Throwable failure) {
+        while (failure != null && !(failure instanceof TopolithException)) {
+            failure = failure.getCause();
+        }
+        return assertInstanceOf(TopolithException.class, failure);
     }
 
     private static ApplicationContextRunner lateMode(ClassLoader loader, String early, String late) {

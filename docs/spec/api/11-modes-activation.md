@@ -295,12 +295,18 @@ D-177 and D-184.
 
 ### R-CONF-01 — Module configuration files
 
-A module's defaults live in `config/modules/<id>.yml` or `config/modules/<id>.properties` in the same class-path
-root as its module descriptor. Profile variants use `config/modules/<id>-<profile>.yml` or
-`config/modules/<id>-<profile>.properties` in that root. When both formats exist for the same base or profile
-variant, `.properties` overrides `.yml`, as in Boot. Boot's default ConfigData locations do not load these files.
-When modules share a descriptor root, a file named for a longer module id in that root (`<other-id>.*` or
+A module's configuration root is its descriptor's class-path root. An outer-root descriptor in the main class's
+Boot executable JAR or WAR uses the main class's `BOOT-INF/classes/` or `WEB-INF/classes/` root (D-270, R-TOPO-04).
+Module defaults use `config/modules/<id>` plus `.properties`, `.yml` or `.yaml` in that root. Profile variants use
+`config/modules/<id>-<profile>` with the same extensions. For the same base or profile variant, precedence is
+`.properties`, `.yml`, then `.yaml`, as in Boot (D-271). Boot's default ConfigData locations do not load these files.
+When modules share a configuration root, a file named for a longer module id in that root (`<other-id>.*` or
 `<other-id>-*`) belongs only to that module and is never a profile variant of a shorter id (D-267).
+
+Check known modules in every mode. When at least one candidate is in a module's configuration root, only files in
+that root count. When a matching file exists only outside its configuration root, fail startup with TL0096 naming
+the module, the expected root and the misplaced resource (D-270). A file owned by a module in its own root does not
+count as misplaced for another module.
 
 After ConfigData and mode resolution, the topology environment post-processor (R-TOPO-04) loads these resources
 for `internal` and `loopback` modules. A module in `none` or `external` contributes no module configuration source
@@ -308,7 +314,8 @@ for `internal` and `loopback` modules. A module in `none` or `external` contribu
 and `loopback` modules over their `requires` edges, including modules that have no file. Repeatedly take the
 smallest-id unplaced module whose `internal` and `loopback` requirements are all placed. For each module, a profile
 variant loads even when the base file is absent. Variants override the base, and later active profiles override
-earlier ones. Use `environment.getActiveProfiles()` after ConfigData to get that order.
+earlier ones. Use `environment.getActiveProfiles()` after ConfigData to get that order. When there are no active
+profiles, use `environment.getDefaultProfiles()` in the same order (D-271).
 
 Install the module sources below every ConfigData source, the system environment and system properties sources, and
 the generated topology source. Insert them immediately above `defaultProperties` when it is present. When it is
@@ -321,11 +328,14 @@ resource and line of each key in its document.
 
 AOT records the ordered list of loaded module configuration resources with the fixed topology (R-AOT-01, INV-9).
 The list follows source precedence, including module, profile and format order. AOT also records the inventory of
-every base and profile variant in each build-time `internal` or `loopback` module's descriptor root, including
+every base and profile variant in each build-time `internal` or `loopback` module's configuration root, including
 variants for inactive profiles. Topology AOT processing registers native resource hints for the full inventory
 (R-AOT-02). At AOT startup, a different selection or order fails with TL0063 naming the affected module and the
 recorded and runtime lists. This includes a runtime profile that selects a variant from the inventory that was
 inactive at build time.
+On JVM AOT hosts, file selection checks the live configuration roots of recorded modules. A misplaced-only
+resource fails with TL0096 before configuration drift is compared. During selection a `requires` cycle among
+active modules fails with TL0008.
 
 A loaded module file may set only keys beginning with `<id>.`. The top-level prefixes `spring`, `server`,
 `management`, `logging`, `debug`, `trace` and `topolith` are reserved for host configuration regardless of module id.
@@ -347,23 +357,27 @@ recorded inventory at startup (D-268).
 
 Activation resolves modes from the environment at context refresh (R-MODE-01). Compare the mode at file selection
 with the activation mode only for modules that ship at least one `config/modules/<id>*` resource in their
-descriptor root, whether a base file or any profile variant in `.yml` or `.properties` format. At AOT startup, use
+configuration root, whether a base file or any profile variant in `.properties`, `.yml` or `.yaml`. At AOT startup, use
 the snapshot's record of whether the module ships such a resource (R-AOT-02). A mode absent at file selection and
 supplied at activation counts as a mismatch. A mismatch fails startup with TL0095 naming the module and both modes,
 including an absent mode (D-266). TL0095 takes precedence over TL0063 on AOT startup (R-AOT-01). Modules without
 these resources use the mode resolved at context refresh, including late overrides.
-Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266 and D-267.
+Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267, D-270 and D-271.
 
-- AC-CONF-01 (M16.2): An `internal` or `loopback` module loads its `.yml` or `.properties` defaults from its own
-  descriptor root, including on a host without generated topology. A file at the same path in a different root
-  contributes no values to that module. When both formats exist for the base or for a profile variant, values from
-  `.properties` override values from the corresponding `.yml` resource.
+- AC-CONF-01 (M16.2): An `internal` or `loopback` module loads its `.properties`, `.yml` or `.yaml` defaults from
+  its configuration root, including on a host without generated topology. An owned candidate wins and foreign
+  copies are ignored. A file found only in a foreign root, with no owned candidate, fails startup with TL0096.
+  An outer-root descriptor loads from the main class's `BOOT-INF/classes/` in an executable JAR or
+  `WEB-INF/classes/` in an executable WAR. For each base or profile variant, `.properties` beats `.yml`, which
+  beats `.yaml`. With no active profile, `sample-default.yml` loads by default, or `sample-x.yml` loads when
+  `spring.profiles.default=x`.
   This holds inside a nested JAR of a Boot fat JAR, even without `config/modules` directory entries. With `sample`
   (`internal`) and `sample-b` (`none`) in one root and profiles `b,b-dev` active, `sample` loads neither
   `sample-b.properties` nor `sample-b-dev.yml`, records no resource, hint or inventory entry for them, and takes a
   late mode override without TL0095 (D-267).
 - AC-CONF-02 (M16.2): A `none` or `external` module contributes no base or profile property source or value,
-  even if its descriptor root contains the module files.
+  even if its configuration root contains the module files. A file found only outside that root fails with
+  TL0096 before any module source loads. This startup check applies in every mode.
 - AC-CONF-03 (M16.2): In the prepared environment, host application and profile files, environment variables,
   system properties and generated topology precede every module source. A host value or environment override wins
   over the module value, which wins over `SpringApplication` defaults.
@@ -379,12 +393,15 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266 and D-267.
 - AC-CONF-07 (M16.2): Topology AOT processing records whether each module with a descriptor ships any module
   configuration resources, regardless of mode. For build-time `internal` and `loopback` modules, it records the
   ordered list of loaded resources and the full candidate inventory, including inactive variants from their
-  descriptor roots. It registers native resource hints only for those candidates through `TopologyRuntimeHints`.
-  JVM AOT and native hosts with the same selection start with those sources in the recorded order.
+  configuration roots. It registers native resource hints only for those candidates through `TopologyRuntimeHints`.
+  JVM AOT records and replays a `.yaml` selection from an executable JAR's classes root with an outer-root
+  descriptor. Native replay uses the recorded digest to find that same `.yaml` resource. JVM AOT and native hosts
+  with the same selection start with those sources in the recorded order.
 - AC-CONF-08 (M16.2): AOT startup fails with TL0063 when a module resource is added, removed or reordered compared
   to the recorded list, naming the module and both lists. Reversing `a,b` to `b,a` fails when both variants load.
   Building with profile `a` and starting with `a,b` also fails on JVM AOT and native hosts when the build-time
   inventory contains `config/modules/sample-b.yml`, which the runtime profiles now select.
+  An inactive `.yaml` variant in the inventory also triggers TL0063 when runtime profiles select it.
 - AC-CONF-09 (M16.3): A key outside `<id>.` in a loaded module file fails with TL0093 naming the file, key and
   where to move it. A YAML document with `spring.config.activate.on-profile` fails with TL0093 even when it names
   an inactive profile. A module with id `server` also raises TL0093 for `server.port` in its module file.
@@ -401,3 +418,5 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266 and D-267.
   `config/modules/sample-b.yml` in the module's descriptor root fails with TL0095 before the recorded-mode drift
   check when runtime file selection sees `sample=none` and an initializer sets `sample=internal`. On a plain JVM,
   a module without configuration resources starts with the late mode in each case.
+  A module whose only file is an owned, inactive `.yaml` variant also fails with TL0095 on `none` to `internal`.
+  A module with a foreign-only base file fails with TL0096 before the initializer can apply a late mode.

@@ -784,6 +784,26 @@ keep its Boot application configuration in these roots when it also declares a m
 class to the test class and supply the application's configuration as a primary source. If neither identifies a
 root, check all eligible module roots (R-CONF-01).
 
+### D-270 — Module configuration roots and misplaced files
+
+A module's configuration root is its descriptor root. A descriptor in the outer root of the main class's Boot
+executable JAR or WAR maps to its `BOOT-INF/classes/` or `WEB-INF/classes/` code-source root, using R-TOPO-04's
+archive origin check. An owned candidate wins and foreign copies are ignored. When a known module's configuration
+exists only outside its owned root, startup fails with TL0096 in every mode. This includes split class and resource
+roots. A file owned by another module in its own root does not count as misplaced. This reverses AC-CONF-01's
+earlier treatment of a foreign-only file. Native-image support for split roots remains open.
+
+Source: owner decision, 2026-12-08. R-CONF-01, AC-CONF-01, AC-CONF-02, AC-CONF-07, R-TOPO-04, AC-TOPO-16.
+
+### D-271 — Boot module configuration filenames and default profiles
+
+Recognize base and profile variants in `.properties`, `.yml` and `.yaml`, in descending precedence within the
+same base or profile. When no profile is active, select variants using `environment.getDefaultProfiles()`.
+Owned `.yaml` files count towards TL0095 presence, the AOT candidate inventory and native resource hints and
+digests. A newly selected `.yaml` variant can trigger TL0063 on JVM AOT or native startup.
+
+Source: owner decision, 2026-12-08. R-CONF-01, AC-CONF-01, AC-CONF-07, AC-CONF-08, AC-CONF-11, R-AOT-02.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -97,7 +97,8 @@ public enum TopolithCode {
     TL0092(Severity.FAILURE),
     TL0093(Severity.FAILURE),
     TL0094(Severity.FAILURE),
-    TL0095(Severity.FAILURE);
+    TL0095(Severity.FAILURE),
+    TL0096(Severity.FAILURE);
 
     /** Whether a diagnostic fails startup or is only reported. */
     @Incubating

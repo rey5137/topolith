@@ -55,6 +55,16 @@ class StartupValidationTest {
     }
 
     @Test
+    void ac_desc_08_module_ids_with_colliding_property_prefixes_fail_with_tl0006() throws Exception {
+        Fixtures.module(root, "ab", "fixture.first", List.of());
+        Fixtures.module(root, "a-b", "fixture.second", List.of());
+        run(context -> {
+            String description = failure(context, TopolithCode.TL0006).diagnostics().get(0).description();
+            assertTrue(description.contains("'ab'") && description.contains("'a-b'"), description);
+        }, "topolith.modules.ab.mode=none", "topolith.modules.a-b.mode=none");
+    }
+
+    @Test
     void ac_ext_11_settings_of_an_unknown_module_fail_with_tl0003() throws Exception {
         descriptor("modules", "alpha", module("alpha", "", ""));
         for (String key : List.of("expose.enabled=true", "expose.path=x")) {

@@ -123,8 +123,7 @@ public final class Topology {
     }
 
     private static void identity(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
-        List<Diagnostic> found = new ArrayList<>(Identity.duplicates(modules, ModuleDescriptor::id,
-                ModuleDescriptor::source, "module descriptor"));
+        List<Diagnostic> found = Identity.duplicateModules(modules);
         found.addAll(Identity.duplicates(apis, ApiDescriptor::id, ApiDescriptor::source, "API descriptor"));
         found.addAll(Identity.nesting(modules, apis));
         if (!found.isEmpty()) {

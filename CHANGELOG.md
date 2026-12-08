@@ -6,9 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### 0.3.0
+
 - Added per-module defaults and profile variants under `config/modules/` (R-CONF-01). Internal and loopback modules
   load these defaults below host configuration. TL0093 reports disallowed keys, TL0094 reports Boot application
-  configuration in module descriptor roots, and TL0095 reports a mode change after module file selection.
+  configuration in module descriptor roots, and TL0095 reports a mode change after module file selection or a
+  missing selection for an active module that ships configuration. The Topolith test helpers prepare module
+  configuration in runner contexts (D-272).
+- Recognize `.yaml` module configuration and use Boot's default profiles when no profile is active (D-271).
+- TL0096 reports module configuration found only outside its owned root in any mode. For an executable Boot JAR
+  or WAR, the owned root can be the classes directory inside the archive (D-270).
+- TL0006 rejects module ids that become equal after removing dashes, such as `ab` and `a-b` (D-273).
+- On upgrade from 0.2, hosts without generated topology discover modules during environment preparation. A module
+  JAR shipping `application.yml` in its descriptor root now fails startup with TL0094 (D-257).
+- The public `@Incubating` `RecordedTopology` record gains a `moduleConfig` component and a nested public
+  `ModuleConfig` record. The seven-argument `RecordedTopology` constructor remains available.
 
 ## [0.2.0] - 2026-12-07
 

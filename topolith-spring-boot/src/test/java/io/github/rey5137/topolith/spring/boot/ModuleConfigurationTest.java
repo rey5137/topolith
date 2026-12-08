@@ -51,6 +51,7 @@ import org.springframework.core.io.DefaultResourceLoader;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -113,6 +114,49 @@ class ModuleConfigurationTest {
             assertEquals("classes", environment.getProperty("sample.key"));
             assertNull(environment.getProperty("sample.foreign"));
             assertFalse(environment.getPropertySources().contains(TopologyEnvironmentPostProcessor.SOURCE_NAME));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ac_conf_01_rejects_foreign_only_configuration_in_an_executable_jar(boolean nested) throws Exception {
+        String path = MODULES + "sample.yml";
+        String classesPath = "BOOT-INF/classes/";
+        String dependencyPath = "BOOT-INF/lib/dependency.jar";
+        Path classes = Fixtures.dir(root, "classes");
+        Path descriptors = Fixtures.dir(root, "descriptors");
+        module(descriptors, "sample");
+        String mainName = writeBootConfiguration(classes, false);
+        Path archive = root.resolve("app.jar");
+        byte[] config = bytes("sample: {key: misplaced}");
+        try (var out = new JarOutputStream(Files.newOutputStream(archive))) {
+            archiveEntries(out, classesPath, classes);
+            archiveEntries(out, "", descriptors);
+            if (nested) {
+                DescriptorDiscoveryTest.stored(out, dependencyPath,
+                        DescriptorDiscoveryTest.jar(false, Map.of(path, config)));
+            } else {
+                out.putNextEntry(new JarEntry(path));
+                out.write(config);
+                out.closeEntry();
+            }
+        }
+        Handlers.register();
+        URL classesUrl = JarUrl.create(archive.toFile(), classesPath);
+        URL archiveUrl = archive.toUri().toURL();
+        URL[] urls = nested ? new URL[] {archiveUrl, classesUrl, JarUrl.create(archive.toFile(), dependencyPath)}
+                : new URL[] {archiveUrl, classesUrl};
+        try (var loader = new URLClassLoader(urls, getClass().getClassLoader())) {
+            var application = application(loader);
+            application.setMainApplicationClass(loader.loadClass(mainName));
+            URL misplaced = loader.getResource(path);
+            assertNotNull(misplaced);
+            configurationStartup(loader, application, MODE + "=internal").run(context -> {
+                var failure = topolith(context.getStartupFailure());
+                assertEquals(List.of(TopolithCode.TL0096), failure.diagnostics().stream().map(d -> d.code()).toList());
+                assertTrue(failure.getMessage().contains("Module 'sample' has module configuration outside its root "
+                        + classesUrl + ": [" + misplaced + "]"), failure.getMessage());
+            });
         }
     }
 

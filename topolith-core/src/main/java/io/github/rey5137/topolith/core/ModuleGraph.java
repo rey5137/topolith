@@ -30,12 +30,12 @@ public final class ModuleGraph {
     }
 
     /**
-     * Builds the graph. Stage 2: duplicate ids fail with one TL0006 per id. Stage 3, only if stage 2 passed: one
-     * TL0008 per cycle group of {@code requires} edges ({@code optional} edges never form a failing cycle).
+     * Builds the graph. Stage 2: duplicate ids and ids with the same dashless form fail with TL0006. Stage 3, only
+     * if stage 2 passed: one TL0008 per cycle group of {@code requires} edges ({@code optional} edges never form a
+     * failing cycle).
      */
     public static ModuleGraph of(Collection<ModuleDescriptor> descriptors) {
-        List<Diagnostic> duplicates = Identity.duplicates(descriptors, ModuleDescriptor::id, ModuleDescriptor::source,
-                "module descriptor");
+        List<Diagnostic> duplicates = Identity.duplicateModules(descriptors);
         if (!duplicates.isEmpty()) {
             throw new TopolithException(duplicates);
         }

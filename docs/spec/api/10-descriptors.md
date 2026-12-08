@@ -121,16 +121,19 @@ Its `provides` are the public, non-sealed, non-annotation interfaces in the api 
 
 ### R-DESC-04 — Graph and identity
 
-The core model parses descriptors and resolves required and optional edges. Duplicate module ids fail with TL0006;
-cycles in `requires` fail with TL0008. An absent optional dependency is not an unmet requirement. Module packages never nest, and no
-other module's api package lies in or under a module's package; either fails with TL0017 in the identity stage (D-30).
+The core model parses descriptors and resolves required and optional edges. Duplicate module ids and distinct module
+ids that become equal after removing dashes fail with TL0006 (D-273). The collision check applies to all module
+descriptors regardless of mode. Cycles in `requires` fail with TL0008. An absent optional dependency is not an unmet
+requirement. Module packages never nest, and no other module's api package lies in or under a module's package;
+either fails with TL0017 in the identity stage (D-30).
 Descriptors follow D-27, except that a module descriptor may omit `api-packages` (D-115), and failures are
 `TopolithException`s (D-28). A required edge to a module with no descriptor is allowed: unmet
 requirements are a query, and M1.3 raises TL0004 with mode context. Cycles are checked over every descriptor present,
 whatever the modes. Discovery of descriptors on the classpath is not core's (M1.3). Implements INV-4.
 
 - AC-DESC-07 (M1.1): Parsing preserves module identity, API metadata, required and optional dependency edges.
-- AC-DESC-08 (M1.1): Duplicate ids fail with TL0006, and a required-edge cycle fails with TL0008.
+- AC-DESC-08 (M1.1): Duplicate ids fail with TL0006. Distinct module ids equal after removing dashes also fail with
+  TL0006 and the diagnostic names both ids (D-273). A required-edge cycle fails with TL0008.
 - AC-DESC-09 (M1.1): An absent optional dependency does not make the graph fail an unmet-requirement check.
 - AC-DESC-10 (M1.3): Two module packages that are equal or nested, or another module's api package equal to or under a
   module's package, fail with TL0017 naming both modules; a module's own api package under its own package is allowed.

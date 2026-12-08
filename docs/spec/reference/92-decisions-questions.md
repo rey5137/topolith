@@ -818,6 +818,14 @@ initializer that uses the internal Spring Boot bridge.
 
 Source: owner decision, 2026-12-08. R-CONF-01, AC-CONF-11, R-TEST-01, R-TEST-05.
 
+### D-273 — Module ids and relaxed property binding
+
+Reject distinct module ids that become equal after removing dashes, such as `ab` and `a-b`, during descriptor
+identity validation. TL0006 names the colliding ids. Spring Boot relaxed binding treats their `<id>.` property
+prefixes as equal, so accepting both would let host module order silently pick a winner (INV-4).
+
+Source: owner decision, 2026-12-08. R-DESC-04, AC-DESC-08.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.
@@ -2035,6 +2043,11 @@ Source: M11.4 carried Kafka retry requirement, 2026-12-02.
 | Q-33 | Answered (D-126) | An inferred contract implemented only by a non-handler `@Service` in an exposed or loopback module has no route, and nothing fails at startup; the caller sees D-117's `status 404` at call time. Should startup check that every provided contract method has a module route? |
 | Q-34 | Answered (D-138..D-146, RFC 0003) | How should a module serve gateway-facing routes for several gateways? Sketch: an audience (`@Audience("mobile")` on a module's controller class or package) whose routes a host maps only when it lists the audience (`topolith.audiences.<name>.path`) and the module runs in that process; unknown, unserved or overlapping audiences and paths fail startup; audience routes ignore `Topolith-*` headers and never return a Topolith problem. An `AudienceGuard` in a gateway module validates requests (method, path, headers, principal; no body) and decorates responses (headers always; a JSON body rewrite only when declared with media types and a size limit), run as a Spring Cloud Gateway Server MVC filter or a servlet filter wherever the gateway module is internal; reactive gateways host no Topolith module (TL0028). An audience artifact carries `AudienceAdvice` (envelope, error shape, mapping of `ModuleUnavailableException` and undeclared exceptions) applied at the source in every host serving the audience. Open: names, forced module id in the path, per-host module subsets, OpenAPI groups, gateway route generation, gateway-to-service trust (JWT pass-through preferred). Naming follows D-127 |
 | Q-35 | Answered (D-208) | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |
+| Q-36 | Open (M17 adopt checklist) | Should TL0094 match only the host's Boot application configuration? |
+
+TL0094's `?onfig/application*` and `application-*.*` patterns also match `config/applicationContext.xml` and
+`application-context.xml`, which Boot does not load as configuration. They miss a host's custom
+`spring.config.name`.
 
 ### D-197 — Supported Modulith line (M11.5)
 

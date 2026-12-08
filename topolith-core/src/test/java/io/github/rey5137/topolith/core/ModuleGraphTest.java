@@ -36,6 +36,17 @@ class ModuleGraphTest {
     }
 
     @Test
+    void ac_desc_08_ids_equal_after_removing_dashes_fail_with_tl0006_naming_both_ids() {
+        TopolithException failure = assertThrows(TopolithException.class, () -> ModuleGraph.of(List.of(
+                ModuleDescriptor.builder("ab").packageName("fixture.first").apiVersion("1.0").build(),
+                ModuleDescriptor.builder("a-b").packageName("fixture.second").apiVersion("1.0").build())));
+        assertEquals(TopolithCode.TL0006, failure.code());
+        assertEquals(1, failure.diagnostics().size());
+        String description = failure.diagnostics().get(0).description();
+        assertTrue(description.contains("'ab'") && description.contains("'a-b'"), description);
+    }
+
+    @Test
     void ac_desc_08_required_cycle_fails_with_tl0008_and_a_path_from_the_smallest_id() {
         TopolithException failure = assertThrows(TopolithException.class,
                 () -> ModuleGraph.of(List.of(module("c", "a"), module("b", "c"), module("a", "b"), module("x"))));

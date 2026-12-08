@@ -10,9 +10,27 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
 
-/** The shared TL0006 check: every duplicated id, naming every source. */
+/** The shared descriptor identity checks. */
 final class Identity {
     private Identity() {
+    }
+
+    static List<Diagnostic> duplicateModules(Collection<ModuleDescriptor> modules) {
+        List<Diagnostic> found = duplicates(modules, ModuleDescriptor::id, ModuleDescriptor::source,
+                "module descriptor");
+        Map<String, Set<String>> idsByPrefix = new TreeMap<>();
+        for (ModuleDescriptor module : modules) {
+            String id = module.id();
+            idsByPrefix.computeIfAbsent(id.replace("-", ""), key -> new TreeSet<>()).add(id);
+        }
+        for (Set<String> ids : idsByPrefix.values()) {
+            if (ids.size() > 1) {
+                found.add(new Diagnostic(TopolithCode.TL0006,
+                        "Module ids '" + String.join("', '", ids) + "' claim the same Boot property prefix.",
+                        "Rename the modules so their ids differ after dashes are removed."));
+            }
+        }
+        return found;
     }
 
     static <T> List<Diagnostic> duplicates(Collection<T> items, Function<T, String> id, Function<T, String> source,

@@ -57,14 +57,15 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
         if (generated == null) {
             sources.remove(SOURCE_NAME);
-            return;
-        }
-        if (sources.contains(DefaultPropertiesPropertySource.NAME)) {
+        } else if (sources.contains(DefaultPropertiesPropertySource.NAME)) {
             sources.addBefore(DefaultPropertiesPropertySource.NAME, generated);
         } else {
             sources.addLast(generated);
         }
         checkPackaged(environment);
+        if (!bootstrapEnvironment(environment)) {
+            ModuleConfiguration.load(environment, application.getClassLoader());
+        }
     }
 
     static URL ownedResource(SpringApplication application, boolean nativeImage) {
@@ -161,14 +162,18 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
     }
 
-    static void checkPackaged(ConfigurableEnvironment environment) {
-        var sources = environment.getPropertySources();
+    private static boolean bootstrapEnvironment(ConfigurableEnvironment environment) {
         // Spring Cloud creates a dedicated environment for bootstrap before the host's ConfigData is available.
-        var bootstrap = sources.get("bootstrap");
-        if (bootstrap != null && bootstrap.containsProperty("spring.config.name") && environment.getClass().getName()
-                .startsWith("org.springframework.cloud.bootstrap.BootstrapApplicationListener$")) {
+        var bootstrap = environment.getPropertySources().get("bootstrap");
+        return bootstrap != null && bootstrap.containsProperty("spring.config.name") && environment.getClass()
+                .getName().startsWith("org.springframework.cloud.bootstrap.BootstrapApplicationListener$");
+    }
+
+    static void checkPackaged(ConfigurableEnvironment environment) {
+        if (bootstrapEnvironment(environment)) {
             return;
         }
+        var sources = environment.getPropertySources();
         if (!(sources.get(SOURCE_NAME) instanceof GeneratedSource generated)) {
             return;
         }

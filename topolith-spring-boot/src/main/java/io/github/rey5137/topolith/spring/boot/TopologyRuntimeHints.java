@@ -9,6 +9,7 @@ import java.util.TreeSet;
 
 import io.github.rey5137.topolith.contract.ModuleUnavailableException;
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology.ModuleConfig;
 import org.springframework.aop.SpringProxy;
 import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.AopProxyUtils;
@@ -27,6 +28,11 @@ final class TopologyRuntimeHints {
     private static final String REST_CLIENT_BUILDER = "org.springframework.web.client.RestClient$Builder";
 
     private TopologyRuntimeHints() {
+    }
+
+    static void moduleConfiguration(RuntimeHints hints, ModuleConfig config) {
+        hints.resources().registerPattern(NativeModuleConfiguration.MANIFEST);
+        config.candidates().values().forEach(paths -> paths.forEach(hints.resources()::registerPattern));
     }
 
     static void register(RuntimeHints hints, ClassLoader loader, TopologyResolver.Resolution resolution,

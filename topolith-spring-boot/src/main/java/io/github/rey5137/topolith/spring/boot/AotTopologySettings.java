@@ -51,7 +51,7 @@ final class AotTopologySettings {
             }
         });
         return new RecordedTopology(modes, resolution.exposed(), audiences, serviceIds, resolution.audiences(),
-                gateways(resolution), resolution.httpInterfaces());
+                gateways(resolution), resolution.httpInterfaces(), ModuleConfiguration.capture(topology, environment));
     }
 
     /**
@@ -176,8 +176,32 @@ final class AotTopologySettings {
                 compare(problems, id, "service-id", recorded.serviceIds().get(id), serviceId(environment, id));
             }
         });
+        checkModuleConfiguration(recorded.moduleConfig(), environment, problems);
         if (!problems.isEmpty()) {
             throw new TopolithException(problems);
+        }
+    }
+
+    private static void checkModuleConfiguration(RecordedTopology.ModuleConfig recorded, Environment environment,
+            List<Diagnostic> problems) {
+        Map<String, List<String>> runtime = ModuleConfiguration.selected(environment);
+        if (!recorded.selected().equals(runtime)) {
+            Set<String> modules = new TreeSet<>(recorded.selected().keySet());
+            modules.addAll(runtime.keySet());
+            modules.forEach(id -> compare(problems, id, "module configuration resources",
+                    recorded.selected().getOrDefault(id, List.of()), runtime.getOrDefault(id, List.of())));
+            return;
+        }
+        List<String> runtimeOrder = List.copyOf(runtime.keySet());
+        List<String> recordedOrder = recorded.selectedModules();
+        for (int index = 0; index < recordedOrder.size(); index++) {
+            String module = recordedOrder.get(index);
+            if (!module.equals(runtimeOrder.get(index))) {
+                drift(problems, module, "module configuration resource order",
+                        recordedOrder.stream().flatMap(id -> recorded.selected().get(id).stream()).toList(),
+                        runtime.values().stream().flatMap(List::stream).toList());
+                break;
+            }
         }
     }
 

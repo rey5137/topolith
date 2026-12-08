@@ -299,6 +299,8 @@ A module's defaults live in `config/modules/<id>.yml` or `config/modules/<id>.pr
 root as its module descriptor. Profile variants use `config/modules/<id>-<profile>.yml` or
 `config/modules/<id>-<profile>.properties` in that root. When both formats exist for the same base or profile
 variant, `.properties` overrides `.yml`, as in Boot. Boot's default ConfigData locations do not load these files.
+When modules share a descriptor root, a file named for a longer module id in that root (`<other-id>.*` or
+`<other-id>-*`) belongs only to that module and is never a profile variant of a shorter id (D-267).
 
 After ConfigData and mode resolution, the topology environment post-processor (R-TOPO-04) loads these resources
 for `internal` and `loopback` modules. A module in `none` or `external` contributes no module configuration source
@@ -344,12 +346,16 @@ the snapshot's record of whether the module ships such a resource (R-AOT-02). A 
 supplied at activation counts as a mismatch. A mismatch fails startup with TL0095 naming the module and both modes,
 including an absent mode (D-266). TL0095 takes precedence over TL0063 on AOT startup (R-AOT-01). Modules without
 these resources use the mode resolved at context refresh, including late overrides.
-Implements INV-2, INV-4, INV-9, D-256, D-257, D-265 and D-266.
+Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266 and D-267.
 
 - AC-CONF-01 (M16.2): An `internal` or `loopback` module loads its `.yml` or `.properties` defaults from its own
   descriptor root, including on a host without generated topology. A file at the same path in a different root
   contributes no values to that module. When both formats exist for the base or for a profile variant, values from
   `.properties` override values from the corresponding `.yml` resource.
+  This holds inside a nested JAR of a Boot fat JAR, even without `config/modules` directory entries. With `sample`
+  (`internal`) and `sample-b` (`none`) in one root and profiles `b,b-dev` active, `sample` loads neither
+  `sample-b.properties` nor `sample-b-dev.yml`, records no resource, hint or inventory entry for them, and takes a
+  late mode override without TL0095 (D-267).
 - AC-CONF-02 (M16.2): A `none` or `external` module contributes no base or profile property source or value,
   even if its descriptor root contains the module files.
 - AC-CONF-03 (M16.2): In the prepared environment, host application and profile files, environment variables,

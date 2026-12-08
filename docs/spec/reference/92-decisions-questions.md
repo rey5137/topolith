@@ -272,6 +272,7 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-264 | **The pilot is `samples/legacy/inventory-service`, a legacy-shaped service checked by `topolith:adopt` against a committed expected report, and its adopted copy `samples/legacy/inventory` running standalone and in the monolith with the same contract tests** (RFC 0006 P-1) | Tracked files can't name a real legacy repo; the sample proves RFC 0001 §10's success criterion in CI | RFC 0006, 2026-12-08; owner |
 | D-265 | **Reserve host prefixes in module config (see below)** | Host-wide keys | M16.1, 2026-12-08; owner |
 | D-266 | **Fail on late mode changes for modules shipping config** | Mode and files agree | M16.1, 2026-12-08; owner |
+| D-267 | **Longest module id wins in a shared root** | A file has one owner | M16.2, 2026-12-08; owner |
 
 ### D-226 — Record internal calls only
 
@@ -755,6 +756,16 @@ that ship at least one `config/modules/<id>*` resource in their descriptor root.
 in `.yml` or `.properties` qualifies. A mismatch fails with TL0095, naming the module and both modes (R-CONF-01).
 This includes a mode absent at selection and supplied later by an initializer or `@DynamicPropertySource`.
 Modules without these resources use the mode resolved at context refresh, including late overrides.
+
+### D-267 — Longest module id wins in a shared root
+
+When several modules share a descriptor root, a resource `config/modules/<name>[-<profile>].{yml,properties}` whose
+name equals another module id in that root, or starts with `<other-id>-` for a longer other id, belongs to that
+longer-id module only. It is never a profile variant of the shorter id: with `order` and `order-history` in one root,
+`order-history.yml` and `order-history-dev.yml` belong to `order-history`, and `order` cannot have a `history`
+profile variant there. Selection, loading, the AOT inventory and its resource hints all apply this rule, so a `none`
+module's files never reach a shorter-id module (INV-2) or count as that module's resources for TL0095 (R-CONF-01).
+No new TL code.
 
 ### D-225 — Unreadable inputs
 

@@ -45,14 +45,14 @@ class DescriptorDiscoveryTest {
     @TempDir
     Path temp;
 
-    private static byte[] module(String id, String packageName, String api) throws IOException {
+    static byte[] module(String id, String packageName, String api) throws IOException {
         java.io.StringWriter out = new java.io.StringWriter();
         Descriptors.write(ModuleDescriptor.builder(id).packageName(packageName).apiPackages(List.of(api))
                 .apiVersion("1.0.0").build(), out);
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static byte[] jar(boolean directoryEntries, Map<String, byte[]> files) throws IOException {
+    static byte[] jar(boolean directoryEntries, Map<String, byte[]> files) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (JarOutputStream jar = new JarOutputStream(bytes)) {
             if (directoryEntries) {
@@ -76,7 +76,7 @@ class DescriptorDiscoveryTest {
                 Fixtures.IMPORTS, (OUTSIDE + ".ColocatedAutoConfiguration\n").getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void stored(ZipOutputStream out, String name, byte[] content) throws IOException {
+    static void stored(ZipOutputStream out, String name, byte[] content) throws IOException {
         ZipEntry entry = new ZipEntry(name);
         entry.setMethod(ZipEntry.STORED);
         entry.setSize(content.length);

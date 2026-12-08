@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -195,14 +196,13 @@ final class AotTopologySettings {
         }
         List<String> runtimeOrder = List.copyOf(runtime.keySet());
         List<String> recordedOrder = recorded.selectedModules();
-        for (int index = 0; index < recordedOrder.size(); index++) {
-            String module = recordedOrder.get(index);
-            if (!module.equals(runtimeOrder.get(index))) {
-                drift(problems, module, "module configuration resource order",
-                        recordedOrder.stream().flatMap(id -> expected.get(id).stream()).toList(),
-                        runtime.values().stream().flatMap(List::stream).toList());
-                break;
-            }
+        int index = Arrays.mismatch(recordedOrder.toArray(), runtimeOrder.toArray());
+        if (index >= 0) {
+            String module = index < recordedOrder.size() ? recordedOrder.get(index) : runtimeOrder.get(index);
+            drift(problems, module, "module configuration resource order",
+                    recordedOrder.stream().flatMap(id -> expected.getOrDefault(id, List.of("<absent>")).stream())
+                            .toList(),
+                    runtime.values().stream().flatMap(List::stream).toList());
         }
     }
 

@@ -1,7 +1,9 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -121,6 +123,35 @@ class TopologyEnvironmentPostProcessorTest {
         assertTrue(failure.getMessage().contains(TopologyEnvironmentPostProcessor.RESOURCE));
         assertInstanceOf(IOException.class, failure.getCause());
         assertNull(environment.getPropertySources().get(TopologyEnvironmentPostProcessor.SOURCE_NAME));
+    }
+
+    @Test
+    void ac_topo_16_rejects_an_outer_archive_resource_with_a_backup_suffix() throws Exception {
+        Path classes = Fixtures.dir(temp, "classes");
+        Path outer = Fixtures.dir(temp, "outer");
+        String main = ModuleConfigurationTest.writeBootConfiguration(classes, false);
+        String resource = TopologyEnvironmentPostProcessor.RESOURCE;
+        String backupName = resource + ".bak";
+        Fixtures.resource(outer, backupName, "topolith.topology.deployable=host\n");
+        URL[] classpath = ModuleConfigurationTest.executableClasspath(temp, "BOOT-INF", classes, outer);
+        URL backup = URI.create("jar:" + classpath[0] + "!/" + backupName).toURL();
+        try (var loader = new URLClassLoader(classpath, getClass().getClassLoader()) {
+            @Override
+            public Enumeration<URL> getResources(String name) throws IOException {
+                return resource.equals(name) ? Collections.enumeration(List.of(backup)) : super.getResources(name);
+            }
+        }) {
+            var application = application(loader);
+            application.setMainApplicationClass(loader.loadClass(main));
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withInitializer(context -> new TopologyEnvironmentPostProcessor()
+                            .postProcessEnvironment(context.getEnvironment(), application))
+                    .run(context -> {
+                        var failure = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+                        assertEquals(TopolithCode.TL0091, failure.code());
+                        assertTrue(failure.getMessage().contains(backup.toExternalForm()), failure.getMessage());
+                    });
+        }
     }
 
     @Test

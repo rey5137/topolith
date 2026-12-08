@@ -135,7 +135,9 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         String root = classpathRoot(location);
         String origin = resource.toExternalForm();
         return root != null && (origin.equals(root + RESOURCE)
-                || DescriptorDiscovery.isRepackagedArchiveRoot(DescriptorDiscovery.root(origin, RESOURCE), root));
+                || (origin.endsWith("!/" + RESOURCE)
+                        && DescriptorDiscovery.isRepackagedArchiveRoot(DescriptorDiscovery.root(origin, RESOURCE),
+                                root)));
     }
 
     private static GeneratedSource load(URL url) {

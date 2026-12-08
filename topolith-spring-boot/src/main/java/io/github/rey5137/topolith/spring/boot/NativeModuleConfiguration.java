@@ -21,9 +21,11 @@ import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import org.springframework.core.io.UrlResource;
 
-/** Gives the native environment post-processor the AOT inventory before bean factory initialization. */
+/** Gives the environment post-processor the AOT inventory before bean factory initialization. */
 record NativeModuleConfiguration(List<String> modules, Map<String, Map<String, String>> candidates) {
-    static final String MANIFEST = "META-INF/topolith/aot-module-configuration";
+    // Boot's Maven test AOT goal copies only this generated resource tree to the test classpath.
+    // The manifest has no extension, so it does not match GraalVM's native-image.properties or JSON config names.
+    static final String MANIFEST = "META-INF/native-image/io.github.rey5137/topolith/aot-module-configuration";
 
     static byte[] write(ClassLoader loader, Iterable<ModuleDescriptor> modules, RecordedTopology recorded,
             String mainRoot) {

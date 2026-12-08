@@ -21,6 +21,7 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestContextManager;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -64,6 +65,10 @@ class TopolithModuleModeConfigurationTest {
         }
     }
 
+    @SpringJUnitConfig(TopolithTestModesTest.Host.class)
+    @TopolithModuleMode(id = "settings", mode = Mode.INTERNAL)
+    static class PlainSpringTest { }
+
     static Stream<Arguments> modes() {
         return Stream.of(Arguments.of(Host.class, Mode.INTERNAL, "42"),
                 Arguments.of(Loopback.class, Mode.LOOPBACK, "42"),
@@ -93,5 +98,15 @@ class TopolithModuleModeConfigurationTest {
         var failure = assertThrows(IllegalStateException.class, testContext::getApplicationContext);
         var error = assertInstanceOf(TopolithException.class, NestedExceptionUtils.getMostSpecificCause(failure));
         assertEquals(List.of(TopolithCode.TL0095), error.diagnostics().stream().map(d -> d.code()).toList());
+    }
+
+    @Test
+    void ac_conf_11_spring_test_customizer_selects_active_mode_without_loading_module_configuration() {
+        var testContext = new TestContextManager(PlainSpringTest.class).getTestContext();
+        var failure = assertThrows(IllegalStateException.class, testContext::getApplicationContext);
+        var error = assertInstanceOf(TopolithException.class, NestedExceptionUtils.getMostSpecificCause(failure));
+        assertEquals(List.of(TopolithCode.TL0095), error.diagnostics().stream().map(d -> d.code()).toList());
+        assertTrue(error.getMessage().contains("module 'settings' has mode '<not selected>' at module configuration"
+                + " selection and 'internal' at context refresh"), error.getMessage());
     }
 }

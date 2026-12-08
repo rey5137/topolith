@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -70,7 +69,7 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
         Binder binder = Binder.get(environment);
         String standalone = TopologyResolver.standalone(environment);
         Map<String, String> modes = new TreeMap<>();
-        Set<String> shipsConfiguration = new TreeSet<>();
+        Set<String> shipsConfiguration = Set.of();
         List<ModuleSource> selected = new ArrayList<>();
         String[] activeProfiles = environment.getActiveProfiles();
         List<String> profiles = Arrays.asList(activeProfiles.length == 0 ? environment.getDefaultProfiles()
@@ -103,7 +102,7 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
                 String id = module.id();
                 modes.put(id, mode(binder, standalone, id));
             }
-            shipsConfiguration.addAll(checkConfiguration(resolver, modules, mainRoot));
+            shipsConfiguration = checkConfiguration(resolver, modules, mainRoot);
             for (ModuleDescriptor module : inHostOrder(modules, modes)) {
                 String root = root(module, mainRoot);
                 loadModule(module.id(), profiles, longerIds(module.id(), root, modules, mainRoot),
@@ -287,12 +286,14 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
     }
 
     private static boolean candidate(String id, String name, Set<String> longer) {
-        return name != null && EXTENSIONS.stream().anyMatch(ext -> variantOf(id, name, ext))
-                && !claimed(baseName(name), longer);
-    }
-
-    private static String baseName(String name) {
-        return name.substring(0, name.lastIndexOf('.'));
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        if (dot < 0 || !EXTENSIONS.contains(name.substring(dot))) {
+            return false;
+        }
+        String base = name.substring(0, dot);
+        String profilePrefix = id + "-";
+        return (base.equals(id) || base.startsWith(profilePrefix) && base.length() > profilePrefix.length())
+                && !claimed(base, longer);
     }
 
     /** Longer ids in the same configuration root own their own files (D-267). */
@@ -314,13 +315,8 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
 
     static String root(ModuleDescriptor module, String mainRoot) {
         String descriptorRoot = DescriptorDiscovery.root(module.source(), DescriptorDiscovery.MODULES);
-        return TopologyEnvironmentPostProcessor.isRepackagedArchiveRoot(descriptorRoot, mainRoot)
+        return DescriptorDiscovery.isRepackagedArchiveRoot(descriptorRoot, mainRoot)
                 ? mainRoot : descriptorRoot;
-    }
-
-    private static boolean variantOf(String id, String name, String extension) {
-        return name.equals(id + extension) || name.startsWith(id + "-") && name.endsWith(extension)
-                && name.length() > id.length() + 1 + extension.length();
     }
 
     static List<ModuleDescriptor> inHostOrder(Iterable<ModuleDescriptor> modules, Map<String, String> modes) {
@@ -331,9 +327,9 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
             }
         }
         List<ModuleDescriptor> ordered = new ArrayList<>();
-        Set<String> remaining = new HashSet<>(active.keySet());
+        Set<String> remaining = new TreeSet<>(active.keySet());
         while (!remaining.isEmpty()) {
-            var next = active.values().stream().filter(module -> remaining.contains(module.id()))
+            var next = remaining.stream().map(active::get)
                     .filter(module -> Collections.disjoint(module.requires(), remaining)).findFirst()
                     .orElseThrow(() -> {
                         ModuleGraph.of(active.values());
@@ -385,7 +381,8 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
     private static void loadResource(String id, String path, UrlResource resource, List<ModuleSource> selected)
             throws IOException {
         String name = "topolith module config '" + id + "' [" + path + "]";
-        var loader = path.endsWith(".properties") ? new PropertiesPropertySourceLoader()
+        boolean properties = path.endsWith(".properties");
+        var loader = properties ? new PropertiesPropertySourceLoader()
                 : new YamlPropertySourceLoader();
         List<PropertySource<?>> documents = loader.load(name, resource);
         String prefix = id + ".";
@@ -400,7 +397,7 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
                 }
             }
         }
-        if (path.endsWith(".properties") || documents.isEmpty()) {
+        if (properties || documents.isEmpty()) {
             Map<String, Object> entries = new LinkedHashMap<>();
             documents.forEach(document -> entries.putAll(((OriginTrackedMapPropertySource) document).getSource()));
             selected.add(new ModuleSource(id, path, name, entries));

@@ -3,15 +3,16 @@ package io.github.rey5137.topolith.spring.boot;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -27,6 +28,7 @@ import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.util.ResourceUtils;
 
 /**
  * Finds the descriptors on the bean class loader, the one Boot reads its imports files with, so that both always agree
@@ -139,7 +141,7 @@ final class DescriptorDiscovery {
 
     static void checkApplicationConfiguration(PathMatchingResourcePatternResolver resolver,
             Collection<ModuleDescriptor> modules, Set<String> hostRoots) {
-        for (var entry : new TreeMap<>(idsByRoot(modules)).entrySet()) {
+        for (var entry : idsByRoot(modules).entrySet()) {
             String root = entry.getKey();
             if (hostRoots.contains(root)) {
                 continue;
@@ -165,7 +167,7 @@ final class DescriptorDiscovery {
     }
 
     private static Map<String, List<String>> idsByRoot(Collection<ModuleDescriptor> modules) {
-        Map<String, List<String>> idsByRoot = new HashMap<>();
+        Map<String, List<String>> idsByRoot = new TreeMap<>();
         for (ModuleDescriptor module : modules) {
             idsByRoot.computeIfAbsent(root(module.source(), MODULES), key -> new ArrayList<>()).add(module.id());
         }
@@ -237,6 +239,46 @@ final class DescriptorDiscovery {
     static String root(String url, String path) {
         int at = url.lastIndexOf(path);
         return at < 0 ? url : url.substring(0, at);
+    }
+
+    static boolean isRepackagedArchiveRoot(String origin, String classesRoot) {
+        // Repackaging keeps META-INF at the outer archive root when it moves the classes.
+        String filePrefix = "jar:file:";
+        int resourceSeparator = origin.length() - 2;
+        if (classesRoot == null || !origin.startsWith(filePrefix) || !origin.endsWith("!/")
+                || origin.indexOf("!/", filePrefix.length()) != resourceSeparator) {
+            return false;
+        }
+        String nestedPrefix = "jar:nested:";
+        boolean nested = classesRoot.startsWith(nestedPrefix);
+        String prefix = nested ? nestedPrefix : filePrefix;
+        if (!classesRoot.startsWith(prefix)) {
+            return false;
+        }
+        int separator = classesRoot.indexOf(nested ? "/!" : "!/", prefix.length());
+        if (separator < 0) {
+            return false;
+        }
+        String entry = classesRoot.substring(separator + 2);
+        String classesSuffix = nested ? "/classes/!/" : "/classes/";
+        if (!entry.equals("BOOT-INF" + classesSuffix) && !entry.equals("WEB-INF" + classesSuffix)) {
+            return false;
+        }
+        String archive = classesRoot.substring(prefix.length(), separator);
+        String resourceArchive = origin.substring(filePrefix.length(), resourceSeparator);
+        if (archive.equals(resourceArchive)) {
+            return true;
+        }
+        try {
+            var hostFile = ResourceUtils.toURI("file:" + archive);
+            var resourceFile = ResourceUtils.toURI("file:" + resourceArchive);
+            return hostFile.getPath() != null && hostFile.getPath().equals(resourceFile.getPath())
+                    && Objects.equals(hostFile.getAuthority(), resourceFile.getAuthority())
+                    && Objects.equals(hostFile.getQuery(), resourceFile.getQuery())
+                    && Objects.equals(hostFile.getFragment(), resourceFile.getFragment());
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     private static List<String> classNames(URL file) throws IOException {

@@ -184,12 +184,13 @@ final class AotTopologySettings {
 
     private static void checkModuleConfiguration(RecordedTopology.ModuleConfig recorded, Environment environment,
             List<Diagnostic> problems) {
+        Map<String, List<String>> expected = recorded.selected();
         Map<String, List<String>> runtime = ModuleConfiguration.selected(environment);
-        if (!recorded.selected().equals(runtime)) {
-            Set<String> modules = new TreeSet<>(recorded.selected().keySet());
+        if (!expected.equals(runtime)) {
+            Set<String> modules = new TreeSet<>(expected.keySet());
             modules.addAll(runtime.keySet());
             modules.forEach(id -> compare(problems, id, "module configuration resources",
-                    recorded.selected().getOrDefault(id, List.of()), runtime.getOrDefault(id, List.of())));
+                    expected.getOrDefault(id, List.of()), runtime.getOrDefault(id, List.of())));
             return;
         }
         List<String> runtimeOrder = List.copyOf(runtime.keySet());
@@ -198,7 +199,7 @@ final class AotTopologySettings {
             String module = recordedOrder.get(index);
             if (!module.equals(runtimeOrder.get(index))) {
                 drift(problems, module, "module configuration resource order",
-                        recordedOrder.stream().flatMap(id -> recorded.selected().get(id).stream()).toList(),
+                        recordedOrder.stream().flatMap(id -> expected.get(id).stream()).toList(),
                         runtime.values().stream().flatMap(List::stream).toList());
                 break;
             }

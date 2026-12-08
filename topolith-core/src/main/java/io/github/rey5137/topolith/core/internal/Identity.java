@@ -12,11 +12,13 @@ import java.util.function.Function;
 
 import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 
 /** Shared descriptor identity checks for Topolith internals. Not public API and may change in any release. */
+@Incubating
 public final class Identity {
     private Identity() {
     }
@@ -79,7 +81,7 @@ public final class Identity {
      * equal to or under a module's package. A module's own api packages are never compared with its own package.
      */
     public static List<Diagnostic> nesting(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
-        Map<String, String> packages = new TreeMap<>();
+        var packages = new TreeMap<String, String>();
         Map<String, Set<String>> apiPackages = new TreeMap<>();
         for (ModuleDescriptor module : modules) {
             packages.putIfAbsent(module.id(), module.packageName());
@@ -90,9 +92,8 @@ public final class Identity {
         }
         List<Diagnostic> found = new ArrayList<>();
         for (Map.Entry<String, String> outer : packages.entrySet()) {
-            for (Map.Entry<String, String> inner : packages.entrySet()) {
-                if (outer.getKey().compareTo(inner.getKey()) < 0 && (within(outer.getValue(), inner.getValue())
-                        || within(inner.getValue(), outer.getValue()))) {
+            for (var inner : packages.tailMap(outer.getKey(), false).entrySet()) {
+                if (within(outer.getValue(), inner.getValue()) || within(inner.getValue(), outer.getValue())) {
                     found.add(new Diagnostic(TopolithCode.TL0017, "module packages nest: '" + outer.getKey()
                             + "' is in '" + outer.getValue() + "' and '" + inner.getKey() + "' is in '"
                             + inner.getValue() + "'.", "Give each module its own package tree, not inside another "

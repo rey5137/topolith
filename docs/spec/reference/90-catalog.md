@@ -107,6 +107,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0093 | Module config key outside `<id>.` or under a reserved prefix (D-257, D-265) | failure | AC-CONF-09 |
 | TL0094 | Boot application config, including profiles, in a module descriptor root (D-257) | failure | AC-CONF-10 |
 | TL0095 | Mode changed between module config selection and activation (D-266) | failure | AC-CONF-11 |
+| TL0096 | Module ships configuration only outside its owned root (D-270) | failure | AC-CONF-01 |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
@@ -133,10 +134,13 @@ files including `config/application-<profile>*`, in every mode (R-CONF-01). It e
 `SpringApplication.getMainApplicationClass()` and class-valued primary sources annotated or meta-annotated with
 `@SpringBootConfiguration` (D-269).
 
-TL0095 applies only to modules that ship a base file or any profile variant as a `.yml` or `.properties`
-resource under `config/modules/<id>*` in their descriptor root. AOT startup uses the snapshot's record of whether
+TL0095 applies only to modules that ship a base file or any profile variant in `.properties`, `.yml` or `.yaml`
+under `config/modules/<id>*` in their configuration root. AOT startup uses the snapshot's record of whether
 the module ships such a resource (R-AOT-02). TL0095 names the module, its mode at file selection and its mode at
 context refresh. A mode absent at selection and supplied at refresh is a mismatch (R-CONF-01, D-266).
+
+TL0096 names a known module, its expected configuration root and the matching files found outside it when the
+module has no owned candidate. The check applies in every mode (R-CONF-01, D-270).
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,

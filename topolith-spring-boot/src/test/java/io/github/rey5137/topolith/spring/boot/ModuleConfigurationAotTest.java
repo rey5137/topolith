@@ -2,9 +2,11 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +37,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.test.tools.CompileWithForkedClassLoader;
 import org.springframework.core.test.tools.TestCompiler;
+import org.springframework.util.ClassUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,6 +65,34 @@ public class ModuleConfigurationAotTest {
         recordsAndStarts(true);
     }
 
+    @Test
+    void ac_conf_07_jvm_aot_records_and_replays_yaml_from_executable_classes() throws IOException {
+        recordsExecutableYaml(false);
+    }
+
+    @Test
+    void ac_conf_07_native_replay_uses_the_recorded_yaml_digest_from_executable_classes() throws IOException {
+        recordsExecutableYaml(true);
+    }
+
+    private void recordsExecutableYaml(boolean nativeImage) throws IOException {
+        new Run(List.of(), List.of()).repackaged().nativeImage(nativeImage)
+                .beforeBuild(root -> Fixtures.resource(root, MODULES + "sample.yaml", "sample: {yaml: classes}"))
+                .run((hints, context) -> {
+                    assertNull(context.getStartupFailure(), () -> "" + context.getStartupFailure());
+                    var config = context.getBean(RecordedTopology.class).moduleConfig();
+                    assertEquals(Boolean.TRUE, config.presence().get("sample"));
+                    assertEquals(paths("sample-a.yml", "sample-b.yml", "sample.properties", "sample.yaml",
+                            "sample.yml"), config.candidates().get("sample"));
+                    assertEquals(paths("sample.properties", "sample.yml", "sample.yaml"),
+                            config.selected().get("sample"));
+                    assertEquals(List.of(source("sample.properties"), source("sample.yml"), source("sample.yaml")),
+                            moduleSources(context.getEnvironment()));
+                    assertTrue(RuntimeHintsPredicates.resource().forResource(MODULES + "sample.yaml").test(hints));
+                    assertEquals("classes", context.getEnvironment().getProperty("sample.yaml"));
+                });
+    }
+
     private void recordsAndStarts(boolean nativeImage) throws IOException {
         // Profile 'extra' would select plain-extra.yml as a variant of plain, but the longer id owns it (D-267).
         new Run(List.of("extra", "a"), List.of("extra", "a")).nativeImage(nativeImage).run((hints, context) -> {
@@ -86,7 +117,7 @@ public class ModuleConfigurationAotTest {
             }
             assertTrue(RuntimeHintsPredicates.resource().forResource(NativeModuleConfiguration.MANIFEST)
                     .test(hints));
-            assertFalse(RuntimeHintsPredicates.resource().forResource(MODULES + "other.yml").test(hints));
+            assertFalse(RuntimeHintsPredicates.resource().forResource(MODULES + "other.yaml").test(hints));
             assertFalse(RuntimeHintsPredicates.resource().forResource(MODULES + "plain-extra.yml").test(hints));
         });
     }
@@ -122,9 +153,36 @@ public class ModuleConfigurationAotTest {
     }
 
     private void selectsInventoryVariant(boolean nativeImage) throws IOException {
-        new Run(List.of("a"), List.of("a", "b")).nativeImage(nativeImage).run((hints, context) -> drift(context,
-                paths("sample-a.yml", "sample.properties", "sample.yml"),
-                paths("sample-b.yml", "sample-a.yml", "sample.properties", "sample.yml")));
+        new Run(List.of("a"), List.of("a", "c")).nativeImage(nativeImage)
+                .beforeBuild(root -> Fixtures.resource(root, MODULES + "sample-c.yaml", "sample: {key: c}"))
+                .run((hints, context) -> drift(context, paths("sample-a.yml", "sample.properties", "sample.yml"),
+                        paths("sample-c.yaml", "sample-a.yml", "sample.properties", "sample.yml")));
+    }
+
+    @Test
+    void ac_aot_02_jvm_aot_reports_the_required_module_cycle_before_drift() throws IOException {
+        new Run(List.of(), List.of()).change(root -> {
+            Fixtures.module(root, "plain", Fixtures.BASE + ".configured.plain", List.of(), "sample");
+            Fixtures.module(root, "sample", Fixtures.BASE + ".configured.sample", List.of(), "plain");
+        }).run((hints, context) -> {
+            var failure = topolith(context.getStartupFailure());
+            assertEquals(List.of(TopolithCode.TL0008), failure.diagnostics().stream().map(d -> d.code()).toList());
+            assertTrue(failure.getMessage().contains("plain -> sample -> plain"), failure.getMessage());
+        });
+    }
+
+    @Test
+    void ac_conf_01_jvm_aot_rejects_foreign_only_configuration_for_a_recorded_module() throws IOException {
+        Path runtimeResources = Fixtures.dir(temp, "manifest");
+        new Run(List.of(), List.of())
+                .change(root -> Fixtures.resource(runtimeResources, MODULES + "plain.yaml", "plain: {key: foreign}"))
+                .run((hints, context) -> {
+                    var failure = topolith(context.getStartupFailure());
+                    assertEquals(List.of(TopolithCode.TL0096), failure.diagnostics().stream().map(d -> d.code())
+                            .toList());
+                    assertTrue(failure.getMessage().contains("'plain'"), failure.getMessage());
+                    assertTrue(failure.getMessage().contains(MODULES + "plain.yaml"), failure.getMessage());
+                });
     }
 
     @Test
@@ -266,6 +324,7 @@ public class ModuleConfigurationAotTest {
         private String late;
         private boolean nativeImage;
         private boolean sharedHostRoot;
+        private boolean repackaged;
         private RootChange beforeBuild = root -> { };
         private RootChange change = root -> { };
 
@@ -294,6 +353,11 @@ public class ModuleConfigurationAotTest {
             return this;
         }
 
+        Run repackaged() {
+            repackaged = true;
+            return this;
+        }
+
         Run beforeBuild(RootChange value) {
             beforeBuild = value;
             return this;
@@ -306,24 +370,32 @@ public class ModuleConfigurationAotTest {
 
         void run(Check check) throws IOException {
             Path root = Fixtures.dir(temp, "module");
-            Class<?> main = sharedHostRoot ? ModuleConfigurationTest.hostMainClass(root) : null;
+            Path descriptors = repackaged ? Fixtures.dir(temp, "descriptors") : root;
             for (String id : List.of("sample", "plain", "plain-extra", "other")) {
                 String packageName = Fixtures.BASE + ".configured." + id.replace('-', '_');
-                Fixtures.module(root, id, packageName, List.of());
+                Fixtures.module(descriptors, id, packageName, List.of());
                 ModuleDeclarationsAotTest.declaration(root, packageName, id, Set.of());
             }
             Fixtures.resource(root, MODULES + "sample.yml", "sample:\n  key: base\n  base: base\n");
             Fixtures.resource(root, MODULES + "sample.properties", "sample.property=value\n");
             Fixtures.resource(root, MODULES + "sample-a.yml", "sample:\n  key: a\n");
             Fixtures.resource(root, MODULES + "sample-b.yml", "sample:\n  key: b\n");
-            Fixtures.resource(root, MODULES + "other.yml", "other:\n  key: other\n");
+            Fixtures.resource(root, MODULES + "other.yaml", "other:\n  key: other\n");
             Fixtures.resource(root, MODULES + "plain-extra.yml", "plain-extra:\n  key: extra\n");
             beforeBuild.apply(root);
+            String mainName = repackaged ? ModuleConfigurationTest.writeBootConfiguration(root, false) : null;
+            if (repackaged) {
+                Fixtures.resource(descriptors, MODULES + "sample.yaml", "sample: {yaml: outer}");
+            }
+            URL[] classpath = repackaged ? ModuleConfigurationTest.executableClasspath(temp, "BOOT-INF", root,
+                    descriptors) : new URL[] {root.toUri().toURL()};
             Map<String, Object> properties = Map.of("spring.cloud.refresh.enabled", "false",
                     "spring.liquibase.enabled", "false", SAMPLE, mode, "topolith.modules.plain.mode", "internal",
                     "topolith.modules.other.mode", "none", "topolith.modules.plain-extra.mode", "none");
-            try (var loader = new Fixtures.RecordingLoader(root);
+            try (var loader = new URLClassLoader(classpath, Fixtures.class.getClassLoader());
                     var build = new AnnotationConfigApplicationContext()) {
+                Class<?> main = repackaged ? ClassUtils.resolveClassName(mainName, loader)
+                        : (sharedHostRoot ? ModuleConfigurationTest.hostMainClass(root) : null);
                 build.setClassLoader(loader);
                 build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
                 build.getEnvironment().setActiveProfiles(buildProfiles.toArray(String[]::new));
@@ -341,8 +413,9 @@ public class ModuleConfigurationAotTest {
                         NativeModuleConfiguration.MANIFEST).getInputStream()) {
                     Files.copy(in, manifest);
                 }
-                try (var runtimeLoader = new Fixtures.RecordingLoader(loader.getParent(), root,
-                        manifest.getParent().getParent().getParent())) {
+                URL[] runtimeClasspath = Arrays.copyOf(classpath, classpath.length + 1);
+                runtimeClasspath[classpath.length] = manifest.getParent().getParent().getParent().toUri().toURL();
+                try (var runtimeLoader = new URLClassLoader(runtimeClasspath, loader.getParent())) {
                     ClassLoader guarded = new NoScanLoader(runtimeLoader);
                     TestCompiler.forSystem().with(generation).compile(compiled -> new ApplicationContextRunner(
                             GenericApplicationContext::new).withClassLoader(guarded).withInitializer(runtime -> {
@@ -351,7 +424,7 @@ public class ModuleConfigurationAotTest {
                                         new HashMap<>(properties)));
                                 environment.setActiveProfiles(runtimeProfiles.toArray(String[]::new));
                                 if (nativeImage) {
-                                    ModuleConfiguration.load(environment, guarded, Set.of(), true);
+                                    ModuleConfiguration.load(environment, guarded, Set.of(), null, true);
                                 } else {
                                     Fixtures.asGeneratedHost(() -> new TopologyEnvironmentPostProcessor()
                                             .postProcessEnvironment(environment, application(guarded, main)));

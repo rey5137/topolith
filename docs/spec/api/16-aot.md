@@ -13,13 +13,15 @@ audiences into generated code. It also records each external module's `service-i
 decide imports or write generated bean definitions (D-188): each configured audience's source path, which audiences
 have `gateway.enabled`, the served `(module, client prefix)` gateway pairs, and each external or loopback module's
 `remote.http-interface` mappings. With AOT enabled, startup resolves the same keys from the runtime environment and
-compares them with the recorded values. On JVM AOT and native hosts, a mode mismatch between module configuration
-selection and activation fails first with TL0095 under R-CONF-01. Otherwise, a difference from the recorded topology
-fails startup with TL0063, naming the module or audience, the recorded value and the runtime value. For the same
+compares them with the recorded values. On JVM AOT, module configuration selection checks the current configuration
+roots of recorded modules and the active `requires` edges. It fails with TL0096 for a misplaced-only resource or
+TL0008 for a cycle before comparing with the snapshot (R-CONF-01). On JVM AOT and native hosts, a mode mismatch
+between module configuration selection and activation fails with TL0095 before drift is compared. A difference
+from the recorded topology fails with TL0063, naming the module or audience and both values. For the same
 misconfiguration (an external module with `expose`, a loopback module with `expose=false`) AOT startup reports TL0063
 where a JVM host reports TL0003.
 For a `none` module, `RecordedTopology` records its `none` mode, descriptor content, import owners (D-186), and
-whether its descriptor root contains a module configuration resource (R-AOT-02). The module contributes no
+whether its configuration root contains a module configuration resource (R-AOT-02). The module contributes no
 eager-load client, gateway pair, mapping, module bean or activation at build time or runtime (INV-2). An audience's
 path is host-wide configuration, recorded even when only `none` modules declare the audience.
 Implements INV-9, D-170 and D-188.
@@ -53,6 +55,8 @@ restrictions:
   topology starts, including a `remote.http-interface` mapping to an interface inside the external module's own
   package; a bean that module declares still fails AOT startup with TL0007.
   A mode mismatch between module configuration selection and activation fails first with TL0095 (AC-CONF-11).
+  If a descriptor change creates a `requires` cycle among active modules on JVM AOT, selection fails with TL0008.
+  A recorded module with configuration only in a foreign root fails selection with TL0096 (AC-CONF-01).
 - AC-AOT-03 (M10.2): Runtime endpoint, timeout and resilience settings may differ from their build-time values without
   topology drift and take effect at startup; an AOT host does not refresh them afterward.
 - AC-AOT-04 (M10.2): An AOT build with Spring Cloud refresh enabled fails with TL0065 naming
@@ -102,13 +106,14 @@ A `RuntimeHintsRegistrar` registers the following for every module whose mode is
 A `none` module contributes no hint (INV-2), checked against the generated hint files. External modules need hints too.
 
 `TopologyAotProcessor` records whether each module with a descriptor ships any `config/modules/<id>*` resource in
-its descriptor root, in every build-time mode. A base file or any profile variant in `.yml` or `.properties` counts,
+its configuration root, in every build-time mode. A base or profile variant in `.properties`, `.yml` or `.yaml` counts,
 including variants for inactive profiles. AOT startup uses this record to decide whether to compare the mode at
 file selection with the activation mode under R-CONF-01 (AC-CONF-07, AC-CONF-11).
 
 For build-time `internal` and `loopback` modules, the processor records the full candidate inventory and registers
 native resource hints for those candidates through `TopologyRuntimeHints`. This includes inactive profile variants,
-so a newly selected variant can trigger drift at runtime (AC-CONF-08).
+so a newly selected variant can trigger drift at runtime (AC-CONF-08). The native inventory records a digest of each
+candidate from the module's configuration root, including `.yaml` from an executable JAR's classes root (D-271).
 
 A contract provider bean from a factory declared to return an interface gets no pre-generated boundary proxy
 (D-187): its concrete class is unknown at build time. A native image cannot generate that class proxy at runtime, so

@@ -69,8 +69,10 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
         checkPackaged(environment);
         if (!bootstrapEnvironment(environment)) {
-            Set<String> hostRoots = nativeImage ? Set.of() : hostRoots(application);
-            ModuleConfiguration.load(environment, application.getClassLoader(), hostRoots, nativeImage);
+            String mainRoot = nativeImage ? null
+                    : classpathRoot(codeSourceLocation(application.getMainApplicationClass()));
+            Set<String> hostRoots = nativeImage ? Set.of() : hostRoots(application, mainRoot);
+            ModuleConfiguration.load(environment, application.getClassLoader(), hostRoots, mainRoot, nativeImage);
         }
     }
 
@@ -107,9 +109,9 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         return codeSource == null ? null : codeSource.getLocation();
     }
 
-    private static Set<String> hostRoots(SpringApplication application) {
+    private static Set<String> hostRoots(SpringApplication application, String mainRoot) {
         Set<String> roots = new HashSet<>();
-        roots.add(classpathRoot(codeSourceLocation(application.getMainApplicationClass())));
+        roots.add(mainRoot);
         // SpringBootContextLoader sets the main class to the test class and keeps the application as a source.
         for (Object source : application.getAllSources()) {
             if (source instanceof Class<?> type
@@ -133,38 +135,35 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
 
     private static boolean belongsTo(URL resource, URL location) {
         String root = classpathRoot(location);
-        if (root == null) {
-            return false;
-        }
         String origin = resource.toExternalForm();
-        if (origin.equals(root + RESOURCE)) {
-            return true;
-        }
+        return root != null && (origin.equals(root + RESOURCE)
+                || isRepackagedArchiveRoot(DescriptorDiscovery.root(origin, RESOURCE), root));
+    }
 
+    static boolean isRepackagedArchiveRoot(String origin, String classesRoot) {
         // Repackaging keeps META-INF at the outer archive root when it moves the classes.
         String filePrefix = "jar:file:";
-        String resourceEntry = "!/" + RESOURCE;
-        int resourceSeparator = origin.length() - resourceEntry.length();
-        if (!origin.startsWith(filePrefix) || !origin.endsWith(resourceEntry)
+        int resourceSeparator = origin.length() - 2;
+        if (classesRoot == null || !origin.startsWith(filePrefix) || !origin.endsWith("!/")
                 || origin.indexOf("!/", filePrefix.length()) != resourceSeparator) {
             return false;
         }
         String nestedPrefix = "jar:nested:";
-        boolean nested = root.startsWith(nestedPrefix);
+        boolean nested = classesRoot.startsWith(nestedPrefix);
         String prefix = nested ? nestedPrefix : filePrefix;
-        if (!root.startsWith(prefix)) {
+        if (!classesRoot.startsWith(prefix)) {
             return false;
         }
-        int separator = root.indexOf(nested ? "/!" : "!/", prefix.length());
+        int separator = classesRoot.indexOf(nested ? "/!" : "!/", prefix.length());
         if (separator < 0) {
             return false;
         }
-        String entry = root.substring(separator + 2);
+        String entry = classesRoot.substring(separator + 2);
         String classesSuffix = nested ? "/classes/!/" : "/classes/";
         if (!entry.equals("BOOT-INF" + classesSuffix) && !entry.equals("WEB-INF" + classesSuffix)) {
             return false;
         }
-        String archive = root.substring(prefix.length(), separator);
+        String archive = classesRoot.substring(prefix.length(), separator);
         String resourceArchive = origin.substring(filePrefix.length(), resourceSeparator);
         if (archive.equals(resourceArchive)) {
             return true;

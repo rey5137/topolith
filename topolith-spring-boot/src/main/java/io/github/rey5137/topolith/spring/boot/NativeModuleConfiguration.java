@@ -25,7 +25,8 @@ import org.springframework.core.io.UrlResource;
 record NativeModuleConfiguration(List<String> modules, Map<String, Map<String, String>> candidates) {
     static final String MANIFEST = "META-INF/topolith/aot-module-configuration";
 
-    static byte[] write(ClassLoader loader, Iterable<ModuleDescriptor> modules, RecordedTopology recorded) {
+    static byte[] write(ClassLoader loader, Iterable<ModuleDescriptor> modules, RecordedTopology recorded,
+            String mainRoot) {
         var config = recorded.moduleConfig();
         try (var bytes = new ByteArrayOutputStream(); var output = new DataOutputStream(bytes)) {
             output.writeInt(config.presence().size());
@@ -38,8 +39,9 @@ record NativeModuleConfiguration(List<String> modules, Map<String, Map<String, S
                 output.writeUTF(module.id());
                 List<String> paths = config.candidates().get(module.id());
                 output.writeInt(paths.size());
+                String root = ModuleConfiguration.root(module, mainRoot);
                 for (String path : paths) {
-                    UrlResource resource = ModuleConfiguration.resource(loader, module, path);
+                    UrlResource resource = ModuleConfiguration.resource(loader, root, path);
                     if (resource == null) {
                         throw new IOException("Module configuration was removed during AOT processing: " + path);
                     }

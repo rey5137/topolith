@@ -116,6 +116,9 @@ application class, a sole jar copy also qualifies. In a native image, a sole emb
 after build-time AOT ownership validation. Multiple copies still fail with TL0091 and runtime settings drift is
 checked with TL0063. Reuse an existing generated source only when its origin matches the selected resource (D-247).
 
+Use the same executable-archive origin check for module descriptors. An outer-root descriptor in the main class's
+Boot executable JAR or WAR uses the classes root for module configuration under R-CONF-01 (D-270).
+
 When the post-processor finishes, the generated source sits below every other source except the module configuration
 sources (R-CONF-01) and `defaultProperties`. The processor inserts it directly above `defaultProperties`, or last
 when that source is absent, before inserting module configuration sources. Boot's
@@ -202,8 +205,9 @@ deterministic ordering and no timestamps.
   activation. Disagreeing resolved URLs and service ids fail with TL0090.
 - AC-TOPO-16 (M14.4): A host without the generated topology resource adds no generated source or generated-source
   conflict check. It still raises TL0001 for a missing known module's mode. Its existing packaged settings pass
-  without a generated-source conflict check. Module files still load under R-CONF-01, and TL0093 and TL0094 still
-  apply. A dependency-only jar copy, a host copy and dependency jar in either class-path order, or two exploded
+  without a generated-source conflict check. Module files still load under R-CONF-01, including from the classes
+  root with an outer-root descriptor in an executable JAR or WAR. TL0093, TL0094 and TL0096 still apply.
+  A dependency-only jar copy, a host copy and dependency jar in either class-path order, or two exploded
   copies fail with TL0091 naming every origin. A sole host jar or exploded copy is accepted, including split class
   and resource roots. A sole outer-root copy in the host's executable JAR or WAR is accepted with Boot's nested URLs
   or a standard jar URL.

@@ -71,7 +71,7 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
             if (!config.presence().isEmpty()) {
                 generation.getGeneratedFiles().addResourceFile(NativeModuleConfiguration.MANIFEST,
                         new ByteArrayResource(NativeModuleConfiguration.write(factory.getBeanClassLoader(),
-                                found.modules(), recorded)));
+                                found.modules(), recorded, ModuleConfiguration.mainRoot(environment))));
                 TopologyRuntimeHints.moduleConfiguration(generation.getRuntimeHints(), config);
             }
             ValueCodeGenerator values = ValueCodeGenerator.withDefaults();

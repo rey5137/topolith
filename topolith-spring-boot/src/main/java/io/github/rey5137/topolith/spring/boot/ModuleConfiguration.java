@@ -42,7 +42,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 /** Loads defaults from each active module's own classpath root (R-CONF-01). */
 final class ModuleConfiguration {
     private static final String DIRECTORY = "config/modules/";
-    private static final List<String> EXTENSIONS = List.of(".properties", ".yml");
+    private static final List<String> EXTENSIONS = List.of(".properties", ".yml", ".yaml");
     private static final Set<String> RESERVED_PREFIXES = Set.of(
             "spring", "server", "management", "logging", "debug", "trace", "topolith");
     private static final String SELECTION = "topolithModuleConfigSelection";
@@ -50,7 +50,7 @@ final class ModuleConfiguration {
     private ModuleConfiguration() {
     }
 
-    static void load(ConfigurableEnvironment environment, ClassLoader loader, Set<String> hostRoots,
+    static void load(ConfigurableEnvironment environment, ClassLoader loader, Set<String> hostRoots, String mainRoot,
             boolean nativeImage) {
         var sources = environment.getPropertySources();
         sources.stream().filter(ModuleSource.class::isInstance).map(PropertySource::getName).toList()
@@ -61,7 +61,9 @@ final class ModuleConfiguration {
         Map<String, String> modes = new TreeMap<>();
         Set<String> shipsConfiguration = new TreeSet<>();
         List<ModuleSource> selected = new ArrayList<>();
-        List<String> profiles = Arrays.asList(environment.getActiveProfiles()).reversed();
+        String[] activeProfiles = environment.getActiveProfiles();
+        List<String> profiles = Arrays.asList(activeProfiles.length == 0 ? environment.getDefaultProfiles()
+                : activeProfiles).reversed();
         if (nativeImage) {
             var inventory = NativeModuleConfiguration.read(loader);
             inventory.modules().forEach(id -> modes.put(id, mode(binder, standalone, id)));
@@ -89,13 +91,15 @@ final class ModuleConfiguration {
             for (ModuleDescriptor module : modules) {
                 String id = module.id();
                 modes.put(id, mode(binder, standalone, id));
-                if (!candidates(resolver, module, modules).isEmpty()) {
+                if (!candidates(resolver, module, modules, mainRoot).isEmpty()) {
                     shipsConfiguration.add(id);
                 }
             }
+            checkMisplacedConfiguration(resolver, modules, shipsConfiguration, mainRoot);
             for (ModuleDescriptor module : inHostOrder(modules, modes)) {
-                loadModule(module.id(), profiles, longerIds(module, modules), path -> resource(loader, module, path),
-                        selected);
+                String root = root(module, mainRoot);
+                loadModule(module.id(), profiles, longerIds(module.id(), root, modules, mainRoot),
+                        path -> resource(loader, root, path), selected);
             }
         }
         for (ModuleSource source : selected) {
@@ -109,9 +113,9 @@ final class ModuleConfiguration {
         if (modes.isEmpty()) {
             sources.remove(SELECTION);
         } else if (sources.contains(SELECTION)) {
-            sources.replace(SELECTION, new Selection(modes, shipsConfiguration, selected));
+            sources.replace(SELECTION, new Selection(modes, shipsConfiguration, selected, mainRoot));
         } else {
-            sources.addFirst(new Selection(modes, shipsConfiguration, selected));
+            sources.addFirst(new Selection(modes, shipsConfiguration, selected, mainRoot));
         }
     }
 
@@ -149,12 +153,13 @@ final class ModuleConfiguration {
 
     static ModuleConfig capture(Topology topology, Environment environment) {
         var resolver = new PathMatchingResourcePatternResolver();
+        String mainRoot = mainRoot(environment);
         Map<String, Boolean> presence = new TreeMap<>();
         Map<String, List<String>> inventory = new TreeMap<>();
         var modules = topology.graph().modules();
         for (ModuleDescriptor module : modules) {
             String id = module.id();
-            List<String> paths = candidates(resolver, module, modules);
+            List<String> paths = candidates(resolver, module, modules, mainRoot);
             presence.put(id, !paths.isEmpty());
             if (active(topology.mode(id).id())) {
                 inventory.put(id, paths);
@@ -167,6 +172,11 @@ final class ModuleConfiguration {
     static Map<String, List<String>> selected(Environment environment) {
         Selection selection = selection(environment);
         return selection == null ? Map.of() : selection.selected;
+    }
+
+    static String mainRoot(Environment environment) {
+        Selection selection = selection(environment);
+        return selection == null ? null : selection.mainRoot;
     }
 
     private static Selection selection(Environment environment) {
@@ -185,17 +195,16 @@ final class ModuleConfiguration {
     }
 
     private static List<String> candidates(PathMatchingResourcePatternResolver resolver, ModuleDescriptor module,
-            Collection<ModuleDescriptor> modules) {
-        String root = root(module);
+            Collection<ModuleDescriptor> modules, String mainRoot) {
+        String root = root(module, mainRoot);
         String id = module.id();
-        Set<String> longer = longerIds(module, modules);
+        Set<String> longer = longerIds(id, root, modules, mainRoot);
         Set<String> paths = new TreeSet<>();
         try {
             // Start at the classpath root so a JAR need not have directory entries for config/modules.
             for (var resource : resolver.getResources(root + "?onfig/modules/" + id + "*")) {
                 String name = resource.getFilename();
-                if (name != null && EXTENSIONS.stream().anyMatch(ext -> variantOf(id, name, ext))
-                        && !claimed(name.substring(0, name.lastIndexOf('.')), longer)) {
+                if (candidate(id, name, longer)) {
                     String path = DIRECTORY + name;
                     if (root.equals(DescriptorDiscovery.root(resource.getURL().toExternalForm(), path))) {
                         paths.add(path);
@@ -208,12 +217,64 @@ final class ModuleConfiguration {
         return List.copyOf(paths);
     }
 
-    /** The ids in {@code module}'s descriptor root that extend its id, and so own their own files (D-267). */
-    private static Set<String> longerIds(ModuleDescriptor module, Collection<ModuleDescriptor> modules) {
-        String root = root(module);
+    private static void checkMisplacedConfiguration(PathMatchingResourcePatternResolver resolver,
+            Collection<ModuleDescriptor> modules, Set<String> shipsConfiguration, String mainRoot) {
+        var withoutConfiguration = modules.stream().filter(module -> !shipsConfiguration.contains(module.id()))
+                .toList();
+        if (withoutConfiguration.isEmpty()) {
+            return;
+        }
+        try {
+            // Start at classpath roots so jars without directory entries can contribute matches.
+            var resources = resolver.getResources("classpath*:?onfig/modules/*");
+            for (ModuleDescriptor module : withoutConfiguration) {
+                String id = module.id();
+                String root = root(module, mainRoot);
+                Set<String> longer = longerIds(id, root, modules, mainRoot);
+                Set<String> misplaced = new TreeSet<>();
+                for (var resource : resources) {
+                    String name = resource.getFilename();
+                    if (candidate(id, name, longer) && resource.isReadable()) {
+                        String url = resource.getURL().toExternalForm();
+                        String path = DIRECTORY + name;
+                        String resourceRoot = DescriptorDiscovery.root(url, path);
+                        if (url.equals(resourceRoot + path) && !root.equals(resourceRoot)
+                                && !owned(name, resourceRoot, modules, mainRoot)) {
+                            misplaced.add(url);
+                        }
+                    }
+                }
+                if (!misplaced.isEmpty()) {
+                    throw new TopolithException(new Diagnostic(TopolithCode.TL0096,
+                            "Module '" + id + "' has module configuration outside its root " + root + ": " + misplaced,
+                            "Move the module configuration to " + root + DIRECTORY + "."));
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot check for misplaced module configuration", e);
+        }
+    }
+
+    private static boolean owned(String name, String root, Collection<ModuleDescriptor> modules, String mainRoot) {
+        return modules.stream().anyMatch(module -> candidate(module.id(), name, Set.of())
+                && root.equals(root(module, mainRoot)));
+    }
+
+    private static boolean candidate(String id, String name, Set<String> longer) {
+        return name != null && EXTENSIONS.stream().anyMatch(ext -> variantOf(id, name, ext))
+                && !claimed(baseName(name), longer);
+    }
+
+    private static String baseName(String name) {
+        return name.substring(0, name.lastIndexOf('.'));
+    }
+
+    /** Longer ids in the same configuration root own their own files (D-267). */
+    private static Set<String> longerIds(String id, String root, Collection<ModuleDescriptor> modules,
+            String mainRoot) {
         Set<String> longer = new TreeSet<>();
         for (ModuleDescriptor other : modules) {
-            if (other.id().startsWith(module.id() + "-") && root.equals(root(other))) {
+            if (other.id().startsWith(id + "-") && root.equals(root(other, mainRoot))) {
                 longer.add(other.id());
             }
         }
@@ -225,8 +286,10 @@ final class ModuleConfiguration {
         return longer.stream().anyMatch(other -> name.equals(other) || name.startsWith(other + "-"));
     }
 
-    private static String root(ModuleDescriptor module) {
-        return DescriptorDiscovery.root(module.source(), DescriptorDiscovery.MODULES);
+    static String root(ModuleDescriptor module, String mainRoot) {
+        String descriptorRoot = DescriptorDiscovery.root(module.source(), DescriptorDiscovery.MODULES);
+        return TopologyEnvironmentPostProcessor.isRepackagedArchiveRoot(descriptorRoot, mainRoot)
+                ? mainRoot : descriptorRoot;
     }
 
     private static boolean variantOf(String id, String name, String extension) {
@@ -245,15 +308,18 @@ final class ModuleConfiguration {
         Set<String> remaining = new HashSet<>(active.keySet());
         while (!remaining.isEmpty()) {
             var next = active.values().stream().filter(module -> remaining.contains(module.id()))
-                    .filter(module -> Collections.disjoint(module.requires(), remaining)).findFirst().orElseThrow();
+                    .filter(module -> Collections.disjoint(module.requires(), remaining)).findFirst()
+                    .orElseThrow(() -> {
+                        ModuleGraph.of(active.values());
+                        return new IllegalStateException("Cannot order active modules");
+                    });
             ordered.add(next);
             remaining.remove(next.id());
         }
         return ordered;
     }
 
-    static UrlResource resource(ClassLoader loader, ModuleDescriptor module, String path) throws IOException {
-        String root = root(module);
+    static UrlResource resource(ClassLoader loader, String root, String path) throws IOException {
         for (URL url : Collections.list(loader.getResources(path))) {
             if (root.equals(DescriptorDiscovery.root(url.toExternalForm(), path))) {
                 return new UrlResource(url);
@@ -354,12 +420,15 @@ final class ModuleConfiguration {
     private static final class Selection extends MapPropertySource {
         private final Map<String, String> modes;
         private final Set<String> shipsConfiguration;
+        private final String mainRoot;
         private final Map<String, List<String>> selected;
 
-        Selection(Map<String, String> modes, Set<String> shipsConfiguration, List<ModuleSource> sources) {
+        Selection(Map<String, String> modes, Set<String> shipsConfiguration, List<ModuleSource> sources,
+                String mainRoot) {
             super(SELECTION, Map.of());
             this.modes = Map.copyOf(modes);
             this.shipsConfiguration = Set.copyOf(shipsConfiguration);
+            this.mainRoot = mainRoot;
             Map<String, Set<String>> byModule = new LinkedHashMap<>();
             sources.forEach(source -> byModule.computeIfAbsent(source.module, key -> new LinkedHashSet<>())
                     .add(source.path));

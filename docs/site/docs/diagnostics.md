@@ -168,3 +168,4 @@ foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspe
 | `TL0093` | Disallowed key in a module configuration file | failure | Move the key to runner or host config. |
 | `TL0094` | Boot application config in a module root | failure | Move module defaults to `config/modules/<id>.yml`. |
 | `TL0095` | Mode changed after module config selection | failure | Set the mode before file selection. |
+| `TL0096` | Module config exists only outside its owned root | failure | Move it to the root named in the error. |

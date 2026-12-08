@@ -1,7 +1,6 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.security.CodeSource;
 import java.time.Duration;
@@ -42,7 +41,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.util.PlaceholderResolutionException;
-import org.springframework.util.ResourceUtils;
 
 /** Loads generated topology before topology resolution (R-TOPO-04). */
 final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
@@ -137,47 +135,7 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         String root = classpathRoot(location);
         String origin = resource.toExternalForm();
         return root != null && (origin.equals(root + RESOURCE)
-                || isRepackagedArchiveRoot(DescriptorDiscovery.root(origin, RESOURCE), root));
-    }
-
-    static boolean isRepackagedArchiveRoot(String origin, String classesRoot) {
-        // Repackaging keeps META-INF at the outer archive root when it moves the classes.
-        String filePrefix = "jar:file:";
-        int resourceSeparator = origin.length() - 2;
-        if (classesRoot == null || !origin.startsWith(filePrefix) || !origin.endsWith("!/")
-                || origin.indexOf("!/", filePrefix.length()) != resourceSeparator) {
-            return false;
-        }
-        String nestedPrefix = "jar:nested:";
-        boolean nested = classesRoot.startsWith(nestedPrefix);
-        String prefix = nested ? nestedPrefix : filePrefix;
-        if (!classesRoot.startsWith(prefix)) {
-            return false;
-        }
-        int separator = classesRoot.indexOf(nested ? "/!" : "!/", prefix.length());
-        if (separator < 0) {
-            return false;
-        }
-        String entry = classesRoot.substring(separator + 2);
-        String classesSuffix = nested ? "/classes/!/" : "/classes/";
-        if (!entry.equals("BOOT-INF" + classesSuffix) && !entry.equals("WEB-INF" + classesSuffix)) {
-            return false;
-        }
-        String archive = classesRoot.substring(prefix.length(), separator);
-        String resourceArchive = origin.substring(filePrefix.length(), resourceSeparator);
-        if (archive.equals(resourceArchive)) {
-            return true;
-        }
-        try {
-            var hostFile = ResourceUtils.toURI("file:" + archive);
-            var resourceFile = ResourceUtils.toURI("file:" + resourceArchive);
-            return hostFile.getPath() != null && hostFile.getPath().equals(resourceFile.getPath())
-                    && Objects.equals(hostFile.getAuthority(), resourceFile.getAuthority())
-                    && Objects.equals(hostFile.getQuery(), resourceFile.getQuery())
-                    && Objects.equals(hostFile.getFragment(), resourceFile.getFragment());
-        } catch (URISyntaxException e) {
-            return false;
-        }
+                || DescriptorDiscovery.isRepackagedArchiveRoot(DescriptorDiscovery.root(origin, RESOURCE), root));
     }
 
     private static GeneratedSource load(URL url) {

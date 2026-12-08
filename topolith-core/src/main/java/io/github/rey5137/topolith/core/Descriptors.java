@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 
+import io.github.rey5137.topolith.core.internal.Identity;
+
 /**
  * Parses and writes descriptor files (D-27). Discovery is not core's: callers pass {@code (source, stream)} pairs,
  * where the source is a location string such as a JAR URL and path whose last segment is {@code <id>.properties}.

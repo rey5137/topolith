@@ -22,6 +22,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.core.internal.Identity;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 
 import org.springframework.core.io.Resource;
@@ -93,7 +94,10 @@ final class DescriptorDiscovery {
         if (!problems.isEmpty()) {
             throw new TopolithException(problems);
         }
-        return new Found(Descriptors.parseModules(modules), Descriptors.parseApis(apis), Map.of(), Map.of());
+        var descriptors = Descriptors.parseModules(modules);
+        var apiDescriptors = Descriptors.parseApis(apis);
+        Identity.validateModules(descriptors);
+        return new Found(descriptors, apiDescriptors, Map.of(), Map.of());
     }
 
     private static Map<String, InputStream> read(ClassLoader loader, String directory, Set<String> ids,

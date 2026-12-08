@@ -13,13 +13,13 @@ audiences into generated code. It also records each external module's `service-i
 decide imports or write generated bean definitions (D-188): each configured audience's source path, which audiences
 have `gateway.enabled`, the served `(module, client prefix)` gateway pairs, and each external or loopback module's
 `remote.http-interface` mappings. With AOT enabled, startup resolves the same keys from the runtime environment and
-compares them with the recorded values. On JVM AOT, module configuration selection checks the current configuration
-roots of recorded modules and the active `requires` edges. It fails with TL0096 for a misplaced-only resource or
-TL0008 for a cycle before comparing with the snapshot (R-CONF-01). On JVM AOT and native hosts, a mode mismatch
-between module configuration selection and activation fails with TL0095 before drift is compared. A difference
-from the recorded topology fails with TL0063, naming the module or audience and both values. For the same
-misconfiguration (an external module with `expose`, a loopback module with `expose=false`) AOT startup reports TL0063
-where a JVM host reports TL0003.
+compares them with the recorded values. On JVM AOT, module configuration selection validates live module ids,
+then checks the current configuration roots of recorded modules and the active `requires` edges. A cycle fails
+selection with TL0008. Both JVM AOT and native refresh validate recorded descriptor identity, including TL0017,
+before comparing file-selection and activation modes. The startup order for module configuration is defined by
+R-CONF-01. A difference from the recorded topology fails with TL0063, naming the module or audience and both
+values. AOT startup reports TL0063 for an external module with `expose` or a loopback module with `expose=false`.
+A plain JVM host reports TL0003 for these cases.
 For a `none` module, `RecordedTopology` records its `none` mode, descriptor content, import owners (D-186), and
 whether its configuration root contains a module configuration resource (R-AOT-02). The module contributes no
 eager-load client, gateway pair, mapping, module bean or activation at build time or runtime (INV-2). An audience's
@@ -49,9 +49,11 @@ restrictions:
   audience path or audience set, `gateway.enabled`, served gateway client prefix or `remote.http-interface` mapping
   fails AOT startup with TL0063 naming the module or audience, the recorded value and the runtime value; on a JVM AOT
   host, so does a non-`none` module whose runtime module or API descriptor content (such as `api-version`) differs
-  from the snapshot, including a differing second copy on the classpath. On any AOT host, a contract name that the
-  boundary resolves for a provider bean and that does not load fails startup with TL0063 naming the bean and the
-  contract; a plain JVM still skips it, and a bean class from the bootstrap class loader is never drift. Unchanged
+  from the snapshot. A second live module descriptor with the same id, even if identical, fails with TL0006 naming
+  both origins (AC-DESC-08). Duplicate recorded module descriptors fail with TL0006 even when the native startup
+  mode also differs from the recorded mode. On any AOT host, a contract name that the boundary resolves for a
+  provider bean and that does not load fails startup with TL0063 naming the bean and the contract. A plain JVM
+  skips the check, and a bean class from the bootstrap class loader is excluded from drift detection. Unchanged
   topology starts, including a `remote.http-interface` mapping to an interface inside the external module's own
   package; a bean that module declares still fails AOT startup with TL0007.
   A mode mismatch between module configuration selection and activation fails first with TL0095 (AC-CONF-11).

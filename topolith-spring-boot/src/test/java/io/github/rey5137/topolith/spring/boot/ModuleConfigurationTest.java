@@ -679,6 +679,28 @@ class ModuleConfigurationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "none"})
+    void ac_conf_01_ac_conf_02_bare_runner_rejects_foreign_only_configuration(String mode) throws IOException {
+        Path classes = Fixtures.dir(root, "classes");
+        Path resources = Fixtures.dir(root, "resources");
+        module(classes, "sample");
+        Fixtures.resource(resources, MODULES + "sample.yml", "sample: {key: misplaced}");
+        String expectedRoot = classes.toUri().toURL().toExternalForm();
+        String misplacedFile = resources.toUri().toURL() + MODULES + "sample.yml";
+        try (var loader = new Fixtures.RecordingLoader(classes, resources)) {
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withUserConfiguration(TopologyEnvironmentPostProcessorTest.Host.class)
+                    .withPropertyValues(MODE + "=" + mode).run(context -> {
+                        Throwable error = context.getStartupFailure();
+                        assertMisplaced(error, "sample.yml");
+                        String description = topolith(error).diagnostics().get(0).description();
+                        assertTrue(description.contains("outside its root " + expectedRoot), description);
+                        assertTrue(description.contains(misplacedFile), description);
+                    });
+        }
+    }
+
     @Test
     void ac_conf_11_plain_context_rejects_active_module_when_configuration_was_not_selected() throws IOException {
         module(root, "sample");

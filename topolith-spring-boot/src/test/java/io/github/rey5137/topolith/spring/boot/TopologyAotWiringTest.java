@@ -119,11 +119,18 @@ public class TopologyAotWiringTest {
     }
 
     @Test
-    void ac_aot_02_jvm_differing_second_descriptor_copy_fails_with_tl0063() throws IOException {
+    void ac_desc_08_ac_aot_02_jvm_differing_second_descriptor_copy_fails_with_tl0006() throws IOException {
         Path second = Fixtures.dir(temp, "second");
         module(second, "2.0.0");
-        generated(Map.of(), values -> { }, root -> List.of(root, second),
-                runtime -> failure(runtime, "module 'separate'", "descriptor content", "api-version=2.0.0"));
+        generated(Map.of(), values -> { }, root -> List.of(root, second), runtime -> {
+            TopolithException failure = topolith(runtime.getStartupFailure());
+            assertEquals(List.of(TopolithCode.TL0006), failure.diagnostics().stream().map(d -> d.code()).toList(),
+                    failure.getMessage());
+            String descriptor = DescriptorDiscovery.MODULES + ID + ".properties";
+            assertTrue(failure.getMessage().contains("/module/" + descriptor), failure.getMessage());
+            assertTrue(failure.getMessage().contains("/second/" + descriptor), failure.getMessage());
+            assertTrue(failure.getMessage().contains("'separate'"), failure.getMessage());
+        });
     }
 
     @Test

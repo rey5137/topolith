@@ -24,6 +24,7 @@ import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.core.internal.Identity;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import io.github.rey5137.topolith.spring.boot.internal.ListedContracts;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
@@ -173,6 +174,7 @@ final class TopologyResolver {
         ClassLoader classLoader = loader == null ? Thread.currentThread().getContextClassLoader() : loader;
         DescriptorDiscovery.Found found = descriptors == null ? DescriptorDiscovery.discover(classLoader)
                 : DescriptorDiscovery.recorded(descriptors, classLoader);
+        Identity.validate(found.modules(), found.apis());
         ModuleConfiguration.checkModes(env, classLoader, found.modules(), recorded == null ? null
                 : recorded.moduleConfig());
         Map<String, String> modes = recorded == null ? declaredModes(env) : recordedModes(env, recorded);

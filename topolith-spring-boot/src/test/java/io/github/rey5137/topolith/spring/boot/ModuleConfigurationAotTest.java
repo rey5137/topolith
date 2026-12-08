@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.spring.boot;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,9 +13,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -172,6 +175,19 @@ public class ModuleConfigurationAotTest {
     }
 
     @Test
+    void ac_desc_08_ac_aot_02_jvm_aot_rejects_an_identical_descriptor_from_a_runtime_only_jar() throws IOException {
+        String descriptor = DescriptorDiscovery.MODULES + "sample.properties";
+        Path duplicate = temp.resolve("z-duplicate.jar");
+        new Run(List.of(), List.of()).runtimeJar(duplicate)
+                .beforeBuild(root -> Files.delete(root.resolve(MODULES + "sample.properties")))
+                .change(root -> Files.write(duplicate, DescriptorDiscoveryTest.jar(true, Map.of(
+                        descriptor, Files.readAllBytes(root.resolve(descriptor)),
+                        MODULES + "sample.yml", "sample: {key: duplicate}".getBytes(StandardCharsets.UTF_8)))))
+                .run((hints, context) -> assertDuplicateSample(context, "/module/" + descriptor,
+                        "z-duplicate.jar!/" + descriptor));
+    }
+
+    @Test
     void ac_conf_01_jvm_aot_rejects_foreign_only_configuration_for_a_recorded_module() throws IOException {
         Path runtimeResources = Fixtures.dir(temp, "manifest");
         new Run(List.of(), List.of())
@@ -253,6 +269,26 @@ public class ModuleConfigurationAotTest {
         lateMode(true);
     }
 
+    @Test
+    void ac_desc_08_ac_conf_11_native_refresh_rejects_duplicate_recorded_descriptors_before_late_mode()
+            throws IOException {
+        String descriptor = DescriptorDiscovery.MODULES + "sample.properties";
+        String duplicate = "recorded-copy/" + descriptor;
+        new Run(List.of(), List.of("a")).mode("none").nativeImage(true).late("internal")
+                .beforeRefresh(runtime -> {
+                    var factory = runtime.getDefaultListableBeanFactory();
+                    String name = RecordedDescriptors.BEAN_NAME;
+                    var recorded = (RecordedDescriptors) factory.getSingleton(name);
+                    var modules = new HashMap<>(recorded.modules());
+                    String original = modules.keySet().stream().filter(source -> source.endsWith(descriptor))
+                            .findFirst().orElseThrow();
+                    modules.put(duplicate, modules.get(original));
+                    factory.destroySingleton(name);
+                    factory.registerSingleton(name, new RecordedDescriptors(modules, recorded.apis(),
+                            recorded.importOwners(), recorded.listed()));
+                }).run((hints, context) -> assertDuplicateSample(context, "/module/" + descriptor, duplicate));
+    }
+
     private void lateMode(boolean nativeImage) throws IOException {
         new Run(List.of(), List.of("a")).mode("none").nativeImage(nativeImage).late("internal")
                 .run((hints, context) -> {
@@ -278,6 +314,15 @@ public class ModuleConfigurationAotTest {
         }
         assertNotNull(failure);
         return (TopolithException) failure;
+    }
+
+    private static void assertDuplicateSample(AssertableApplicationContext context, String first, String second) {
+        var failure = topolith(context.getStartupFailure());
+        assertEquals(List.of(TopolithCode.TL0006), failure.diagnostics().stream().map(d -> d.code()).toList(),
+                failure.getMessage());
+        assertTrue(failure.getMessage().contains("'sample'"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(first), failure.getMessage());
+        assertTrue(failure.getMessage().contains(second), failure.getMessage());
     }
 
     private static List<String> paths(String... files) {
@@ -325,8 +370,10 @@ public class ModuleConfigurationAotTest {
         private boolean nativeImage;
         private boolean sharedHostRoot;
         private boolean repackaged;
+        private Path runtimeJar;
         private RootChange beforeBuild = root -> { };
         private RootChange change = root -> { };
+        private Consumer<GenericApplicationContext> beforeRefresh = context -> { };
 
         Run(List<String> buildProfiles, List<String> runtimeProfiles) {
             this.buildProfiles = buildProfiles;
@@ -365,6 +412,16 @@ public class ModuleConfigurationAotTest {
 
         Run change(RootChange value) {
             change = value;
+            return this;
+        }
+
+        Run runtimeJar(Path jar) {
+            runtimeJar = jar;
+            return this;
+        }
+
+        Run beforeRefresh(Consumer<GenericApplicationContext> action) {
+            beforeRefresh = action;
             return this;
         }
 
@@ -413,9 +470,12 @@ public class ModuleConfigurationAotTest {
                         NativeModuleConfiguration.MANIFEST).getInputStream()) {
                     Files.copy(in, manifest);
                 }
-                URL[] runtimeClasspath = Arrays.copyOf(classpath, classpath.length + 1);
-                runtimeClasspath[classpath.length] = manifest.getParent().getParent().getParent().toUri().toURL();
-                try (var runtimeLoader = new URLClassLoader(runtimeClasspath, loader.getParent())) {
+                var runtimeClasspath = new ArrayList<>(Arrays.asList(classpath));
+                runtimeClasspath.add(manifest.getParent().getParent().getParent().toUri().toURL());
+                if (runtimeJar != null) {
+                    runtimeClasspath.add(runtimeJar.toUri().toURL());
+                }
+                try (var runtimeLoader = new URLClassLoader(runtimeClasspath.toArray(URL[]::new), loader.getParent())) {
                     ClassLoader guarded = new NoScanLoader(runtimeLoader);
                     TestCompiler.forSystem().with(generation).compile(compiled -> new ApplicationContextRunner(
                             GenericApplicationContext::new).withClassLoader(guarded).withInitializer(runtime -> {
@@ -435,7 +495,9 @@ public class ModuleConfigurationAotTest {
                                 }
                                 ApplicationContextInitializer<GenericApplicationContext> generated =
                                         compiled.getInstance(ApplicationContextInitializer.class, initializer);
-                                generated.initialize((GenericApplicationContext) runtime);
+                                var generatedContext = (GenericApplicationContext) runtime;
+                                generated.initialize(generatedContext);
+                                beforeRefresh.accept(generatedContext);
                             }).run(context -> check.accept(generation.getRuntimeHints(), context)));
                 }
             }

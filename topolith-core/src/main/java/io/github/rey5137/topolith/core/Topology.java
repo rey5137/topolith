@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import io.github.rey5137.topolith.core.internal.Identity;
+
 /**
  * The resolved topology of a host: every known module with its mode (D-31). A module is known when a module descriptor
  * or an API descriptor carries its id. Resolution reports each stage completely and stops after the first stage that
@@ -47,7 +49,7 @@ public final class Topology {
      */
     public static Topology resolve(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis,
             Map<String, String> declared, String standalone) {
-        identity(modules, apis);
+        Identity.validate(modules, apis);
         ModuleGraph graph = ModuleGraph.of(modules);
         Set<String> known = new TreeSet<>();
         graph.modules().forEach(module -> known.add(module.id()));
@@ -122,15 +124,6 @@ public final class Topology {
         }
     }
 
-    private static void identity(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
-        List<Diagnostic> found = Identity.duplicateModules(modules);
-        found.addAll(Identity.duplicates(apis, ApiDescriptor::id, ApiDescriptor::source, "API descriptor"));
-        found.addAll(Identity.nesting(modules, apis));
-        if (!found.isEmpty()) {
-            throw new TopolithException(found);
-        }
-    }
-
     private static Map<String, Mode> resolveModes(ModuleGraph graph, Set<String> known, Map<String, String> declared,
             String standalone) {
         List<Diagnostic> found = new ArrayList<>();
@@ -193,7 +186,8 @@ public final class Topology {
 
     private static Diagnostic missingImplementation(String id, Mode mode) {
         return new Diagnostic(TopolithCode.TL0002, "module '" + id + "' is " + mode.id()
-                + " but has no implementation: META-INF/topolith/modules/" + id + ".properties is not on the classpath.",
+                + " but has no implementation: META-INF/topolith/modules/" + id
+                + ".properties is not on the classpath.",
                 "Add the JAR that carries META-INF/topolith/modules/" + id + ".properties, or set "
                         + "topolith.modules." + id + ".mode to external or none.");
     }

@@ -1,4 +1,4 @@
-package io.github.rey5137.topolith.core;
+package io.github.rey5137.topolith.core.internal;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -10,12 +10,34 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
 
-/** The shared descriptor identity checks. */
-final class Identity {
+import io.github.rey5137.topolith.core.ApiDescriptor;
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
+
+/** Shared descriptor identity checks for Topolith internals. Not public API and may change in any release. */
+public final class Identity {
     private Identity() {
     }
 
-    static List<Diagnostic> duplicateModules(Collection<ModuleDescriptor> modules) {
+    public static void validate(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
+        List<Diagnostic> found = duplicateModules(modules);
+        found.addAll(duplicates(apis, ApiDescriptor::id, ApiDescriptor::source, "API descriptor"));
+        found.addAll(nesting(modules, apis));
+        if (!found.isEmpty()) {
+            throw new TopolithException(found);
+        }
+    }
+
+    public static void validateModules(Collection<ModuleDescriptor> modules) {
+        List<Diagnostic> found = duplicateModules(modules);
+        if (!found.isEmpty()) {
+            throw new TopolithException(found);
+        }
+    }
+
+    private static List<Diagnostic> duplicateModules(Collection<ModuleDescriptor> modules) {
         List<Diagnostic> found = duplicates(modules, ModuleDescriptor::id, ModuleDescriptor::source,
                 "module descriptor");
         Map<String, Set<String>> idsByPrefix = new TreeMap<>();
@@ -33,8 +55,8 @@ final class Identity {
         return found;
     }
 
-    static <T> List<Diagnostic> duplicates(Collection<T> items, Function<T, String> id, Function<T, String> source,
-            String kind) {
+    public static <T> List<Diagnostic> duplicates(Collection<T> items, Function<T, String> id,
+            Function<T, String> source, String kind) {
         Map<String, List<String>> sources = new TreeMap<>();
         for (T item : items) {
             sources.computeIfAbsent(id.apply(item), key -> new ArrayList<>()).add(source.apply(item));
@@ -56,7 +78,7 @@ final class Identity {
      * The TL0017 check: two modules whose packages are equal or nested, and another module's api package that is
      * equal to or under a module's package. A module's own api packages are never compared with its own package.
      */
-    static List<Diagnostic> nesting(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
+    public static List<Diagnostic> nesting(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {
         Map<String, String> packages = new TreeMap<>();
         Map<String, Set<String>> apiPackages = new TreeMap<>();
         for (ModuleDescriptor module : modules) {

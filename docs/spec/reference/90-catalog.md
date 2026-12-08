@@ -106,7 +106,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0092 | Invalid deployable name, Service name, selector or shared port (D-251, D-252) | failure | AC-TOPO-25 |
 | TL0093 | Module config key outside `<id>.` or under a reserved prefix (D-257, D-265) | failure | AC-CONF-09 |
 | TL0094 | Boot application config, including profiles, in a module descriptor root (D-257) | failure | AC-CONF-10 |
-| TL0095 | Mode changed between module config selection and activation (D-266) | failure | AC-CONF-11 |
+| TL0095 | Mode changed or active module config was never selected (D-266, D-272) | failure | AC-CONF-11 |
 | TL0096 | Module ships configuration only outside its owned root (D-270) | failure | AC-CONF-01 |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
@@ -130,14 +130,15 @@ module `server` (R-CONF-01).
 
 TL0094 names the resource in a module's descriptor root and its target module configuration file, such as
 `config/modules/<id>.yml`. It covers root `application.*` and `application-<profile>.*` files and `config/application*`
-files including `config/application-<profile>*`, in every mode (R-CONF-01). It exempts the known code-source roots of
-`SpringApplication.getMainApplicationClass()` and class-valued primary sources annotated or meta-annotated with
-`@SpringBootConfiguration` (D-269).
+files including `config/application-<profile>*`, in every mode (R-CONF-01). It exempts the known code-source root of
+`SpringApplication.getMainApplicationClass()` and the roots of class-valued sources from
+`SpringApplication.getAllSources()` with `@SpringBootConfiguration` in their type hierarchy (D-269).
 
 TL0095 applies only to modules that ship a base file or any profile variant in `.properties`, `.yml` or `.yaml`
 under `config/modules/<id>*` in their configuration root. AOT startup uses the snapshot's record of whether
 the module ships such a resource (R-AOT-02). TL0095 names the module, its mode at file selection and its mode at
-context refresh. A mode absent at selection and supplied at refresh is a mismatch (R-CONF-01, D-266).
+context refresh. A mode absent at selection and supplied at refresh is a mismatch. If no selection ran and the
+module is active at refresh, the selection mode is `<not selected>` (R-CONF-01, D-266, D-272).
 
 TL0096 names a known module, its expected configuration root and the matching files found outside it when the
 module has no owned candidate. The check applies in every mode (R-CONF-01, D-270).

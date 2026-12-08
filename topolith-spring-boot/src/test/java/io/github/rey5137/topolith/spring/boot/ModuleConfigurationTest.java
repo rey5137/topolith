@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.asm.ClassWriter;
 import org.springframework.asm.Opcodes;
 import org.springframework.asm.Type;
+import org.springframework.beans.factory.BeanDefinitionStoreException;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.SpringBootConfiguration;
@@ -38,6 +39,7 @@ import org.springframework.boot.loader.net.protocol.jar.JarUrl;
 import org.springframework.boot.origin.PropertySourceOrigin;
 import org.springframework.boot.origin.TextResourceOrigin;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -50,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModuleConfigurationTest {
@@ -662,6 +665,53 @@ class ModuleConfigurationTest {
                 assertTrue(failure.getMessage().contains("module 'sample' has mode 'none'"), failure.getMessage());
             });
         }
+    }
+
+    @Test
+    void ac_conf_11_bare_runner_rejects_active_module_when_configuration_was_not_selected() throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, MODULES + "sample.yml", "sample: {key: value}");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withUserConfiguration(TopologyEnvironmentPostProcessorTest.Host.class)
+                    .withPropertyValues(MODE + "=internal")
+                    .run(context -> assertNotSelected(context.getStartupFailure()));
+        }
+    }
+
+    @Test
+    void ac_conf_11_plain_context_rejects_active_module_when_configuration_was_not_selected() throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, MODULES + "sample.yml", "sample: {key: value}");
+        try (var loader = new Fixtures.RecordingLoader(root); var context = new AnnotationConfigApplicationContext()) {
+            context.setClassLoader(loader);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
+                    Map.of(MODE, "internal")));
+            context.register(TopologyEnvironmentPostProcessorTest.Host.class);
+            assertNotSelected(assertThrows(BeanDefinitionStoreException.class, context::refresh));
+        }
+    }
+
+    @Test
+    void ac_conf_02_ac_conf_11_bare_runner_allows_none_without_selecting_its_configuration() throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, MODULES + "sample.yml", "sample: {key: value}");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            new ApplicationContextRunner().withClassLoader(loader)
+                    .withUserConfiguration(TopologyEnvironmentPostProcessorTest.Host.class)
+                    .withPropertyValues(MODE + "=none").run(context -> {
+                        assertNull(context.getStartupFailure());
+                        assertNull(context.getEnvironment().getProperty("sample.key"));
+                        assertFalse(context.getEnvironment().getPropertySources().contains(source("sample.yml")));
+                    });
+        }
+    }
+
+    private static void assertNotSelected(Throwable error) {
+        var failure = topolith(error);
+        assertEquals(List.of(TopolithCode.TL0095), failure.diagnostics().stream().map(d -> d.code()).toList());
+        assertTrue(failure.getMessage().contains("module 'sample' has mode '<not selected>'"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("'internal' at context refresh"), failure.getMessage());
     }
 
     private static void assertMisplaced(Throwable error, String file) {

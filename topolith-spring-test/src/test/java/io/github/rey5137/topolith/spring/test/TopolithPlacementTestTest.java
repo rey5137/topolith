@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
@@ -31,7 +32,7 @@ class TopolithPlacementTestTest extends TopolithPlacementTest {
     TopolithPlacementTestTest() { super("placement"); }
 
     @Test
-    void ac_test_30_one_class_serves_a_plain_module_in_both_placements() throws Exception {
+    void ac_test_30_ac_conf_11_one_class_loads_config_and_serves_a_plain_module_in_both_placements() throws Exception {
         // Audience validation inspects classes beside the descriptor, as it does in a module JAR (D-150).
         for (String resource : List.of("META-INF/topolith/modules/placement.properties",
                 "META-INF/topolith/modules/unselected.properties", "fixture/placement/PlacementController.class")) {
@@ -40,6 +41,9 @@ class TopolithPlacementTestTest extends TopolithPlacementTest {
             String prefix = resource.startsWith("META-INF/") ? "/placement-descriptors/" : "/";
             try (var input = getClass().getResourceAsStream(prefix + resource)) { Files.copy(input, target); }
         }
+        Path config = Files.createDirectories(root.resolve("config/modules"));
+        Files.writeString(config.resolve("placement.yml"), "placement: {default-limit: 42}");
+        Files.writeString(config.resolve("unselected.yml"), "unselected: {default-limit: 17}");
         try (var loader = new URLClassLoader(new java.net.URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
             assertThrows(ClassNotFoundException.class, () -> Class.forName(
                     "org.springframework.cloud.gateway.server.mvc.filter.FilterDiscoverer", false, loader));
@@ -54,6 +58,11 @@ class TopolithPlacementTestTest extends TopolithPlacementTest {
                         assertNull(context.getStartupFailure());
                         SEEN.add(placement());
                         var environment = context.getEnvironment();
+                        var value = Binder.get(environment).bind("placement.default-limit", Integer.class);
+                        assertEquals(42, value.orElse(null));
+                        assertNull(environment.getProperty("unselected.default-limit"));
+                        assertFalse(environment.getPropertySources().contains(
+                                "topolith module config 'unselected' [config/modules/unselected.yml]"));
                         assertEquals(placement().id(),
                                 environment.getProperty("topolith.modules.placement.mode"));
                         assertEquals("none", environment.getProperty("topolith.modules.unselected.mode"));

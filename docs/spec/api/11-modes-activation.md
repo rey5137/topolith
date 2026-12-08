@@ -349,9 +349,10 @@ For every module with a descriptor, regardless of its mode, check the descriptor
 fails startup with TL0094, including files for inactive profiles. Boot can load such a resource and silently shadow
 the host's or another module's copy. The message names the resource and the target module configuration file.
 If several modules share the root, use the smallest module id in the message. TL0094 exempts the known code-source
-roots of `SpringApplication.getMainApplicationClass()` and class-valued primary sources annotated or meta-annotated
-with `@SpringBootConfiguration` (D-269). JVM AOT startup rechecks the current class-path roots of modules recorded
-at build time only. Unrecorded modules are outside the AOT topology and are not checked.
+root of `SpringApplication.getMainApplicationClass()` and the roots of class-valued sources from
+`SpringApplication.getAllSources()` with `@SpringBootConfiguration` in their type hierarchy (D-269).
+JVM AOT startup rechecks the current class-path roots of modules recorded at build time only. Unrecorded modules
+are outside the AOT topology and are not checked.
 Native images check descriptor roots during AOT processing and apply TL0093 to module resources selected from the
 recorded inventory at startup (D-268).
 
@@ -362,7 +363,13 @@ the snapshot's record of whether the module ships such a resource (R-AOT-02). A 
 supplied at activation counts as a mismatch. A mismatch fails startup with TL0095 naming the module and both modes,
 including an absent mode (D-266). TL0095 takes precedence over TL0063 on AOT startup (R-AOT-01). Modules without
 these resources use the mode resolved at context refresh, including late overrides.
-Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267, D-270 and D-271.
+
+If no module configuration selection has run, an `internal` or `loopback` module that ships such a resource fails
+with TL0095 and selection mode `<not selected>` (D-272). Use the recorded presence for AOT and the configuration
+candidates of the descriptors discovered at activation otherwise. Topolith's context runner helpers load module
+configuration before refresh (R-TEST-01, R-TEST-05).
+
+Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267 and D-269 through D-272.
 
 - AC-CONF-01 (M16.2): An `internal` or `loopback` module loads its `.properties`, `.yml` or `.yaml` defaults from
   its configuration root, including on a host without generated topology. An owned candidate wins and foreign
@@ -419,4 +426,8 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267, D-270 and D-2
   check when runtime file selection sees `sample=none` and an initializer sets `sample=internal`. On a plain JVM,
   a module without configuration resources starts with the late mode in each case.
   A module whose only file is an owned, inactive `.yaml` variant also fails with TL0095 on `none` to `internal`.
+  In a bare `ApplicationContextRunner` or `AnnotationConfigApplicationContext`, an active module that ships a
+  configuration resource fails with TL0095 and selection mode `<not selected>`. The bare runner starts the same
+  module in `none` without adding its property sources. `TopolithTestModes.applyTo(ApplicationContextRunner)` and
+  `TopolithPlacementTest.withPlacement(WebApplicationContextRunner)` load the module's configuration in active modes.
   A module with a foreign-only base file fails with TL0096 before the initializer can apply a late mode.

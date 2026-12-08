@@ -170,10 +170,11 @@ final class TopologyResolver {
         if (env instanceof ConfigurableEnvironment configurable) {
             TopologyEnvironmentPostProcessor.checkPackaged(configurable);
         }
-        ModuleConfiguration.checkModes(env, recorded == null ? null : recorded.moduleConfig());
         ClassLoader classLoader = loader == null ? Thread.currentThread().getContextClassLoader() : loader;
         DescriptorDiscovery.Found found = descriptors == null ? DescriptorDiscovery.discover(classLoader)
                 : DescriptorDiscovery.recorded(descriptors, classLoader);
+        ModuleConfiguration.checkModes(env, classLoader, found.modules(), recorded == null ? null
+                : recorded.moduleConfig());
         Map<String, String> modes = recorded == null ? declaredModes(env) : recordedModes(env, recorded);
         if (recorded != null) {
             DescriptorDiscovery.Found runtime = found;

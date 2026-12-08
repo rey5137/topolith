@@ -5,6 +5,7 @@ import fixture.payment.api.PaymentException;
 import io.github.rey5137.topolith.contract.ModuleUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
@@ -26,6 +27,25 @@ class TopolithTestModesTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     static class Host { }
+
+    @Test
+    void ac_conf_11_runner_helper_binds_module_configuration() throws Exception {
+        try (var loader = FixtureLoader.create("module-mode-descriptors/")) {
+            var runner = new ApplicationContextRunner().withClassLoader(loader).withUserConfiguration(Host.class);
+            TopolithTestModes.module("settings").internal().applyTo(runner).run(context -> {
+                assertNull(context.getStartupFailure());
+                var value = Binder.get(context.getEnvironment()).bind("settings.default-limit", Integer.class);
+                assertEquals(42, value.orElse(null));
+            });
+            TopolithTestModes.module("settings").none().applyTo(runner).run(context -> {
+                assertNull(context.getStartupFailure());
+                var environment = context.getEnvironment();
+                assertNull(environment.getProperty("settings.default-limit"));
+                assertFalse(environment.getPropertySources().contains(
+                        "topolith module config 'settings' [config/modules/settings.yml]"));
+            });
+        }
+    }
 
     @Test
     void ac_test_16_builder_loopback_clears_the_remote_keys_and_never_the_boot_base_url() {

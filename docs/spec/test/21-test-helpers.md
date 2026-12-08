@@ -10,6 +10,10 @@ The 0.2 call recorder supplies test evidence to the extraction report (R-REP-03)
 
 `topolith-spring-test` supplies per-mode test configuration for the supported 0.1 modes. Implements INV-3, P-3, D-18 and D-62.
 In Spring Boot tests, `@TopolithModuleMode` applies before module configuration selection (R-CONF-01).
+The builder's `applyTo(ApplicationContextRunner)` loads module configuration through an initializer before
+refresh (D-272). Without a module configuration selection, an `internal` or `loopback` module that ships a
+configuration resource fails with TL0095 in a bare runner, a plain `AnnotationConfigApplicationContext`, or an
+`@SpringJUnitConfig` context (R-CONF-01).
 
 - AC-TEST-01 (M3.4): A test can select `internal`, `external` or `none` for a module through the helper. The
   annotation overrides application config only: when inlined test properties (`@SpringBootTest(properties)`,
@@ -184,8 +188,9 @@ module in its constructor, for example `PaymentParityTest() { super("payment"); 
 `withPlacement(WebApplicationContextRunner)` for each test's context, then `run(...)`; supply a listening servlet
 server on port zero and the host's other explicit module selections. `placement()` exposes the current `Mode`.
 The helper uses R-TEST-01's mode properties, clears stale remote URL/service-id settings for loopback, and leaves
-other modules' selections alone. The runner closes each context, including failed callbacks; no cached Spring test
-context or process-global mode is changed. Keep the test subclass outside the module's package (D-85). This helper
+other modules' selections alone. It loads module configuration through an initializer before refresh (D-272).
+The runner closes each context, including failed callbacks. Keep the test subclass outside the module's package
+(D-85). The helper leaves cached Spring test contexts and process-global modes alone. This helper
 requires JUnit Jupiter Params 6 and does not add a three-placement or external-provider runner (D-161).
 
 Implements INV-6, P-2, D-74, D-80, D-85, D-87, D-91, D-94 and D-101 through D-103, D-161.

@@ -23,6 +23,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology.ModuleConfig;
+import io.github.rey5137.topolith.spring.boot.internal.RunnerModuleConfiguration;
 import org.springframework.aot.AotDetector;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.DefaultPropertiesPropertySource;
@@ -32,6 +33,8 @@ import org.springframework.boot.env.PropertySourceInfo;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.origin.Origin;
 import org.springframework.boot.origin.OriginLookup;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
@@ -40,7 +43,7 @@ import org.springframework.core.io.UrlResource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /** Loads defaults from each active module's own classpath root (R-CONF-01). */
-final class ModuleConfiguration {
+final class ModuleConfiguration implements RunnerModuleConfiguration {
     private static final String DIRECTORY = "config/modules/";
     private static final List<String> EXTENSIONS = List.of(".properties", ".yml", ".yaml");
     private static final Set<String> RESERVED_PREFIXES = Set.of(
@@ -48,6 +51,14 @@ final class ModuleConfiguration {
     private static final String SELECTION = "topolithModuleConfigSelection";
 
     private ModuleConfiguration() {
+    }
+
+    @Override
+    public void initialize(ConfigurableApplicationContext context) {
+        ConfigurableEnvironment environment = context.getEnvironment();
+        if (selection(environment) == null) {
+            load(environment, context.getClassLoader(), Set.of(), null, NativeDetector.inNativeImage());
+        }
     }
 
     static void load(ConfigurableEnvironment environment, ClassLoader loader, Set<String> hostRoots, String mainRoot,
@@ -119,31 +130,42 @@ final class ModuleConfiguration {
         }
     }
 
-    static void checkModes(Environment environment, ModuleConfig recorded) {
+    static void checkModes(Environment environment, ClassLoader loader, Collection<ModuleDescriptor> modules,
+            ModuleConfig recorded) {
         Selection selection = selection(environment);
-        if (selection == null) {
-            return;
-        }
+        Binder binder = Binder.get(environment);
+        String standalone = TopologyResolver.standalone(environment);
         Set<String> shipsConfiguration = new TreeSet<>();
-        if (recorded == null) {
-            shipsConfiguration.addAll(selection.shipsConfiguration);
-        } else {
+        if (recorded != null) {
             recorded.presence().forEach((id, present) -> {
                 if (present) {
                     shipsConfiguration.add(id);
                 }
             });
+        } else if (selection != null) {
+            shipsConfiguration.addAll(selection.shipsConfiguration);
+        } else {
+            var resolver = new PathMatchingResourcePatternResolver(loader);
+            for (ModuleDescriptor module : modules) {
+                if (active(mode(binder, standalone, module.id()))
+                        && !candidates(resolver, module, modules, null).isEmpty()) {
+                    shipsConfiguration.add(module.id());
+                }
+            }
         }
-        Binder binder = Binder.get(environment);
-        String standalone = TopologyResolver.standalone(environment);
         List<Diagnostic> problems = new ArrayList<>();
         for (String id : shipsConfiguration) {
-            String selected = selection.modes.getOrDefault(id, "<absent>");
             String activated = mode(binder, standalone, id);
+            if (selection == null && !active(activated)) {
+                continue;
+            }
+            String selected = selection == null ? "<not selected>" : selection.modes.getOrDefault(id, "<absent>");
             if (!selected.equals(activated)) {
+                String advice = selection == null
+                        ? "Use SpringApplication or a Topolith runner helper to load module configuration."
+                        : "Set topolith.modules." + id + ".mode before module configuration selection.";
                 problems.add(new Diagnostic(TopolithCode.TL0095, "module '" + id + "' has mode '" + selected
-                        + "' at module configuration selection and '" + activated + "' at context refresh.",
-                        "Set topolith.modules." + id + ".mode before module configuration selection."));
+                        + "' at module configuration selection and '" + activated + "' at context refresh.", advice));
             }
         }
         if (!problems.isEmpty()) {

@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.test;
 
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.spring.boot.internal.RunnerModuleConfiguration;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -27,7 +28,8 @@ public abstract class TopolithPlacementTest {
     /** Names the one module whose placement varies; other modules keep the runner's explicit selections. */
     protected TopolithPlacementTest(String module) {
         if (module == null || module.isBlank()) {
-            throw new IllegalArgumentException("TopolithPlacementTest needs the id of the module whose placement varies");
+            throw new IllegalArgumentException(
+                    "TopolithPlacementTest needs the id of the module whose placement varies");
         }
         this.module = module;
     }
@@ -46,6 +48,7 @@ public abstract class TopolithPlacementTest {
                     + " @ParameterizedClass; add the test dependency org.junit.jupiter:junit-jupiter-params");
         }
         return runner.withPropertyValues(ModeProperties.of(module, placement.id(), null).entrySet().stream()
-                .map(entry -> entry.getKey() + "=" + entry.getValue()).toArray(String[]::new));
+                .map(entry -> entry.getKey() + "=" + entry.getValue()).toArray(String[]::new))
+                .withInitializer(RunnerModuleConfiguration::prepare);
     }
 }

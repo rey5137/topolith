@@ -1,5 +1,7 @@
 org.springframework.boot.EnvironmentPostProcessor=\
 io.github.rey5137.topolith.spring.boot.TopologyEnvironmentPostProcessor
+io.github.rey5137.topolith.spring.boot.internal.RunnerModuleConfiguration=\
+io.github.rey5137.topolith.spring.boot.ModuleConfiguration
 org.springframework.boot.autoconfigure.AutoConfigurationImportFilter=\
 io.github.rey5137.topolith.spring.boot.TopolithAutoConfigurationFilter
 org.springframework.boot.autoconfigure.AutoConfigurationImportListener=\

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.spring.boot.internal.RunnerModuleConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
@@ -94,7 +95,8 @@ public final class TopolithTestModes {
         public ApplicationContextRunner applyTo(ApplicationContextRunner runner) {
             requireModes();
             ApplicationContextRunner configured = runner.withPropertyValues(values.entrySet().stream()
-                    .map(e -> e.getKey() + "=" + e.getValue()).toArray(String[]::new));
+                    .map(e -> e.getKey() + "=" + e.getValue()).toArray(String[]::new))
+                    .withInitializer(RunnerModuleConfiguration::prepare);
             Set<String> ids = Set.copyOf(byValue);
             return ids.isEmpty() ? configured : configured.withInitializer(context -> ByValue.install(context, ids));
         }

@@ -778,11 +778,14 @@ selected from the recorded inventory on native startup (R-CONF-01).
 
 ### D-269 — Host root exemptions for TL0094
 
-TL0094 exempts the known code-source roots of `SpringApplication.getMainApplicationClass()` and class-valued primary
-sources annotated or meta-annotated with `@SpringBootConfiguration`, including during JVM AOT startup. A host can
-keep its Boot application configuration in these roots when it also declares a module. Boot tests can set the main
-class to the test class and supply the application's configuration as a primary source. If neither identifies a
-root, check all eligible module roots (R-CONF-01).
+TL0094 exempts the known code-source root of `SpringApplication.getMainApplicationClass()` and the roots of
+class-valued sources from `SpringApplication.getAllSources()`, including during JVM AOT startup. That set combines
+primary sources and sources supplied via `setSources`. A class source qualifies if its type hierarchy carries
+`@SpringBootConfiguration` directly or through a meta-annotation. A host can keep its Boot application
+configuration in these roots when it also declares a module. Boot tests can set the main class to the test class
+and supply the application's configuration as a source. `@SpringBootTest(classes = ModuleStandaloneApp.class)`
+exempts that module JAR's root. If none of these classes identifies a root, check all eligible module roots
+(R-CONF-01).
 
 ### D-270 — Module configuration roots and misplaced files
 
@@ -803,6 +806,17 @@ Owned `.yaml` files count towards TL0095 presence, the AOT candidate inventory a
 digests. A newly selected `.yaml` variant can trigger TL0063 on JVM AOT or native startup.
 
 Source: owner decision, 2026-12-08. R-CONF-01, AC-CONF-01, AC-CONF-07, AC-CONF-08, AC-CONF-11, R-AOT-02.
+
+### D-272 — Module configuration without environment preparation
+
+An `internal` or `loopback` module that ships a module configuration resource fails with TL0095 and selection mode
+`<not selected>` if no module configuration selection ran. Take resource presence from the recorded AOT snapshot
+when available and otherwise from the configuration candidates of the descriptors discovered for activation.
+`TopolithTestModes.applyTo(ApplicationContextRunner)` and
+`TopolithPlacementTest.withPlacement(WebApplicationContextRunner)` load module configuration through a context
+initializer that uses the internal Spring Boot bridge.
+
+Source: owner decision, 2026-12-08. R-CONF-01, AC-CONF-11, R-TEST-01, R-TEST-05.
 
 ### D-225 — Unreadable inputs
 

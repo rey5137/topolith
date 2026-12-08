@@ -333,9 +333,8 @@ variants for inactive profiles. Topology AOT processing registers native resourc
 (R-AOT-02). At AOT startup, a different selection or order fails with TL0063 naming the affected module and the
 recorded and runtime lists. This includes a runtime profile that selects a variant from the inventory that was
 inactive at build time.
-On JVM AOT hosts, file selection checks the live configuration roots of recorded modules. A misplaced-only
-resource fails with TL0096 before configuration drift is compared. During selection a `requires` cycle among
-active modules fails with TL0008.
+On JVM AOT hosts, file selection checks the live configuration roots of recorded modules. During selection a
+`requires` cycle among active modules fails with TL0008.
 
 A loaded module file may set only keys beginning with `<id>.`. The top-level prefixes `spring`, `server`,
 `management`, `logging`, `debug`, `trace` and `topolith` are reserved for host configuration regardless of module id.
@@ -361,19 +360,25 @@ with the activation mode only for modules that ship at least one `config/modules
 configuration root, whether a base file or any profile variant in `.properties`, `.yml` or `.yaml`. At AOT startup, use
 the snapshot's record of whether the module ships such a resource (R-AOT-02). A mode absent at file selection and
 supplied at activation counts as a mismatch. A mismatch fails startup with TL0095 naming the module and both modes,
-including an absent mode (D-266). TL0095 takes precedence over TL0063 on AOT startup (R-AOT-01). Modules without
-these resources use the mode resolved at context refresh, including late overrides.
+including an absent mode (D-266). Modules without these resources use the mode resolved at context refresh,
+including late overrides.
 
 If no module configuration selection has run, an `internal` or `loopback` module that ships such a resource fails
 with TL0095 and selection mode `<not selected>` (D-272). Use the recorded presence for AOT and the configuration
-candidates of the descriptors discovered at activation otherwise. Topolith's context runner helpers load module
-configuration before refresh (R-TEST-01, R-TEST-05).
+candidates of the descriptors discovered at activation otherwise. On an unprepared JVM without a snapshot, the
+same misplaced-file check applies in every mode. Topolith's context runner helpers load module configuration
+before refresh (R-TEST-01, R-TEST-05).
+
+Startup checks the applicable diagnostics in the order TL0006 → TL0096 → TL0095 → TL0063. Environment preparation
+checks discovered module ids before checking their configuration roots. At context refresh, descriptor identity
+validation (TL0006 and TL0017) precedes the fallback configuration checks and the mode consistency check (R-AOT-01).
 
 Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267 and D-269 through D-272.
 
 - AC-CONF-01 (M16.2): An `internal` or `loopback` module loads its `.properties`, `.yml` or `.yaml` defaults from
   its configuration root, including on a host without generated topology. An owned candidate wins and foreign
-  copies are ignored. A file found only in a foreign root, with no owned candidate, fails startup with TL0096.
+  copies are ignored. A file found only in a foreign root, with no owned candidate, fails startup with TL0096,
+  including in a bare runner with the module set to `internal`.
   An outer-root descriptor loads from the main class's `BOOT-INF/classes/` in an executable JAR or
   `WEB-INF/classes/` in an executable WAR. For each base or profile variant, `.properties` beats `.yml`, which
   beats `.yaml`. With no active profile, `sample-default.yml` loads by default, or `sample-x.yml` loads when
@@ -384,7 +389,7 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267 and D-269 thro
   late mode override without TL0095 (D-267).
 - AC-CONF-02 (M16.2): A `none` or `external` module contributes no base or profile property source or value,
   even if its configuration root contains the module files. A file found only outside that root fails with
-  TL0096 before any module source loads. This startup check applies in every mode.
+  TL0096 before any module source loads. This startup check applies in every mode, including `none` in a bare runner.
 - AC-CONF-03 (M16.2): In the prepared environment, host application and profile files, environment variables,
   system properties and generated topology precede every module source. A host value or environment override wins
   over the module value, which wins over `SpringApplication` defaults.
@@ -427,7 +432,8 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266, D-267 and D-269 thro
   a module without configuration resources starts with the late mode in each case.
   A module whose only file is an owned, inactive `.yaml` variant also fails with TL0095 on `none` to `internal`.
   In a bare `ApplicationContextRunner` or `AnnotationConfigApplicationContext`, an active module that ships a
-  configuration resource fails with TL0095 and selection mode `<not selected>`. The bare runner starts the same
-  module in `none` without adding its property sources. `TopolithTestModes.applyTo(ApplicationContextRunner)` and
+  configuration resource fails with TL0095 and selection mode `<not selected>`. With active `ab` and `a-b` and an
+  owned `ab.yml`, the bare runner fails with TL0006 naming both ids. The bare runner starts a valid module in `none`
+  without adding its property sources. `TopolithTestModes.applyTo(ApplicationContextRunner)` and
   `TopolithPlacementTest.withPlacement(WebApplicationContextRunner)` load the module's configuration in active modes.
   A module with a foreign-only base file fails with TL0096 before the initializer can apply a late mode.

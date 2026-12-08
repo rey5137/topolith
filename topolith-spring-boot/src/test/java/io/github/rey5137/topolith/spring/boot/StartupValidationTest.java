@@ -65,6 +65,18 @@ class StartupValidationTest {
     }
 
     @Test
+    void ac_desc_08_ac_conf_11_colliding_active_ids_fail_before_unprepared_configuration() throws Exception {
+        Fixtures.module(root, "ab", "fixture.first", List.of());
+        Fixtures.module(root, "a-b", "fixture.second", List.of());
+        Fixtures.resource(root, "config/modules/ab.yml", "ab: {key: value}");
+        run(context -> {
+            String description = failure(context, TopolithCode.TL0006).diagnostics().get(0).description();
+            assertTrue(description.contains("'ab'"), description);
+            assertTrue(description.contains("'a-b'"), description);
+        }, "topolith.modules.ab.mode=internal", "topolith.modules.a-b.mode=internal");
+    }
+
+    @Test
     void ac_ext_11_settings_of_an_unknown_module_fail_with_tl0003() throws Exception {
         descriptor("modules", "alpha", module("alpha", "", ""));
         for (String key : List.of("expose.enabled=true", "expose.path=x")) {

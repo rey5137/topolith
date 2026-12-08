@@ -16,6 +16,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import io.github.rey5137.topolith.core.internal.Identity;
+
 /**
  * The module descriptors with their {@code requires} and {@code optional} edges. A required edge to a module with
  * no descriptor is allowed: unmet requirements are a query ({@link #unmetRequirements}), and cycles are checked over
@@ -35,10 +37,7 @@ public final class ModuleGraph {
      * failing cycle).
      */
     public static ModuleGraph of(Collection<ModuleDescriptor> descriptors) {
-        List<Diagnostic> duplicates = Identity.duplicateModules(descriptors);
-        if (!duplicates.isEmpty()) {
-            throw new TopolithException(duplicates);
-        }
+        Identity.validateModules(descriptors);
         Map<String, ModuleDescriptor> byId = new TreeMap<>();
         descriptors.forEach(descriptor -> byId.put(descriptor.id(), descriptor));
         ModuleGraph graph = new ModuleGraph(Collections.unmodifiableMap(byId));

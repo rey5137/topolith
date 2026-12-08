@@ -92,8 +92,8 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
                 // A generated JVM host looks the recorded ids up by name instead of enumerating descriptor
                 // directories. Every recorded id keeps its selection mode, even when its descriptor is now missing.
                 List<String> recorded = NativeModuleConfiguration.read(loader).modules();
-                recorded.forEach(id -> modes.put(id, mode(binder, standalone, id)));
                 modules = DescriptorDiscovery.runtime(loader, Set.copyOf(recorded)).modules();
+                recorded.forEach(id -> modes.put(id, mode(binder, standalone, id)));
             } else {
                 modules = ModuleGraph.of(DescriptorDiscovery.discover(loader).modules()).modules();
             }
@@ -102,11 +102,8 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
             for (ModuleDescriptor module : modules) {
                 String id = module.id();
                 modes.put(id, mode(binder, standalone, id));
-                if (!candidates(resolver, module, modules, mainRoot).isEmpty()) {
-                    shipsConfiguration.add(id);
-                }
             }
-            checkMisplacedConfiguration(resolver, modules, shipsConfiguration, mainRoot);
+            shipsConfiguration.addAll(checkConfiguration(resolver, modules, mainRoot));
             for (ModuleDescriptor module : inHostOrder(modules, modes)) {
                 String root = root(module, mainRoot);
                 loadModule(module.id(), profiles, longerIds(module.id(), root, modules, mainRoot),
@@ -146,12 +143,7 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
             shipsConfiguration.addAll(selection.shipsConfiguration);
         } else {
             var resolver = new PathMatchingResourcePatternResolver(loader);
-            for (ModuleDescriptor module : modules) {
-                if (active(mode(binder, standalone, module.id()))
-                        && !candidates(resolver, module, modules, null).isEmpty()) {
-                    shipsConfiguration.add(module.id());
-                }
-            }
+            shipsConfiguration.addAll(checkConfiguration(resolver, modules, null));
         }
         List<Diagnostic> problems = new ArrayList<>();
         for (String id : shipsConfiguration) {
@@ -237,6 +229,18 @@ final class ModuleConfiguration implements RunnerModuleConfiguration {
             throw new IllegalStateException("Cannot inventory module configuration for '" + id + "' in " + root, e);
         }
         return List.copyOf(paths);
+    }
+
+    private static Set<String> checkConfiguration(PathMatchingResourcePatternResolver resolver,
+            Collection<ModuleDescriptor> modules, String mainRoot) {
+        Set<String> shipsConfiguration = new TreeSet<>();
+        for (ModuleDescriptor module : modules) {
+            if (!candidates(resolver, module, modules, mainRoot).isEmpty()) {
+                shipsConfiguration.add(module.id());
+            }
+        }
+        checkMisplacedConfiguration(resolver, modules, shipsConfiguration, mainRoot);
+        return shipsConfiguration;
     }
 
     private static void checkMisplacedConfiguration(PathMatchingResourcePatternResolver resolver,

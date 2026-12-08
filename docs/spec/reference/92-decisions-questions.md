@@ -1643,7 +1643,8 @@ only through its API descriptor is TL0002. `topolith.standalone=<id>` defaults o
 its module descriptor (TL0002). Topology is resolved once, in the order parse (TL0013), identity (TL0006, TL0017), graph
 (TL0008), modes (TL0001, TL0016, TL0002, TL0025), requirements (TL0004), providers (TL0005, TL0022), endpoints
 (TL0003, checked by the host after `Topology.resolve`), and cached as the `topolithTopology` bean. TL0004
-checks internal modules against `internal` plus `external` modules (D-21).
+checks internal modules against `internal` plus `external` modules (D-21). At context refresh, descriptor identity
+validation (TL0006 and TL0017) also precedes the module configuration checks in R-CONF-01.
 
 Rejected: inferring the standalone service from the classpath or the artifact name, binding straight to an enum, and
 ignoring unknown ids. Known limit: an environment variable drops the hyphens of a map key, so a hyphenated module id

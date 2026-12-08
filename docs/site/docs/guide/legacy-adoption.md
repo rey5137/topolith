@@ -48,22 +48,25 @@ package io.github.rey5137.topolith.samples.payment;
 import io.github.rey5137.topolith.annotation.TopolithModule;
 ```
 
-## 3. Move the root `application.yml` defaults into `@ConfigurationProperties(prefix="<id>")` or `config/<id>.yml`
+## 3. Move `application.yml` defaults to `config/modules/<id>.yml`
 
-- **What to change:** Remove `application.yml` / `application.properties` from the root of `<id>-module` so resources at
-  the classpath root do not shadow each other in a bundle. Move module defaults into
-  `@ConfigurationProperties(prefix="<id>")`, or into `config/<id>.yml` imported by the module (while keeping the
-  standalone `<id>-service` runner's configuration under `classpath:/config/<id>-service/application.yml`).
-- **How to check:** Verify `<id>-module` has no root `application.*` resource, and that when `<id>` is `none` or
-  `external` its `@ConfigurationProperties` bean is absent (`TL0007` fails startup if a host scan registers a
-  non-internal module's configuration properties).
+- **What to change.** Put module defaults in `config/modules/<id>.yml` or `config/modules/<id>.properties` in
+  the same classpath root as the module descriptor. Use `config/modules/<id>-<profile>.yml` or `.properties`
+  for profile variants. Topolith loads defaults only in `internal` and `loopback` modes. Host and runner
+  configuration override module defaults. Bind module settings with `@ConfigurationProperties(prefix="<id>")`.
+  Keep the standalone `<id>-service` runner's configuration under `classpath:/config/<id>-service/application.yml`.
+- **How to check.** TL0093 names any loaded key outside `<id>.` or under a reserved prefix such as `spring` or
+  `server`. Move those keys to the runner's or host's configuration. TL0094 flags root `application.*`, root
+  `application-<profile>.*`, and `config/application*` files in the descriptor root, including files for inactive
+  profiles, in every mode. In `none` and `external` modes, verify that the module's `@ConfigurationProperties` bean is
+  absent. TL0007 catches a host scan that registers it.
 
 <!-- snippet: samples/payment/payment-module/src/main/java/io/github/rey5137/topolith/samples/payment/PaymentProperties.java#payment-properties -->
 ```java
-/** The payment module's own defaults; a module JAR carries no root {@code application.yml}. */
+/** Binds payment settings, including defaults from {@code config/modules/payment.yml}. */
 @ConfigurationProperties(prefix = "payment")
 public class PaymentProperties {
-    private BigDecimal maxAmount = new BigDecimal("1000");
+    private BigDecimal maxAmount;
 
     public BigDecimal getMaxAmount() {
         return maxAmount;

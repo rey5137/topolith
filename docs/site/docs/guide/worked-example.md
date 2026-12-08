@@ -159,15 +159,15 @@ public ChargeResult charge(ChargeRequest request) {
 The controller constructor receives an `ApplicationEventPublisher`; the successful charge publishes
 `PaymentCharged` inside its transaction. User records a receipt asynchronously after commit; see [events](../events.md).
 
-The module ships its own defaults in code, because a module JAR carries no root `application.yml`. A host overrides
-them with ordinary properties, for example `payment.max-amount: 500`:
+The module ships `payment.max-amount: 1000` in `config/modules/payment.yml`. A host can override that default
+with `payment.max-amount: 500` in its own configuration.
 
 <!-- snippet: samples/payment/payment-module/src/main/java/io/github/rey5137/topolith/samples/payment/PaymentProperties.java#payment-properties -->
 ```java
-/** The payment module's own defaults; a module JAR carries no root {@code application.yml}. */
+/** Binds payment settings, including defaults from {@code config/modules/payment.yml}. */
 @ConfigurationProperties(prefix = "payment")
 public class PaymentProperties {
-    private BigDecimal maxAmount = new BigDecimal("1000");
+    private BigDecimal maxAmount;
 
     public BigDecimal getMaxAmount() {
         return maxAmount;

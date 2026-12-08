@@ -143,6 +143,49 @@ public class ModuleConfigurationAotTest {
     }
 
     @Test
+    void ac_conf_09_jvm_aot_validates_the_runtime_contents_of_a_recorded_resource() throws IOException {
+        new Run(List.of(), List.of()).change(root -> Fixtures.resource(root, MODULES + "sample.properties",
+                "server.port=8123")).run((hints, context) -> {
+                    var failure = topolith(context.getStartupFailure());
+                    assertEquals(TopolithCode.TL0093, failure.code());
+                    assertTrue(failure.getMessage().contains("'" + MODULES + "sample.properties'"));
+                    assertTrue(failure.getMessage().contains("'server.port'"));
+                });
+    }
+
+    @Test
+    void ac_conf_09_native_selection_validates_an_inventory_variant_when_it_is_loaded() throws IOException {
+        new Run(List.of(), List.of("invalid")).nativeImage(true)
+                .beforeBuild(root -> Fixtures.resource(root, MODULES + "sample-invalid.yml", "server: {port: 8123}"))
+                .run((hints, context) -> {
+                    var failure = topolith(context.getStartupFailure());
+                    assertEquals(TopolithCode.TL0093, failure.code());
+                    assertTrue(failure.getMessage().contains("'" + MODULES + "sample-invalid.yml'"));
+                    assertTrue(failure.getMessage().contains("'server.port'"));
+                });
+    }
+
+    @Test
+    void ac_conf_10_jvm_aot_rechecks_recorded_descriptor_roots_and_names_the_first_owner() throws IOException {
+        String path = "config/application-dev.yml";
+        new Run(List.of(), List.of()).change(root -> Fixtures.resource(root, path, "sample: {key: invalid}"))
+                .run((hints, context) -> {
+                    var failure = topolith(context.getStartupFailure());
+                    assertEquals(TopolithCode.TL0094, failure.code());
+                    assertTrue(failure.getMessage().contains(path), failure.getMessage());
+                    assertTrue(failure.getMessage().contains("'" + MODULES + "other.yml'"), failure.getMessage());
+                });
+    }
+
+    @Test
+    void ac_conf_10_jvm_aot_exempts_the_main_class_root() throws IOException {
+        new Run(List.of(), List.of()).sharedHostRoot()
+                .change(root -> Fixtures.resource(root, "application.yml", "sample: {key: host}"))
+                .run((hints, context) -> assertNull(context.getStartupFailure(),
+                        () -> "" + context.getStartupFailure()));
+    }
+
+    @Test
     void ac_conf_11_jvm_aot_late_mode_fails_with_tl0095_before_tl0063() throws IOException {
         lateMode(false);
     }
@@ -196,8 +239,9 @@ public class ModuleConfigurationAotTest {
                 .filter(name -> name.startsWith("topolith module config ")).toList();
     }
 
-    private static SpringApplication application(ClassLoader loader) {
+    private static SpringApplication application(ClassLoader loader, Class<?> main) {
         var application = new SpringApplication(new DefaultResourceLoader(loader), TopologyAotTest.Host.class);
+        application.setMainApplicationClass(main);
         application.setWebApplicationType(WebApplicationType.NONE);
         application.setBannerMode(Banner.Mode.OFF);
         return application;
@@ -221,6 +265,8 @@ public class ModuleConfigurationAotTest {
         private String mode = "internal";
         private String late;
         private boolean nativeImage;
+        private boolean sharedHostRoot;
+        private RootChange beforeBuild = root -> { };
         private RootChange change = root -> { };
 
         Run(List<String> buildProfiles, List<String> runtimeProfiles) {
@@ -243,6 +289,16 @@ public class ModuleConfigurationAotTest {
             return this;
         }
 
+        Run sharedHostRoot() {
+            sharedHostRoot = true;
+            return this;
+        }
+
+        Run beforeBuild(RootChange value) {
+            beforeBuild = value;
+            return this;
+        }
+
         Run change(RootChange value) {
             change = value;
             return this;
@@ -250,6 +306,7 @@ public class ModuleConfigurationAotTest {
 
         void run(Check check) throws IOException {
             Path root = Fixtures.dir(temp, "module");
+            Class<?> main = sharedHostRoot ? ModuleConfigurationTest.hostMainClass(root) : null;
             for (String id : List.of("sample", "plain", "plain-extra", "other")) {
                 String packageName = Fixtures.BASE + ".configured." + id.replace('-', '_');
                 Fixtures.module(root, id, packageName, List.of());
@@ -261,6 +318,7 @@ public class ModuleConfigurationAotTest {
             Fixtures.resource(root, MODULES + "sample-b.yml", "sample:\n  key: b\n");
             Fixtures.resource(root, MODULES + "other.yml", "other:\n  key: other\n");
             Fixtures.resource(root, MODULES + "plain-extra.yml", "plain-extra:\n  key: extra\n");
+            beforeBuild.apply(root);
             Map<String, Object> properties = Map.of("spring.cloud.refresh.enabled", "false",
                     "spring.liquibase.enabled", "false", SAMPLE, mode, "topolith.modules.plain.mode", "internal",
                     "topolith.modules.other.mode", "none", "topolith.modules.plain-extra.mode", "none");
@@ -270,7 +328,7 @@ public class ModuleConfigurationAotTest {
                 build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
                 build.getEnvironment().setActiveProfiles(buildProfiles.toArray(String[]::new));
                 new TopologyEnvironmentPostProcessor().postProcessEnvironment(build.getEnvironment(),
-                        application(loader));
+                        application(loader, main));
                 build.register(TopologyAotTest.Host.class);
                 var generation = new TestGenerationContext(ModuleConfigurationAotTest.class);
                 String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
@@ -293,10 +351,10 @@ public class ModuleConfigurationAotTest {
                                         new HashMap<>(properties)));
                                 environment.setActiveProfiles(runtimeProfiles.toArray(String[]::new));
                                 if (nativeImage) {
-                                    ModuleConfiguration.load(environment, guarded, true);
+                                    ModuleConfiguration.load(environment, guarded, Set.of(), true);
                                 } else {
                                     Fixtures.asGeneratedHost(() -> new TopologyEnvironmentPostProcessor()
-                                            .postProcessEnvironment(environment, application(guarded)));
+                                            .postProcessEnvironment(environment, application(guarded, main)));
                                 }
                                 if (late != null) {
                                     environment.getPropertySources().addFirst(new MapPropertySource("late",

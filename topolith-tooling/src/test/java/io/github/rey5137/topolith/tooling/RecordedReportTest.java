@@ -432,7 +432,7 @@ class RecordedReportTest {
                 .replace("\"method\":\"call\"", "\"method\":\"accept\"");
         String second = row("order", "payment", 5, 1, "[]");
         Files.writeString(calls.resolve("Test.jsonl"), first + second);
-        var report = ExtractionReport.analyze(List.of(host), "order",
+        var report = ExtractionReport.analyze(List.of(host, Path.of("src/test/resources/cost-config")), "order",
                 ExtractionReport.Options.defaults().withRecordedCalls(calls));
         var volume = report.findings().stream().filter(f -> f.kind() == ExtractionReport.Kind.MEASURED_CALL_VOLUME)
                 .toList();

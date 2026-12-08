@@ -65,8 +65,10 @@ class ExtractionReportTest {
     void ac_rep_01_reads_directory_and_jar_inputs_without_initializing_classes() throws Exception {
         Path directory = directory();
         Path jar = jar(directory);
+        Path config = Path.of("src/test/resources/report-config");
         for (Path entry : List.of(directory, jar)) {
-            ClassPathModel model = ClassPathModel.read(List.of(entry));
+            var classpath = List.of(entry, config);
+            ClassPathModel model = ClassPathModel.read(classpath);
             assertEquals("payment", model.modules().getFirst().id());
             assertEquals("example.payment", model.modules().getFirst().packageName());
             assertEquals("user", model.apis().getFirst().id());
@@ -84,13 +86,12 @@ class ExtractionReportTest {
             assertTrue(model.migrations().stream().anyMatch(m -> m.text().contains("create table payment")));
             assertEquals("example/payment/Payment", model.classes().getFirst().name());
             assertTrue(model.resources().stream().anyMatch(r -> r.path().equals("config/application.properties")));
-            ExtractionReport report = ExtractionReport.analyze(List.of(entry), "payment",
-                    ExtractionReport.Options.defaults());
+            ExtractionReport report = ExtractionReport.analyze(classpath, "payment", ExtractionReport.Options.defaults());
             assertEquals("payment", report.moduleId());
             assertEquals(1, report.reportVersion());
             assertEquals(new ExtractionReport.InputsSummary(1, 1, 1, 4, 1, 0, List.of()), report.inputs());
             assertTrue(report.findings().isEmpty());
-            assertEquals(report, ExtractionReport.analyze(List.of(entry), "payment", new ExtractionReport.Options()));
+            assertEquals(report, ExtractionReport.analyze(classpath, "payment", new ExtractionReport.Options()));
         }
         assertTrue(ExtractionReport.class.isAnnotationPresent(Incubating.class));
         Files.delete(jar);

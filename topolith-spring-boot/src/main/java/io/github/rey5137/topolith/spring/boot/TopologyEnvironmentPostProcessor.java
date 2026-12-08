@@ -6,7 +6,9 @@ import java.net.URL;
 import java.security.CodeSource;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Mode;
@@ -14,6 +16,7 @@ import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
@@ -29,6 +32,7 @@ import org.springframework.boot.origin.PropertySourceOrigin;
 import org.springframework.boot.origin.TextResourceOrigin;
 import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
+import org.springframework.core.annotation.MergedAnnotations;
 import org.springframework.core.convert.ConversionException;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -48,7 +52,8 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         MutablePropertySources sources = environment.getPropertySources();
-        URL resource = ownedResource(application, NativeDetector.inNativeImage());
+        boolean nativeImage = NativeDetector.inNativeImage();
+        URL resource = ownedResource(application, nativeImage);
         PropertySource<?> existing = sources.get(SOURCE_NAME);
         GeneratedSource generated = null;
         if (resource != null) {
@@ -64,7 +69,8 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
         checkPackaged(environment);
         if (!bootstrapEnvironment(environment)) {
-            ModuleConfiguration.load(environment, application.getClassLoader());
+            Set<String> hostRoots = nativeImage ? Set.of() : hostRoots(application);
+            ModuleConfiguration.load(environment, application.getClassLoader(), hostRoots, nativeImage);
         }
     }
 
@@ -75,8 +81,7 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
                 return null;
             }
             Class<?> main = application.getMainApplicationClass();
-            CodeSource codeSource = main == null ? null : main.getProtectionDomain().getCodeSource();
-            URL location = codeSource == null ? null : codeSource.getLocation();
+            URL location = codeSourceLocation(main);
             if (resources.size() == 1) {
                 URL resource = resources.getFirst();
                 String protocol = resource.getProtocol();
@@ -97,14 +102,39 @@ final class TopologyEnvironmentPostProcessor implements EnvironmentPostProcessor
         }
     }
 
-    private static boolean belongsTo(URL resource, URL location) {
+    private static URL codeSourceLocation(Class<?> main) {
+        CodeSource codeSource = main == null ? null : main.getProtectionDomain().getCodeSource();
+        return codeSource == null ? null : codeSource.getLocation();
+    }
+
+    private static Set<String> hostRoots(SpringApplication application) {
+        Set<String> roots = new HashSet<>();
+        roots.add(classpathRoot(codeSourceLocation(application.getMainApplicationClass())));
+        // SpringBootContextLoader sets the main class to the test class and keeps the application as a source.
+        for (Object source : application.getAllSources()) {
+            if (source instanceof Class<?> type
+                    && MergedAnnotations.from(type, MergedAnnotations.SearchStrategy.TYPE_HIERARCHY)
+                            .isPresent(SpringBootConfiguration.class)) {
+                roots.add(classpathRoot(codeSourceLocation(type)));
+            }
+        }
+        roots.remove(null);
+        return roots;
+    }
+
+    private static String classpathRoot(URL location) {
         if (location == null) {
-            return false;
+            return null;
         }
         String root = location.toExternalForm();
         // Boot's nested classpath URLs already point at a directory or jar root.
-        if (!root.endsWith("/")) {
-            root = "jar:" + root + "!/";
+        return root.endsWith("/") ? root : "jar:" + root + "!/";
+    }
+
+    private static boolean belongsTo(URL resource, URL location) {
+        String root = classpathRoot(location);
+        if (root == null) {
+            return false;
         }
         String origin = resource.toExternalForm();
         if (origin.equals(root + RESOURCE)) {

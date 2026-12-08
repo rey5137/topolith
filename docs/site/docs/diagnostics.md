@@ -160,3 +160,11 @@ foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspe
 | `TL0090` | Packaged property conflicts with topology | failure | Remove the duplicate or match the generated value. |
 | `TL0091` | Foreign or duplicate generated topology | failure | Keep one host copy. Remove dependency copies. |
 | `TL0092` | Invalid Kubernetes name, label or shared port | failure | Fix the name or label, or align shared ports. |
+
+## Module configuration
+
+| Code | Meaning | Severity | Likely fix |
+| --- | --- | --- | --- |
+| `TL0093` | Disallowed key in a module configuration file | failure | Move the key to runner or host config. |
+| `TL0094` | Boot application config in a module root | failure | Move module defaults to `config/modules/<id>.yml`. |
+| `TL0095` | Mode changed after module config selection | failure | Set the mode before file selection. |

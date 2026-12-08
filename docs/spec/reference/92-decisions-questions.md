@@ -767,6 +767,23 @@ profile variant there. Selection, loading, the AOT inventory and its resource hi
 module's files never reach a shorter-id module (INV-2) or count as that module's resources for TL0095 (R-CONF-01).
 No new TL code.
 
+### D-268 — Configuration checks at AOT startup
+
+JVM AOT startup rechecks TL0094 only in the current class-path roots of modules recorded at build time (D-186).
+Unrecorded modules are outside the AOT topology and are not checked. Native images check descriptor roots during
+AOT processing, when the original classpath is available.
+Native resource URLs omit the original descriptor roots. TL0094 names the smallest module id when a root has
+multiple owners. TL0093 validates each loaded resource during AOT processing and startup, including resources
+selected from the recorded inventory on native startup (R-CONF-01).
+
+### D-269 — Host root exemptions for TL0094
+
+TL0094 exempts the known code-source roots of `SpringApplication.getMainApplicationClass()` and class-valued primary
+sources annotated or meta-annotated with `@SpringBootConfiguration`, including during JVM AOT startup. A host can
+keep its Boot application configuration in these roots when it also declares a module. Boot tests can set the main
+class to the test class and supply the application's configuration as a primary source. If neither identifies a
+root, check all eligible module roots (R-CONF-01).
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

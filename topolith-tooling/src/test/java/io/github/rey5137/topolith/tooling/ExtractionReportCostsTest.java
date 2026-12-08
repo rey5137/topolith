@@ -44,7 +44,9 @@ class ExtractionReportCostsTest {
     private ExtractionReport fixture(List<String> infrastructure, Map<String, String> resources, boolean review)
             throws IOException {
         Path output = temp.resolve("host");
+        Path config = temp.resolve("config");
         copy(Path.of("src/test/resources/cost-fixture"), output);
+        copy(Path.of("src/test/resources/cost-config"), config);
         copy(Path.of("target/test-classes/fixture/reportcosts"), output.resolve("fixture/reportcosts"));
         if (!review) {
             try (var paths = Files.walk(output.resolve("fixture/reportcosts/order/review"))) {
@@ -133,9 +135,10 @@ class ExtractionReportCostsTest {
             Files.write(path, writer.toByteArray());
         }
         for (var entry : resources.entrySet()) {
-            Files.writeString(output.resolve(entry.getKey()), entry.getValue());
+            Path root = entry.getKey().startsWith("application.") ? config : output;
+            Files.writeString(root.resolve(entry.getKey()), entry.getValue());
         }
-        return ExtractionReport.analyze(List.of(output), "order", ExtractionReport.Options.defaults());
+        return ExtractionReport.analyze(List.of(output, config), "order", ExtractionReport.Options.defaults());
     }
 
     private static AnnotationNode strings(String type, String key, String value) {
@@ -464,8 +467,9 @@ class ExtractionReportCostsTest {
         assertTrue(routes.stream().anyMatch(finding -> finding.message().contains("/manage/order/orders/admin")));
         assertTrue(routes.stream().anyMatch(finding -> finding.message().contains("/api/order/orders/list")));
         // The host chooses a profile at runtime; the static report must not silently pick one prefix.
-        Files.writeString(temp.resolve("host/application-local.properties"), "topolith.audiences.public.path=/other\n");
-        ExtractionReport conflict = ExtractionReport.analyze(List.of(temp.resolve("host")), "order",
+        Path config = temp.resolve("config");
+        Files.writeString(config.resolve("application-local.properties"), "topolith.audiences.public.path=/other\n");
+        ExtractionReport conflict = ExtractionReport.analyze(List.of(temp.resolve("host"), config), "order",
                 ExtractionReport.Options.defaults());
         Finding unresolved = kind(conflict, Kind.AUDIENCE_ROUTE).stream()
                 .filter(finding -> source(finding).endsWith("#list")).findFirst().orElseThrow();

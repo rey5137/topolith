@@ -776,6 +776,10 @@ Native resource URLs omit the original descriptor roots. TL0094 names the smalle
 multiple owners. TL0093 validates each loaded resource during AOT processing and startup, including resources
 selected from the recorded inventory on native startup (R-CONF-01).
 
+The AOT inventory manifest lives at `META-INF/native-image/io.github.rey5137/topolith/aot-module-configuration`
+so the environment post-processor finds it even on Spring Boot's test AOT classpath. The Maven test AOT goal
+copies only generated resources under `META-INF/native-image/**` to that classpath (R-AOT-02).
+
 ### D-269 — Host root exemptions for TL0094
 
 TL0094 exempts the known code-source root of `SpringApplication.getMainApplicationClass()` and the roots of

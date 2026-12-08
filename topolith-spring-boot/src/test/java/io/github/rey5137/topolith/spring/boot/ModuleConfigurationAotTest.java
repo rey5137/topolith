@@ -28,9 +28,11 @@ import org.springframework.aot.test.generate.TestGenerationContext;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.test.context.SpringBootContextLoader;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.aot.ApplicationContextAotGenerator;
 import org.springframework.context.support.GenericApplicationContext;
@@ -40,8 +42,10 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.test.tools.CompileWithForkedClassLoader;
 import org.springframework.core.test.tools.TestCompiler;
+import org.springframework.test.context.MergedContextConfiguration;
 import org.springframework.util.ClassUtils;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -61,6 +65,62 @@ public class ModuleConfigurationAotTest {
     @Test
     void ac_conf_07_jvm_records_presence_inventory_and_hints_and_starts_in_the_recorded_order() throws IOException {
         recordsAndStarts(false);
+    }
+
+    @Test
+    void ac_conf_11_spring_test_aot_runtime_selects_module_configuration_from_copied_resources() throws IOException {
+        Path module = Fixtures.dir(temp, "module");
+        String packageName = Fixtures.BASE + ".configured.sample";
+        Fixtures.module(module, "sample", packageName, List.of());
+        ModuleDeclarationsAotTest.declaration(module, packageName, "sample", Set.of());
+        Fixtures.resource(module, MODULES + "sample.yml", "sample: {key: from-module}");
+        Path testClasses = Fixtures.dir(temp, "test-classes");
+        Map<String, Object> properties = Map.of(SAMPLE, "internal", "spring.cloud.refresh.enabled", "false");
+
+        URL[] classpath = {testClasses.toUri().toURL(), module.toUri().toURL()};
+        try (var loader = new URLClassLoader(classpath, Fixtures.class.getClassLoader());
+                var build = new AnnotationConfigApplicationContext()) {
+            build.setClassLoader(loader);
+            build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
+            new TopologyEnvironmentPostProcessor().postProcessEnvironment(build.getEnvironment(),
+                    application(loader, null));
+            build.register(TopologyAotTest.Host.class);
+            var generation = new TestGenerationContext(ModuleConfigurationAotTest.class);
+            String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
+                    .canonicalName();
+            generation.writeGeneratedContent();
+            var resources = generation.getGeneratedFiles().getGeneratedFiles(GeneratedFiles.Kind.RESOURCE);
+            for (String name : resources.keySet()) {
+                if (name.startsWith("META-INF/native-image/")) {
+                    copyGeneratedResource(generation, name, testClasses);
+                }
+            }
+
+            var runtimeLoader = new NoScanLoader(loader);
+            var contextLoader = new SpringBootContextLoader() {
+                @Override
+                protected SpringApplication getSpringApplication() {
+                    return application(runtimeLoader, null);
+                }
+            };
+            var merged = new MergedContextConfiguration(ModuleConfigurationAotTest.class, new String[0],
+                    new Class<?>[] {TopologyAotTest.Host.class}, Set.of(), new String[0], List.of(),
+                    new String[] {SAMPLE + "=internal", "spring.cloud.refresh.enabled=false"}, Set.of(),
+                    contextLoader, null, null);
+            TestCompiler.forSystem().with(generation).compile(compiled -> Fixtures.asGeneratedHost(() -> {
+                ApplicationContextInitializer<GenericApplicationContext> generated =
+                        compiled.getInstance(ApplicationContextInitializer.class, initializer);
+                var context = assertDoesNotThrow(() -> contextLoader.loadContextForAotRuntime(merged,
+                        runtime -> generated.initialize((GenericApplicationContext) runtime)));
+                try (var runtime = (ConfigurableApplicationContext) context) {
+                    assertEquals("from-module", runtime.getEnvironment().getProperty("sample.key"));
+                    assertEquals(Map.of("sample", paths("sample.yml")),
+                            ModuleConfiguration.selected(runtime.getEnvironment()));
+                }
+            }));
+            assertTrue(Files.isRegularFile(testClasses.resolve(
+                    "META-INF/native-image/io.github.rey5137/topolith/aot-module-configuration")));
+        }
     }
 
     @Test
@@ -341,6 +401,28 @@ public class ModuleConfigurationAotTest {
     }
 
     @Test
+    void ac_conf_08_extra_recorded_module_in_resource_order_fails_with_tl0063() throws IOException {
+        new Run(List.of(), List.of()).beforeRefresh(runtime -> {
+            var factory = runtime.getDefaultListableBeanFactory();
+            String name = RecordedTopology.BEAN_NAME;
+            var recorded = (RecordedTopology) factory.getSingleton(name);
+            var config = recorded.moduleConfig();
+            var malformed = new RecordedTopology.ModuleConfig(config.presence(), config.candidates(),
+                    List.of("sample", "extra"), config.selected());
+            factory.destroySingleton(name);
+            factory.registerSingleton(name, new RecordedTopology(recorded.modes(), recorded.exposed(),
+                    recorded.audiences(), recorded.serviceIds(), recorded.audiencePaths(), recorded.gateways(),
+                    recorded.httpInterfaces(), malformed));
+        }).run((hints, context) -> {
+            var failure = topolith(context.getStartupFailure());
+            assertEquals(TopolithCode.TL0063, failure.code());
+            assertTrue(failure.getMessage().contains("module 'extra': module configuration resource order"),
+                    failure.getMessage());
+            assertTrue(failure.getMessage().contains("<absent>"), failure.getMessage());
+        });
+    }
+
+    @Test
     void ac_desc_08_ac_conf_11_native_refresh_rejects_duplicate_recorded_descriptors_before_late_mode()
             throws IOException {
         String descriptor = DescriptorDiscovery.MODULES + "sample.properties";
@@ -413,6 +495,16 @@ public class ModuleConfigurationAotTest {
     private static List<String> moduleSources(ConfigurableEnvironment environment) {
         return environment.getPropertySources().stream().map(PropertySource::getName)
                 .filter(name -> name.startsWith("topolith module config ")).toList();
+    }
+
+    private static void copyGeneratedResource(TestGenerationContext generation, String name, Path classpath)
+            throws IOException {
+        Path file = classpath.resolve(name);
+        Files.createDirectories(file.getParent());
+        try (var in = generation.getGeneratedFiles().getGeneratedFile(GeneratedFiles.Kind.RESOURCE, name)
+                .getInputStream()) {
+            Files.copy(in, file);
+        }
     }
 
     private static SpringApplication application(ClassLoader loader, Class<?> main) {
@@ -563,14 +655,10 @@ public class ModuleConfigurationAotTest {
                         .canonicalName();
                 generation.writeGeneratedContent();
                 change.apply(root);
-                Path manifest = Fixtures.dir(temp, "manifest").resolve(NativeModuleConfiguration.MANIFEST);
-                Files.createDirectories(manifest.getParent());
-                try (var in = generation.getGeneratedFiles().getGeneratedFile(GeneratedFiles.Kind.RESOURCE,
-                        NativeModuleConfiguration.MANIFEST).getInputStream()) {
-                    Files.copy(in, manifest);
-                }
+                Path manifestClasspath = Fixtures.dir(temp, "manifest");
+                copyGeneratedResource(generation, NativeModuleConfiguration.MANIFEST, manifestClasspath);
                 var runtimeClasspath = new ArrayList<>(Arrays.asList(classpath));
-                runtimeClasspath.add(manifest.getParent().getParent().getParent().toUri().toURL());
+                runtimeClasspath.add(manifestClasspath.toUri().toURL());
                 if (runtimeJar != null) {
                     runtimeClasspath.add(runtimeJar.toUri().toURL());
                 }

@@ -116,6 +116,11 @@ For build-time `internal` and `loopback` modules, the processor records the full
 native resource hints for those candidates through `TopologyRuntimeHints`. This includes inactive profile variants,
 so a newly selected variant can trigger drift at runtime (AC-CONF-08). The native inventory records a digest of each
 candidate from the module's configuration root, including `.yaml` from an executable JAR's classes root (D-271).
+The processor writes the inventory manifest to
+`META-INF/native-image/io.github.rey5137/topolith/aot-module-configuration`. The environment post-processor reads
+it before context refresh on JVM AOT and native startup. Spring Boot's Maven test AOT goal copies only generated
+resources under `META-INF/native-image/**` onto the test classpath, so the manifest lives there for Spring AOT tests
+as well (D-268).
 
 A contract provider bean from a factory declared to return an interface gets no pre-generated boundary proxy
 (D-187): its concrete class is unknown at build time. A native image cannot generate that class proxy at runtime, so

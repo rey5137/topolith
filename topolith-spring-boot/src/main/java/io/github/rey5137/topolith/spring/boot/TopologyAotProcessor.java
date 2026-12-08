@@ -18,6 +18,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedDescriptors;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedEntityClasses;
 import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology.ModuleConfig;
 
 import org.springframework.aot.generate.ValueCodeGenerator;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotContribution;
@@ -26,6 +27,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.util.ClassUtils;
 
 /** Records the resolved topology rather than runtime endpoint settings (R-AOT-01). */
@@ -65,11 +67,21 @@ final class TopologyAotProcessor implements BeanFactoryInitializationAotProcesso
         return (generation, code) -> {
             TopologyRuntimeHints.register(generation.getRuntimeHints(), factory.getBeanClassLoader(), resolution,
                     found, factory);
+            ModuleConfig config = recorded.moduleConfig();
+            if (!config.presence().isEmpty()) {
+                generation.getGeneratedFiles().addResourceFile(NativeModuleConfiguration.MANIFEST,
+                        new ByteArrayResource(NativeModuleConfiguration.write(factory.getBeanClassLoader(),
+                                found.modules(), recorded)));
+                TopologyRuntimeHints.moduleConfiguration(generation.getRuntimeHints(), config);
+            }
             ValueCodeGenerator values = ValueCodeGenerator.withDefaults();
             var initializer = code.getMethods().add("registerRecordedTopology", method -> method
                     .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                     .addParameter(DefaultListableBeanFactory.class, "beanFactory")
-                    .addStatement("$T topology = new $T($L, $L, $L, $L, $L, $L, $L)", RecordedTopology.class,
+                    .addStatement("$T config = new $T($L, $L, $L, $L)", ModuleConfig.class, ModuleConfig.class,
+                            values.generateCode(config.presence()), values.generateCode(config.candidates()),
+                            values.generateCode(config.selectedModules()), values.generateCode(config.selected()))
+                    .addStatement("$T topology = new $T($L, $L, $L, $L, $L, $L, $L, config)", RecordedTopology.class,
                             RecordedTopology.class, values.generateCode(recorded.modes()),
                             values.generateCode(recorded.exposed()), values.generateCode(recorded.audiences()),
                             values.generateCode(recorded.serviceIds()), values.generateCode(recorded.audiencePaths()),

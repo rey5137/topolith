@@ -1,0 +1,328 @@
+package io.github.rey5137.topolith.spring.boot;
+
+import java.io.IOException;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.spring.boot.internal.RecordedTopology;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.aot.generate.GeneratedFiles;
+import org.springframework.aot.hint.RuntimeHints;
+import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
+import org.springframework.aot.test.generate.TestGenerationContext;
+import org.springframework.boot.Banner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.aot.ApplicationContextAotGenerator;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.core.test.tools.CompileWithForkedClassLoader;
+import org.springframework.core.test.tools.TestCompiler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Module configuration under AOT: recorded presence and inventory, hints and drift (R-AOT-01, R-AOT-02). */
+@CompileWithForkedClassLoader
+public class ModuleConfigurationAotTest {
+    private static final String MODULES = "config/modules/";
+    private static final String SAMPLE = "topolith.modules.sample.mode";
+
+    @TempDir
+    Path temp;
+
+    // The forked class loader intercepts @Test methods only, so each host kind gets its own method.
+    @Test
+    void ac_conf_07_jvm_records_presence_inventory_and_hints_and_starts_in_the_recorded_order() throws IOException {
+        recordsAndStarts(false);
+    }
+
+    @Test
+    void ac_conf_07_native_selection_from_the_recorded_inventory_starts_in_the_recorded_order() throws IOException {
+        recordsAndStarts(true);
+    }
+
+    private void recordsAndStarts(boolean nativeImage) throws IOException {
+        // Profile 'extra' would select plain-extra.yml as a variant of plain, but the longer id owns it (D-267).
+        new Run(List.of("extra", "a"), List.of("extra", "a")).nativeImage(nativeImage).run((hints, context) -> {
+            assertNull(context.getStartupFailure(), () -> "" + context.getStartupFailure());
+            var config = context.getBean(RecordedTopology.class).moduleConfig();
+            assertEquals(Map.of("other", true, "plain", false, "plain-extra", true, "sample", true),
+                    config.presence());
+            assertEquals(Map.of("plain", List.of(), "sample", paths("sample-a.yml", "sample-b.yml",
+                    "sample.properties", "sample.yml")), config.candidates());
+            assertEquals(List.of("sample"), config.selectedModules());
+            assertEquals(Map.of("sample", paths("sample-a.yml", "sample.properties", "sample.yml")),
+                    config.selected());
+            assertEquals(List.of(source("sample-a.yml"), source("sample.properties"), source("sample.yml")),
+                    moduleSources(context.getEnvironment()));
+            assertEquals("a", context.getEnvironment().getProperty("sample.key"));
+            assertEquals("base", context.getEnvironment().getProperty("sample.base"));
+            // A none module records presence only: no inventory, hint or value (INV-2).
+            assertNull(context.getEnvironment().getProperty("other.key"));
+            assertNull(context.getEnvironment().getProperty("plain-extra.key"));
+            for (String path : paths("sample-a.yml", "sample-b.yml", "sample.properties", "sample.yml")) {
+                assertTrue(RuntimeHintsPredicates.resource().forResource(path).test(hints), path);
+            }
+            assertTrue(RuntimeHintsPredicates.resource().forResource(NativeModuleConfiguration.MANIFEST)
+                    .test(hints));
+            assertFalse(RuntimeHintsPredicates.resource().forResource(MODULES + "other.yml").test(hints));
+            assertFalse(RuntimeHintsPredicates.resource().forResource(MODULES + "plain-extra.yml").test(hints));
+        });
+    }
+
+    @Test
+    void ac_conf_11_jvm_aot_missing_descriptor_fails_with_tl0063_not_tl0095() throws IOException {
+        // The module's JAR is gone at runtime, but its mode is still set: drift, not a late mode change.
+        new Run(List.of("a"), List.of("a")).change(root -> Files.delete(root.resolve(DescriptorDiscovery.MODULES
+                + "sample.properties"))).run((hints, context) -> {
+                    TopolithException failure = topolith(context.getStartupFailure());
+                    assertFalse(failure.diagnostics().isEmpty());
+                    assertTrue(failure.diagnostics().stream().allMatch(d -> d.code() == TopolithCode.TL0063),
+                            failure.getMessage());
+                    assertTrue(failure.getMessage().contains("module 'sample'"), failure.getMessage());
+                });
+    }
+
+    @Test
+    void ac_conf_08_reversed_profiles_fail_with_tl0063_naming_the_module_and_both_lists() throws IOException {
+        new Run(List.of("a", "b"), List.of("b", "a")).run((hints, context) -> drift(context,
+                paths("sample-b.yml", "sample-a.yml", "sample.properties", "sample.yml"),
+                paths("sample-a.yml", "sample-b.yml", "sample.properties", "sample.yml")));
+    }
+
+    @Test
+    void ac_conf_08_jvm_runtime_profile_selecting_an_inventory_variant_fails_with_tl0063() throws IOException {
+        selectsInventoryVariant(false);
+    }
+
+    @Test
+    void ac_conf_08_native_runtime_profile_selecting_an_inventory_variant_fails_with_tl0063() throws IOException {
+        selectsInventoryVariant(true);
+    }
+
+    private void selectsInventoryVariant(boolean nativeImage) throws IOException {
+        new Run(List.of("a"), List.of("a", "b")).nativeImage(nativeImage).run((hints, context) -> drift(context,
+                paths("sample-a.yml", "sample.properties", "sample.yml"),
+                paths("sample-b.yml", "sample-a.yml", "sample.properties", "sample.yml")));
+    }
+
+    @Test
+    void ac_conf_08_removed_resource_fails_with_tl0063() throws IOException {
+        new Run(List.of("a"), List.of("a")).change(root -> Files.delete(root.resolve(MODULES + "sample.properties")))
+                .run((hints, context) -> drift(context, paths("sample-a.yml", "sample.properties", "sample.yml"),
+                        paths("sample-a.yml", "sample.yml")));
+    }
+
+    @Test
+    void ac_conf_08_added_resource_fails_with_tl0063() throws IOException {
+        new Run(List.of("a"), List.of("a")).change(root -> Fixtures.resource(root, MODULES + "sample-a.properties",
+                "sample.added=yes")).run((hints, context) -> drift(context,
+                paths("sample-a.yml", "sample.properties", "sample.yml"),
+                paths("sample-a.properties", "sample-a.yml", "sample.properties", "sample.yml")));
+    }
+
+    @Test
+    void ac_conf_11_jvm_aot_late_mode_fails_with_tl0095_before_tl0063() throws IOException {
+        lateMode(false);
+    }
+
+    @Test
+    void ac_conf_11_native_late_mode_fails_with_tl0095_before_tl0063() throws IOException {
+        lateMode(true);
+    }
+
+    private void lateMode(boolean nativeImage) throws IOException {
+        new Run(List.of(), List.of("a")).mode("none").nativeImage(nativeImage).late("internal")
+                .run((hints, context) -> {
+                    TopolithException failure = topolith(context.getStartupFailure());
+                    assertEquals(List.of(TopolithCode.TL0095), failure.diagnostics().stream().map(d -> d.code())
+                            .toList(), failure.getMessage());
+                    assertTrue(failure.getMessage().contains("module 'sample' has mode 'none' at module "
+                            + "configuration selection and 'internal' at context refresh"), failure.getMessage());
+                });
+    }
+
+    private static void drift(AssertableApplicationContext context, List<String> recorded, List<String> runtime) {
+        TopolithException failure = topolith(context.getStartupFailure());
+        assertEquals(List.of(TopolithCode.TL0063), failure.diagnostics().stream().map(d -> d.code()).toList(),
+                failure.getMessage());
+        assertTrue(failure.getMessage().contains("module 'sample': module configuration resources recorded '"
+                + recorded + "', runtime '" + runtime + "'"), failure.getMessage());
+    }
+
+    private static TopolithException topolith(Throwable failure) {
+        while (failure != null && !(failure instanceof TopolithException)) {
+            failure = failure.getCause();
+        }
+        assertNotNull(failure);
+        return (TopolithException) failure;
+    }
+
+    private static List<String> paths(String... files) {
+        List<String> paths = new ArrayList<>();
+        for (String file : files) {
+            paths.add(MODULES + file);
+        }
+        return paths;
+    }
+
+    private static String source(String file) {
+        return "topolith module config 'sample' [" + MODULES + file + "]";
+    }
+
+    private static List<String> moduleSources(ConfigurableEnvironment environment) {
+        return environment.getPropertySources().stream().map(PropertySource::getName)
+                .filter(name -> name.startsWith("topolith module config ")).toList();
+    }
+
+    private static SpringApplication application(ClassLoader loader) {
+        var application = new SpringApplication(new DefaultResourceLoader(loader), TopologyAotTest.Host.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        application.setBannerMode(Banner.Mode.OFF);
+        return application;
+    }
+
+    private interface RootChange {
+        void apply(Path root) throws IOException;
+    }
+
+    private interface Check {
+        void accept(RuntimeHints hints, AssertableApplicationContext context);
+    }
+
+    /**
+     * Builds an AOT host over modules {@code sample} (files), {@code plain} (no files) and {@code other} ({@code none},
+     * files), then starts the generated host. A native run selects files from the generated inventory alone.
+     */
+    private final class Run {
+        private final List<String> buildProfiles;
+        private final List<String> runtimeProfiles;
+        private String mode = "internal";
+        private String late;
+        private boolean nativeImage;
+        private RootChange change = root -> { };
+
+        Run(List<String> buildProfiles, List<String> runtimeProfiles) {
+            this.buildProfiles = buildProfiles;
+            this.runtimeProfiles = runtimeProfiles;
+        }
+
+        Run mode(String value) {
+            mode = value;
+            return this;
+        }
+
+        Run late(String value) {
+            late = value;
+            return this;
+        }
+
+        Run nativeImage(boolean value) {
+            nativeImage = value;
+            return this;
+        }
+
+        Run change(RootChange value) {
+            change = value;
+            return this;
+        }
+
+        void run(Check check) throws IOException {
+            Path root = Fixtures.dir(temp, "module");
+            for (String id : List.of("sample", "plain", "plain-extra", "other")) {
+                String packageName = Fixtures.BASE + ".configured." + id.replace('-', '_');
+                Fixtures.module(root, id, packageName, List.of());
+                ModuleDeclarationsAotTest.declaration(root, packageName, id, Set.of());
+            }
+            Fixtures.resource(root, MODULES + "sample.yml", "sample:\n  key: base\n  base: base\n");
+            Fixtures.resource(root, MODULES + "sample.properties", "sample.property=value\n");
+            Fixtures.resource(root, MODULES + "sample-a.yml", "sample:\n  key: a\n");
+            Fixtures.resource(root, MODULES + "sample-b.yml", "sample:\n  key: b\n");
+            Fixtures.resource(root, MODULES + "other.yml", "other:\n  key: other\n");
+            Fixtures.resource(root, MODULES + "plain-extra.yml", "plain-extra:\n  key: extra\n");
+            Map<String, Object> properties = Map.of("spring.cloud.refresh.enabled", "false",
+                    "spring.liquibase.enabled", "false", SAMPLE, mode, "topolith.modules.plain.mode", "internal",
+                    "topolith.modules.other.mode", "none", "topolith.modules.plain-extra.mode", "none");
+            try (var loader = new Fixtures.RecordingLoader(root);
+                    var build = new AnnotationConfigApplicationContext()) {
+                build.setClassLoader(loader);
+                build.getEnvironment().getPropertySources().addFirst(new MapPropertySource("build", properties));
+                build.getEnvironment().setActiveProfiles(buildProfiles.toArray(String[]::new));
+                new TopologyEnvironmentPostProcessor().postProcessEnvironment(build.getEnvironment(),
+                        application(loader));
+                build.register(TopologyAotTest.Host.class);
+                var generation = new TestGenerationContext(ModuleConfigurationAotTest.class);
+                String initializer = new ApplicationContextAotGenerator().processAheadOfTime(build, generation)
+                        .canonicalName();
+                generation.writeGeneratedContent();
+                change.apply(root);
+                Path manifest = Fixtures.dir(temp, "manifest").resolve(NativeModuleConfiguration.MANIFEST);
+                Files.createDirectories(manifest.getParent());
+                try (var in = generation.getGeneratedFiles().getGeneratedFile(GeneratedFiles.Kind.RESOURCE,
+                        NativeModuleConfiguration.MANIFEST).getInputStream()) {
+                    Files.copy(in, manifest);
+                }
+                try (var runtimeLoader = new Fixtures.RecordingLoader(loader.getParent(), root,
+                        manifest.getParent().getParent().getParent())) {
+                    ClassLoader guarded = new NoScanLoader(runtimeLoader);
+                    TestCompiler.forSystem().with(generation).compile(compiled -> new ApplicationContextRunner(
+                            GenericApplicationContext::new).withClassLoader(guarded).withInitializer(runtime -> {
+                                ConfigurableEnvironment environment = runtime.getEnvironment();
+                                environment.getPropertySources().addFirst(new MapPropertySource("runtime",
+                                        new HashMap<>(properties)));
+                                environment.setActiveProfiles(runtimeProfiles.toArray(String[]::new));
+                                if (nativeImage) {
+                                    ModuleConfiguration.load(environment, guarded, true);
+                                } else {
+                                    Fixtures.asGeneratedHost(() -> new TopologyEnvironmentPostProcessor()
+                                            .postProcessEnvironment(environment, application(guarded)));
+                                }
+                                if (late != null) {
+                                    environment.getPropertySources().addFirst(new MapPropertySource("late",
+                                            Map.of(SAMPLE, late)));
+                                }
+                                ApplicationContextInitializer<GenericApplicationContext> generated =
+                                        compiled.getInstance(ApplicationContextInitializer.class, initializer);
+                                generated.initialize((GenericApplicationContext) runtime);
+                            }).run(context -> check.accept(generation.getRuntimeHints(), context)));
+                }
+            }
+        }
+    }
+
+    /** Generated hosts look recorded descriptors up by name; enumerating their directories fails the test. */
+    private static final class NoScanLoader extends ClassLoader {
+        NoScanLoader(ClassLoader parent) {
+            super(parent);
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws IOException {
+            if (name.equals(DescriptorDiscovery.MODULES) || name.equals(DescriptorDiscovery.APIS)) {
+                throw new AssertionError("AOT runtime scanned descriptor resources: " + name);
+            }
+            return super.getResources(name);
+        }
+    }
+}

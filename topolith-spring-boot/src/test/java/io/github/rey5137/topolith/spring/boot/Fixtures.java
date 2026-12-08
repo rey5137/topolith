@@ -14,6 +14,8 @@ import java.util.List;
 
 import io.github.rey5137.topolith.core.Descriptors;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import org.springframework.aot.AotDetector;
+import org.springframework.core.SpringProperties;
 
 /** Builds fixture classpath roots: directories holding descriptors and imports files, read through one loader. */
 final class Fixtures {
@@ -120,5 +122,15 @@ final class Fixtures {
 
     static Path dir(Path parent, String name) throws IOException {
         return Files.createDirectories(parent.resolve(name));
+    }
+
+    /** Runs {@code action} as a generated JVM host does, with {@code spring.aot.enabled} set. */
+    static void asGeneratedHost(Runnable action) {
+        SpringProperties.setFlag(AotDetector.AOT_ENABLED);
+        try {
+            action.run();
+        } finally {
+            SpringProperties.setProperty(AotDetector.AOT_ENABLED, null);
+        }
     }
 }

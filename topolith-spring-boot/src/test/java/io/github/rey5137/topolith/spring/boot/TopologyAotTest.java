@@ -853,7 +853,7 @@ public class TopologyAotTest {
                                 runtime.getEnvironment().getPropertySources()
                                         .addFirst(new MapPropertySource("runtime", values));
                                 if (fromFile) {
-                                    loadTopology(runtime);
+                                    Fixtures.asGeneratedHost(() -> loadTopology(runtime));
                                 }
                                 ApplicationContextInitializer<GenericApplicationContext> generated =
                                         compiled.getInstance(ApplicationContextInitializer.class, initializer);

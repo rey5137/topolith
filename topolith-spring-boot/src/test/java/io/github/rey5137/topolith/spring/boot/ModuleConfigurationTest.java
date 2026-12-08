@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
+import java.lang.annotation.Annotation;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -21,9 +22,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.asm.ClassWriter;
+import org.springframework.asm.Opcodes;
+import org.springframework.asm.Type;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.env.DefaultPropertiesPropertySource;
 import org.springframework.boot.loader.net.protocol.Handlers;
 import org.springframework.boot.loader.net.protocol.jar.JarUrl;
@@ -131,12 +138,13 @@ class ModuleConfigurationTest {
     void ac_conf_02_inactive_modules_contribute_no_sources_or_values(String mode) throws IOException {
         module(root, "sample");
         Fixtures.resource(root, MODULES + "sample.yml", "sample: {base: wrong}");
-        Fixtures.resource(root, MODULES + "sample-a.properties", "sample.profile=wrong");
+        Fixtures.resource(root, MODULES + "sample-a.properties", "sample.profile=wrong\nforeign.key=wrong");
         try (var loader = new Fixtures.RecordingLoader(root)) {
             var environment = prepared(loader, Map.of(MODE, mode), "a");
             assertEquals(List.of(), moduleSources(environment));
             assertNull(environment.getProperty("sample.base"));
             assertNull(environment.getProperty("sample.profile"));
+            assertNull(environment.getProperty("foreign.key"));
         }
     }
 
@@ -258,6 +266,221 @@ class ModuleConfigurationTest {
         }
     }
 
+    @Test
+    void ac_conf_09_rejects_a_yaml_key_outside_the_module_prefix() throws IOException {
+        String path = MODULES + "sample.yml";
+        module(root, "sample");
+        Fixtures.resource(root, path, "sample-other: {value: wrong}");
+        assertInvalidKey("sample", "internal", path, "sample-other.value");
+    }
+
+    @Test
+    void ac_conf_09_rejects_a_properties_key_outside_the_module_prefix_in_loopback() throws IOException {
+        String path = MODULES + "sample.properties";
+        module(root, "sample");
+        Fixtures.resource(root, path, "sample.value=right\nforeign.value=wrong");
+        assertInvalidKey("sample", "loopback", path, "foreign.value");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"spring", "server", "management", "logging", "debug", "trace", "topolith"})
+    void ac_conf_09_rejects_reserved_prefix_even_when_it_matches_the_module_id(String id) throws IOException {
+        String path = MODULES + id + ".yml";
+        module(root, id);
+        Fixtures.resource(root, path, id + ": {port: 8080}");
+        assertInvalidKey(id, "internal", path, id + ".port");
+    }
+
+    @Test
+    void ac_conf_09_rejects_on_profile_in_a_yaml_document_for_an_inactive_profile() throws IOException {
+        String path = MODULES + "sample.yml";
+        module(root, "sample");
+        Fixtures.resource(root, path, """
+                sample: {value: first}
+                ---
+                spring.config.activate.on-profile: inactive
+                sample: {value: second}
+                """);
+        assertInvalidKey("sample", "internal", path, "spring.config.activate.on-profile");
+    }
+
+    private void assertInvalidKey(String id, String mode, String path, String key) throws IOException {
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            configurationStartup(loader, "topolith.modules." + id + ".mode=" + mode).run(context -> {
+                var error = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+                assertEquals(TopolithCode.TL0093, error.code());
+                assertTrue(error.getMessage().contains("'" + path + "'"), error.getMessage());
+                assertTrue(error.getMessage().contains("'" + key + "'"), error.getMessage());
+                assertTrue(error.getMessage().contains("runner's or host's configuration"), error.getMessage());
+            });
+        }
+    }
+
+    private static ApplicationContextRunner configurationStartup(ClassLoader loader, String... properties) {
+        return configurationStartup(loader, application(loader), properties);
+    }
+
+    private static ApplicationContextRunner configurationStartup(ClassLoader loader, SpringApplication application,
+            String... properties) {
+        return new ApplicationContextRunner().withClassLoader(loader).withPropertyValues(properties)
+                .withInitializer(context -> new TopologyEnvironmentPostProcessor()
+                        .postProcessEnvironment(context.getEnvironment(), application));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application.yml", "application-dev.properties", "config/application.yml",
+            "config/application-dev.yml", "config/application-custom"})
+    void ac_conf_10_rejects_boot_application_config_in_every_mode(String path) throws IOException {
+        module(root, "sample");
+        Fixtures.resource(root, path, "sample.value=wrong");
+        try (var loader = new Fixtures.RecordingLoader(root)) {
+            for (String mode : List.of("internal", "loopback", "external", "none")) {
+                assertBootConfigRejected(loader, mode, path);
+            }
+        }
+    }
+
+    @Test
+    void ac_conf_10_rejects_boot_application_config_in_a_nested_jar_without_config_directory_entries()
+            throws IOException {
+        String path = "config/application-dev.yml";
+        Path app = root.resolve("app.jar");
+        try (var out = new ZipOutputStream(Files.newOutputStream(app))) {
+            DescriptorDiscoveryTest.stored(out, "BOOT-INF/lib/sample.jar", DescriptorDiscoveryTest.jar(true, Map.of(
+                    DescriptorDiscovery.MODULES + "sample.properties", DescriptorDiscoveryTest.module("sample",
+                            Fixtures.BASE + ".sample", Fixtures.BASE + ".sample.api"),
+                    path, bytes("sample: {value: wrong}"))));
+        }
+        Handlers.register();
+        URL[] urls = {JarUrl.create(app.toFile(), "BOOT-INF/lib/sample.jar")};
+        try (var loader = new URLClassLoader(urls)) {
+            assertBootConfigRejected(loader, "none", "sample.jar!/" + path);
+        }
+    }
+
+    @Test
+    void ac_conf_10_allows_boot_config_in_the_main_class_root_only() throws IOException {
+        Path host = Fixtures.dir(root, "host");
+        Path dependency = Fixtures.dir(root, "dependency");
+        module(host, "host-module");
+        module(dependency, "sample");
+        String path = "application.yml";
+        Fixtures.resource(host, path, "host-module: {value: host}");
+        try (var loader = new Fixtures.RecordingLoader(host, dependency)) {
+            var application = application(loader);
+            application.setMainApplicationClass(hostMainClass(host));
+            var startup = configurationStartup(loader, application, MODE + "=none",
+                    "topolith.modules.host-module.mode=none");
+            startup.run(context -> assertNull(context.getStartupFailure(), () -> "" + context.getStartupFailure()));
+
+            Fixtures.resource(dependency, path, "sample: {value: dependency}");
+            startup.run(context -> {
+                var failure = assertInstanceOf(TopolithException.class, context.getStartupFailure());
+                assertEquals(TopolithCode.TL0094, failure.code());
+                assertTrue(failure.getMessage().contains("/dependency/" + path), failure.getMessage());
+                assertTrue(failure.getMessage().contains("'" + MODULES + "sample.yml'"), failure.getMessage());
+            });
+        }
+    }
+
+    @Test
+    void ac_conf_10_allows_boot_application_config_outside_descriptor_roots() throws IOException {
+        Path host = Fixtures.dir(root, "host");
+        Path module = Fixtures.dir(root, "module");
+        module(module, "sample");
+        Fixtures.resource(host, "application.yml", "sample: {value: host}");
+        Fixtures.resource(host, "config/application-dev.yml", "sample: {value: host-dev}");
+        Fixtures.resource(module, "config/sample-service/application.yml", "sample: {value: runner}");
+        Fixtures.resource(module, "bonfig/application.yml", "sample: {value: unrelated}");
+        Fixtures.resource(module, "application-notes", "unrelated");
+        try (var loader = new Fixtures.RecordingLoader(host, module)) {
+            configurationStartup(loader, MODE + "=none").run(context -> assertNull(context.getStartupFailure()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"directory", "test", "inherited-test", "archive"})
+    void ac_conf_10_boot_host_configuration_works_with_different_startup_layouts(String layout) throws Exception {
+        Path classes = Fixtures.dir(root, "classes");
+        module(classes, "sample");
+        Fixtures.resource(classes, "application.yml", "sample: {value: host}");
+        Fixtures.resource(classes, MODULES + "sample.yml", "sample: {module-value: loaded}");
+        String sourceName = writeBootConfiguration(classes, layout.equals("inherited-test"));
+        URL url = layout.equals("archive") ? archiveClasses(classes) : classes.toUri().toURL();
+        try (var loader = new URLClassLoader(new URL[] {url}, getClass().getClassLoader())) {
+            Class<?> source = loader.loadClass(sourceName);
+            var application = application(loader, source);
+            application.setMainApplicationClass(layout.endsWith("test") ? getClass() : source);
+            application.setDefaultProperties(Map.of(EnableAutoConfiguration.ENABLED_OVERRIDE_PROPERTY, false));
+            try (var context = application.run("--spring.config.location=classpath:/application.yml", "--" + MODE
+                    + "=internal")) {
+                assertEquals("host", context.getEnvironment().getProperty("sample.value"));
+                assertEquals("loaded", context.getEnvironment().getProperty("sample.module-value"));
+            }
+        }
+    }
+
+    private static String writeBootConfiguration(Path root, boolean inherited) throws IOException {
+        String name = "fixture/configuration/BootHost";
+        if (inherited) {
+            String base = "fixture/base/BaseBootHost";
+            writeBootClass(root, base, "java/lang/Object", SpringBootApplication.class);
+            writeBootClass(root, name, base, null);
+        } else {
+            writeBootClass(root, name, "java/lang/Object", SpringBootConfiguration.class);
+        }
+        return name.replace('/', '.');
+    }
+
+    private static void writeBootClass(Path root, String name, String parent,
+            Class<? extends Annotation> annotationType) throws IOException {
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, parent, null);
+        if (annotationType != null) {
+            var annotation = writer.visitAnnotation(Type.getDescriptor(annotationType), true);
+            annotation.visit("proxyBeanMethods", false);
+            annotation.visitEnd();
+        }
+        var constructor = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(Opcodes.INVOKESPECIAL, parent, "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(1, 1);
+        constructor.visitEnd();
+        writer.visitEnd();
+        Path file = root.resolve(name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
+    }
+
+    private URL archiveClasses(Path classes) throws IOException {
+        String prefix = "BOOT-INF/classes/";
+        Path archive = root.resolve("host.jar");
+        try (var out = new JarOutputStream(Files.newOutputStream(archive)); var files = Files.walk(classes)) {
+            for (Path file : files.toList()) {
+                String path = prefix + classes.relativize(file).toString().replace('\\', '/');
+                boolean directory = Files.isDirectory(file);
+                out.putNextEntry(new JarEntry(directory && !path.endsWith("/") ? path + "/" : path));
+                if (!directory) {
+                    Files.copy(file, out);
+                }
+                out.closeEntry();
+            }
+        }
+        Handlers.register();
+        return JarUrl.create(archive.toFile(), prefix);
+    }
+
+    private static void assertBootConfigRejected(ClassLoader loader, String mode, String resource) {
+        configurationStartup(loader, MODE + "=" + mode).run(context -> {
+            var error = assertInstanceOf(TopolithException.class, context.getStartupFailure(), mode);
+            assertEquals(TopolithCode.TL0094, error.code(), mode);
+            assertTrue(error.getMessage().contains(resource), error.getMessage());
+            assertTrue(error.getMessage().contains("'" + MODULES + "sample.yml'"), error.getMessage());
+        });
+    }
+
     @ParameterizedTest
     @CsvSource({"internal,none", "none,internal", "<absent>,internal"})
     void ac_conf_11_late_mode_for_module_with_only_an_inactive_variant_fails_with_tl0095(String early, String late)
@@ -364,13 +587,34 @@ class ModuleConfigurationTest {
     }
 
     private static SpringApplication application(ClassLoader loader) {
-        var application = new SpringApplication(new DefaultResourceLoader(loader), Host.class);
+        return application(loader, Host.class);
+    }
+
+    private static SpringApplication application(ClassLoader loader, Class<?> source) {
+        var application = new SpringApplication(new DefaultResourceLoader(loader), source);
         application.setWebApplicationType(WebApplicationType.NONE);
         application.setBannerMode(Banner.Mode.OFF);
         application.setLogStartupInfo(false);
         application.setRegisterShutdownHook(false);
         return application;
     }
+
+    static Class<?> hostMainClass(Path root) throws IOException {
+        String name = Main.class.getName();
+        String resource = name.replace('.', '/') + ".class";
+        Path file = root.resolve(resource);
+        Files.createDirectories(file.getParent());
+        try (var bytes = Main.class.getResourceAsStream("/" + resource)) {
+            Files.copy(bytes, file);
+        }
+        try (var loader = new Fixtures.RecordingLoader(ClassLoader.getPlatformClassLoader(), root)) {
+            return loader.loadClass(name);
+        } catch (ClassNotFoundException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static class Main { }
 
     @Configuration(proxyBeanMethods = false)
     static class Host {

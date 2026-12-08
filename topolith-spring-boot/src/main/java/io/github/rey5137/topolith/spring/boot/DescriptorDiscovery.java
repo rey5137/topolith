@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -132,7 +133,34 @@ final class DescriptorDiscovery {
         return owners;
     }
 
-    private static Map<String, List<String>> idsByRoot(List<ModuleDescriptor> modules) {
+    static void checkApplicationConfiguration(PathMatchingResourcePatternResolver resolver,
+            Collection<ModuleDescriptor> modules, Set<String> hostRoots) {
+        for (var entry : new TreeMap<>(idsByRoot(modules)).entrySet()) {
+            String root = entry.getKey();
+            if (hostRoots.contains(root)) {
+                continue;
+            }
+            try {
+                // Start at the descriptor root even when the JAR has no config/ directory entry.
+                for (String pattern : List.of("application.*", "application-*.*", "?onfig/application*")) {
+                    for (Resource resource : resolver.getResources(root + pattern)) {
+                        String url = resource.getURL().toExternalForm();
+                        if ((url.startsWith(root + "application") || url.startsWith(root + "config/application"))
+                                && resource.isReadable()) {
+                            String id = Collections.min(entry.getValue());
+                            throw new TopolithException(new Diagnostic(TopolithCode.TL0094,
+                                    "Module '" + id + "' ships Boot application configuration at " + url + ".",
+                                    "Move the module defaults to 'config/modules/" + id + ".yml'."));
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("Cannot check for Boot application configuration in " + root, e);
+            }
+        }
+    }
+
+    private static Map<String, List<String>> idsByRoot(Collection<ModuleDescriptor> modules) {
         Map<String, List<String>> idsByRoot = new HashMap<>();
         for (ModuleDescriptor module : modules) {
             idsByRoot.computeIfAbsent(root(module.source(), MODULES), key -> new ArrayList<>()).add(module.id());

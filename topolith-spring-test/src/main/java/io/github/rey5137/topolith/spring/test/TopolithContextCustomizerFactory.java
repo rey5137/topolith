@@ -49,8 +49,6 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
 
     @Override
     public ContextCustomizer createContextCustomizer(Class<?> testClass, List<ContextConfigurationAttributes> config) {
-        var modes = new TreeMap<String, Mode>();
-        collectModes(testClass, modes, new HashSet<>());
         var byValue = new ArrayList<TopolithByValue>();
         collectByValue(testClass, byValue, new HashSet<>());
         Set<String> ids = Set.of();
@@ -61,7 +59,13 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
             if (byValue.stream().anyMatch(annotation -> annotation.value().length == 0)) { ids.clear(); }
             ids = Set.copyOf(ids);
         }
-        return new Customizer(Map.copyOf(modes), ids);
+        return new Customizer(declaredModes(testClass), ids);
+    }
+
+    static Map<String, Mode> declaredModes(Class<?> testClass) {
+        var modes = new TreeMap<String, Mode>();
+        collectModes(testClass, modes, new HashSet<>());
+        return Map.copyOf(modes);
     }
 
     private static void collectByValue(Class<?> type, List<TopolithByValue> found, Set<Class<?>> visited) {

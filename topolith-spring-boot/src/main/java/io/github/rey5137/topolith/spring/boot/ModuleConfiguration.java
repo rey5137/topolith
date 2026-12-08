@@ -32,7 +32,6 @@ import org.springframework.boot.env.PropertySourceInfo;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.origin.Origin;
 import org.springframework.boot.origin.OriginLookup;
-import org.springframework.core.NativeDetector;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
@@ -44,16 +43,15 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 final class ModuleConfiguration {
     private static final String DIRECTORY = "config/modules/";
     private static final List<String> EXTENSIONS = List.of(".properties", ".yml");
+    private static final Set<String> RESERVED_PREFIXES = Set.of(
+            "spring", "server", "management", "logging", "debug", "trace", "topolith");
     private static final String SELECTION = "topolithModuleConfigSelection";
 
     private ModuleConfiguration() {
     }
 
-    static void load(ConfigurableEnvironment environment, ClassLoader loader) {
-        load(environment, loader, NativeDetector.inNativeImage());
-    }
-
-    static void load(ConfigurableEnvironment environment, ClassLoader loader, boolean nativeImage) {
+    static void load(ConfigurableEnvironment environment, ClassLoader loader, Set<String> hostRoots,
+            boolean nativeImage) {
         var sources = environment.getPropertySources();
         sources.stream().filter(ModuleSource.class::isInstance).map(PropertySource::getName).toList()
                 .forEach(sources::remove);
@@ -87,6 +85,7 @@ final class ModuleConfiguration {
                 modules = ModuleGraph.of(DescriptorDiscovery.discover(loader).modules()).modules();
             }
             var resolver = new PathMatchingResourcePatternResolver(loader);
+            DescriptorDiscovery.checkApplicationConfiguration(resolver, modules, hostRoots);
             for (ModuleDescriptor module : modules) {
                 String id = module.id();
                 modes.put(id, mode(binder, standalone, id));
@@ -297,6 +296,18 @@ final class ModuleConfiguration {
         var loader = path.endsWith(".properties") ? new PropertiesPropertySourceLoader()
                 : new YamlPropertySourceLoader();
         List<PropertySource<?>> documents = loader.load(name, resource);
+        String prefix = id + ".";
+        boolean reserved = RESERVED_PREFIXES.contains(id);
+        for (PropertySource<?> document : documents) {
+            for (String key : ((OriginTrackedMapPropertySource) document).getPropertyNames()) {
+                if (reserved || !key.startsWith(prefix)) {
+                    throw new TopolithException(new Diagnostic(TopolithCode.TL0093,
+                            "Module configuration '" + path + "' at " + resource.getURL()
+                                    + " sets disallowed key '" + key + "'.",
+                            "Move '" + key + "' to the runner's or host's configuration."));
+                }
+            }
+        }
         if (path.endsWith(".properties") || documents.isEmpty()) {
             Map<String, Object> entries = new LinkedHashMap<>();
             documents.forEach(document -> entries.putAll(((OriginTrackedMapPropertySource) document).getSource()));

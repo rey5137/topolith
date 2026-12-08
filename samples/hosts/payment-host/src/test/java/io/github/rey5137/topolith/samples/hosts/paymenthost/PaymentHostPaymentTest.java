@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.samples.hosts.paymenthost;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.TreeSet;
 import javax.sql.DataSource;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.samples.payment.PaymentProperties;
 import io.github.rey5137.topolith.samples.paymenttests.AbstractPaymentTest;
 import io.github.rey5137.topolith.samples.paymenttests.PaymentObservations;
 import io.github.rey5137.topolith.samples.user.UserAutoConfiguration;
@@ -25,6 +27,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = PaymentHostApplication.class,
@@ -46,6 +49,15 @@ class PaymentHostPaymentTest extends AbstractPaymentTest {
     @Override
     protected Mode paymentMode() {
         return Mode.INTERNAL;
+    }
+
+    @Test
+    void ac_conf_01_payment_default_binds_from_the_module_file() {
+        assertEquals(new BigDecimal("1000"), context.getBean(PaymentProperties.class).getMaxAmount());
+        var source = context.getEnvironment().getPropertySources()
+                .get("topolith module config 'payment' [config/modules/payment.yml]");
+        assertNotNull(source);
+        assertTrue(source.containsProperty("payment.max-amount"));
     }
 
     @Test

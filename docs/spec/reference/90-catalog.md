@@ -129,7 +129,9 @@ module `server` (R-CONF-01).
 
 TL0094 names the resource in a module's descriptor root and its target module configuration file, such as
 `config/modules/<id>.yml`. It covers root `application.*` and `application-<profile>.*` files and `config/application*`
-files including `config/application-<profile>*`, in every mode (R-CONF-01).
+files including `config/application-<profile>*`, in every mode (R-CONF-01). It exempts the known code-source roots of
+`SpringApplication.getMainApplicationClass()` and class-valued primary sources annotated or meta-annotated with
+`@SpringBootConfiguration` (D-269).
 
 TL0095 applies only to modules that ship a base file or any profile variant as a `.yml` or `.properties`
 resource under `config/modules/<id>*` in their descriptor root. AOT startup uses the snapshot's record of whether

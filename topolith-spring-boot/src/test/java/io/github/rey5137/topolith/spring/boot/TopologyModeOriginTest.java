@@ -60,7 +60,7 @@ class TopologyModeOriginTest {
         }
         Fixtures.resource(root, "application.properties", config);
         Fixtures.resource(root, "test-mode.properties", MODE + "=internal\n");
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+        try (Fixtures.RecordingLoader loader = fixtureLoader(root)) {
             ApplicationContextRunner runner = runner(loader, location).withInitializer(context -> {
                 var sources = context.getEnvironment().getPropertySources();
                 switch (source) {
@@ -116,7 +116,7 @@ class TopologyModeOriginTest {
     @Test
     void ac_val_19_origin_stays_with_running_mode_after_refresh_requests_a_mode_change() throws IOException {
         Path root = fixture(true);
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+        try (Fixtures.RecordingLoader loader = fixtureLoader(root)) {
             runner(loader, "optional:classpath:/application.properties").withInitializer(context ->
                     new TopologyEnvironmentPostProcessor().postProcessEnvironment(context.getEnvironment(),
                             new SpringApplication(new DefaultResourceLoader(loader), Host.class)))
@@ -137,9 +137,10 @@ class TopologyModeOriginTest {
     @Test
     void ac_val_19_first_endpoint_lookup_after_refresh_reports_the_running_origin() throws IOException {
         Path root = fixture(false);
-        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of(Fixtures.BASE + ".empty.api"));
+        Fixtures.module(temp.resolve("module"), "sample", Fixtures.BASE + ".empty",
+                List.of(Fixtures.BASE + ".empty.api"));
         Fixtures.resource(root, GENERATED, MODE + "=external\ntopolith.modules.sample.remote.url=http://sample:8080\n");
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+        try (Fixtures.RecordingLoader loader = fixtureLoader(root)) {
             runner(loader, "optional:classpath:/application.properties").withInitializer(context -> {
                 new TopologyEnvironmentPostProcessor().postProcessEnvironment(context.getEnvironment(),
                         new SpringApplication(new DefaultResourceLoader(loader), Host.class));
@@ -164,7 +165,7 @@ class TopologyModeOriginTest {
     void ac_val_19_implicit_standalone_mode_reports_its_selector_origin_without_generated_resource()
             throws IOException {
         Path root = fixture(false);
-        try (Fixtures.RecordingLoader loader = new Fixtures.RecordingLoader(root)) {
+        try (Fixtures.RecordingLoader loader = fixtureLoader(root)) {
             runner(loader, "optional:classpath:/application.properties")
                     .withPropertyValues("topolith.standalone=sample")
                     .run(context -> {
@@ -183,7 +184,7 @@ class TopologyModeOriginTest {
         String alias = "topolith.modules.sample.MODE";
         Fixtures.resource(root, "application.properties", source.equals("properties")
                 ? alias + "=internal\n" : source.equals("test") ? MODE + "=none\n" : "");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             var runner = runner(loader, "classpath:/application.properties")
                     .withPropertyValues("topolith.standalone=sample")
                     .withInitializer(context -> {
@@ -214,11 +215,15 @@ class TopologyModeOriginTest {
 
     private Path fixture(boolean generated) throws IOException {
         Path root = Fixtures.dir(temp, "host");
-        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of());
+        Fixtures.module(Fixtures.dir(temp, "module"), "sample", Fixtures.BASE + ".empty", List.of());
         if (generated) {
             Fixtures.resource(root, GENERATED, MODE + "=none\n");
         }
         return root;
+    }
+
+    private Fixtures.RecordingLoader fixtureLoader(Path host) {
+        return new Fixtures.RecordingLoader(host, temp.resolve("module"));
     }
 
     private static ApplicationContextRunner runner(ClassLoader loader, String location) {

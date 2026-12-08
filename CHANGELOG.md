@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Added per-module defaults and profile variants under `config/modules/` (R-CONF-01). Internal and loopback modules
+  load these defaults below host configuration. TL0093 reports disallowed keys, TL0094 reports Boot application
+  configuration in module descriptor roots, and TL0095 reports a mode change after module file selection.
+
 ## [0.2.0] - 2026-12-07
 
 - Added opt-in Kubernetes Service and Helm values generation to `topolith:generate`. Serving deployables get

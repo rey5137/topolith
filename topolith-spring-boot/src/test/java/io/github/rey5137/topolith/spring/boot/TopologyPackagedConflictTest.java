@@ -63,7 +63,7 @@ class TopologyPackagedConflictTest {
         Path root = fixture(MODE + "=none\n");
         String name = "application." + extension;
         Fixtures.resource(root, name, modeConfig(extension, "internal"));
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/" + name).run(context ->
                     assertConflict(context.getStartupFailure(), MODE, "none", "internal", name + "] - 1:"));
         }
@@ -76,7 +76,7 @@ class TopologyPackagedConflictTest {
         Fixtures.resource(root, "application." + extension, modeConfig(extension, "none"));
         String profile = "application-prod." + extension;
         Fixtures.resource(root, profile, modeConfig(extension, "internal"));
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application." + extension)
                     .withPropertyValues("spring.profiles.active=prod")
                     .run(context -> assertConflict(context.getStartupFailure(), MODE,
@@ -91,7 +91,7 @@ class TopologyPackagedConflictTest {
         String imported = "imported." + extension;
         Fixtures.resource(root, "application.properties", "spring.config.import=classpath:/" + imported + "\n");
         Fixtures.resource(root, imported, modeConfig(extension, "internal"));
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context -> assertConflict(context.getStartupFailure(), MODE,
                     "none", "internal", imported + "] - 1:"));
         }
@@ -100,7 +100,7 @@ class TopologyPackagedConflictTest {
     @Test
     void ac_topo_13_default_properties_disagree_even_under_an_outside_override() throws Exception {
         Path root = fixture(MODE + "=none\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "optional:classpath:/application.properties", context -> {
                 context.getEnvironment().getPropertySources().addLast(
                         new DefaultPropertiesPropertySource(Map.of(MODE, "internal")));
@@ -113,7 +113,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_13_packaged_conflict_is_checked_beneath_an_outside_override() throws Exception {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", MODE + "=internal\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).withPropertyValues(MODE + "=none").run(context ->
                     assertConflict(context.getStartupFailure(), MODE, "none", "internal", "application.properties"));
         }
@@ -124,7 +124,7 @@ class TopologyPackagedConflictTest {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", MODE + "=internal\n");
         Fixtures.resource(root, "application-prod.properties", MODE + "=none\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).withPropertyValues("spring.profiles.active=prod").run(context ->
                     assertConflict(context.getStartupFailure(), MODE, "none", "internal", "application.properties"));
         }
@@ -140,7 +140,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_13_every_generated_key_is_checked(String key, String generated, String packaged) throws Exception {
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context ->
                     assertConflict(context.getStartupFailure(), key, generated, packaged, "application.properties"));
         }
@@ -161,7 +161,7 @@ class TopologyPackagedConflictTest {
         String packagedKey = "topolith.modules.sample." + alias;
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", defaults ? "" : packagedKey + "=" + packaged + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context -> {
                 var sources = context.getEnvironment().getPropertySources();
                 sources.addFirst(new SimpleCommandLinePropertySource("--" + key + "=" + generated));
@@ -177,7 +177,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_13_repeated_processing_checks_later_packaged_config() throws Exception {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", MODE + "=internal\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context ->
                     new TopologyEnvironmentPostProcessor().postProcessEnvironment(
                             context.getEnvironment(), application(loader)))
@@ -196,7 +196,7 @@ class TopologyPackagedConflictTest {
         String key = "topolith.modules.sample." + suffix;
         Path root = fixture(MODE + "=internal\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addLast(
                             new DefaultPropertiesPropertySource(Map.of(key, packaged))))
@@ -213,7 +213,7 @@ class TopologyPackagedConflictTest {
         String key = "topolith.modules.sample." + suffix;
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context ->
                     assertConflict(context.getStartupFailure(), key, generated, packaged, "application.properties"));
         }
@@ -222,7 +222,7 @@ class TopologyPackagedConflictTest {
     @Test
     void ac_topo_13_wrapped_classpath_origins_are_packaged() throws Exception {
         Path root = fixture(MODE + "=none\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             Resource resource = new ClassPathResource("wrapped.properties", loader);
             runner(loader, "optional:classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addFirst(wrappedSource(resource)))
@@ -236,7 +236,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_14_equal_packaged_and_default_modes_are_normalized(String mode) throws Exception {
         Path root = fixture(MODE + "=NoNe\n");
         Fixtures.resource(root, "application.properties", MODE + "=" + mode.stripLeading() + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addLast(
                             new DefaultPropertiesPropertySource(Map.of(MODE, mode))))
@@ -252,7 +252,7 @@ class TopologyPackagedConflictTest {
         Path root = fixture(MODE + "=${generated.mode}\ntopolith.topology.deployable=${host.name}\n");
         Fixtures.resource(root, "application.properties", MODE + "=${packaged.mode}\n"
                 + "topolith.topology.deployable=${packaged.name}\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addLast(new DefaultPropertiesPropertySource(
                             Map.of(MODE, "${default.mode}", "topolith.topology.deployable", "${default.name}"))))
@@ -273,7 +273,7 @@ class TopologyPackagedConflictTest {
         String packaged = equal ? generated : "${missing.packaged}";
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", key + "=" + packaged + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context -> {
                 if (equal) {
                     assertThat(context).hasNotFailed();
@@ -292,7 +292,7 @@ class TopologyPackagedConflictTest {
         String key = "topolith.topology.deployable";
         Path root = fixture(MODE + "=none\n" + key + "=" + generated + "\n");
         Fixtures.resource(root, "application.properties", key + "=" + packaged + "\ncycle=${cycle}\nalias=worker\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context -> assertThat(context).hasNotFailed());
         }
     }
@@ -301,7 +301,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_13_main_application_checks_conflicts_with_a_source_named_bootstrap() throws Exception {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", MODE + "=internal\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addFirst(
                             new MapPropertySource("bootstrap", Map.of("spring.config.name", "application"))))
@@ -316,9 +316,10 @@ class TopologyPackagedConflictTest {
             String setting, String equal, String different) throws Exception {
         String key = "topolith.modules.sample.remote." + setting;
         Path root = fixture(MODE + "=external\n" + key + "=${late." + setting + "}\n");
-        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of(Fixtures.BASE + ".empty.api"));
+        Fixtures.module(temp.resolve("module"), "sample", Fixtures.BASE + ".empty",
+                List.of(Fixtures.BASE + ".empty.api"));
         Fixtures.resource(root, "late-topology.properties", key + "=" + equal + "\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             var prepared = new AtomicBoolean();
             if (setting.equals("service-id")) {
                 // With no Cloud integration, an equal comparison reaches the LoadBalancer prerequisite.
@@ -334,7 +335,7 @@ class TopologyPackagedConflictTest {
 
         Fixtures.resource(root, GENERATED, MODE + "=external\n" + key + "=" + different + "\n");
         Fixtures.resource(root, "late-topology.properties", key + "=${late." + setting + "}\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             var prepared = new AtomicBoolean();
             assertConflict(dynamicStartupFailure(loader, prepared), key, different, equal, "late-topology.properties");
             assertThat(prepared).isTrue();
@@ -370,7 +371,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_14_generated_source_never_conflicts_with_itself_and_duplicate_processing_is_safe() throws Exception {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", "remote.unused.url=https://unused.invalid\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context -> {
                 assertThat(context).hasNotFailed();
                 var environment = context.getEnvironment();
@@ -389,7 +390,7 @@ class TopologyPackagedConflictTest {
         Fixtures.resource(root, "application.properties", MODE + "=none\n");
         Fixtures.resource(root, "application-unused.properties", MODE + "=internal\n");
         Fixtures.resource(root, "not-imported.yml", modeConfig("yml", "internal"));
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader).run(context -> {
                 assertThat(context).hasNotFailed();
                 assertThat(context.getBean(Topology.class).mode("sample")).isEqualTo(Mode.NONE);
@@ -403,7 +404,7 @@ class TopologyPackagedConflictTest {
         Path root = fixture(MODE + "=none\n");
         Fixtures.resource(root, "application.properties", MODE + "=none\n");
         Fixtures.resource(root, "test-override.properties", MODE + "=internal\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             ApplicationContextRunner runner = runner(loader, "classpath:/application.properties", context -> {
                 var sources = context.getEnvironment().getPropertySources();
                 sources.addLast(new DefaultPropertiesPropertySource(Map.of(MODE, "none")));
@@ -444,7 +445,7 @@ class TopologyPackagedConflictTest {
         String location = outside.resolve(name).toUri().toString();
         Fixtures.resource(root, "application.properties", MODE + "=none\n"
                 + (kind.equals("import") ? "spring.config.import=" + location + "\n" : ""));
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, kind.equals("location") ? location : "classpath:/application.properties").run(context -> {
                 assertThat(context).hasNotFailed();
                 assertThat(context.getBean(Topology.class).mode("sample")).isEqualTo(Mode.INTERNAL);
@@ -455,7 +456,7 @@ class TopologyPackagedConflictTest {
     @Test
     void ac_topo_15_wrapped_filesystem_origins_remain_outside() throws Exception {
         Path root = fixture(MODE + "=none\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             runner(loader, "optional:classpath:/application.properties", context ->
                     context.getEnvironment().getPropertySources().addFirst(
                             wrappedSource(new FileSystemResource(temp.resolve("outside.properties")))))
@@ -471,7 +472,7 @@ class TopologyPackagedConflictTest {
     void ac_topo_15_outside_precedence_remains_command_line_then_system_then_environment(boolean commandLine)
             throws Exception {
         Path root = fixture(MODE + "=none\n");
-        try (var loader = new Fixtures.RecordingLoader(root)) {
+        try (var loader = fixtureLoader(root)) {
             ApplicationContextRunner runner = runner(loader, "optional:classpath:/application.properties", context -> {
                 var sources = context.getEnvironment().getPropertySources();
                 sources.replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
@@ -491,9 +492,13 @@ class TopologyPackagedConflictTest {
 
     private Path fixture(String generated) throws IOException {
         Path root = Fixtures.dir(temp, "host");
-        Fixtures.module(root, "sample", Fixtures.BASE + ".empty", List.of());
+        Fixtures.module(Fixtures.dir(temp, "module"), "sample", Fixtures.BASE + ".empty", List.of());
         Fixtures.resource(root, GENERATED, generated);
         return root;
+    }
+
+    private Fixtures.RecordingLoader fixtureLoader(Path host) {
+        return new Fixtures.RecordingLoader(host, temp.resolve("module"));
     }
 
     private static ApplicationContextRunner runner(ClassLoader loader) {

@@ -5,10 +5,10 @@ import java.math.BigDecimal;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 // snippet:start payment-properties
-/** The payment module's own defaults; a module JAR carries no root {@code application.yml}. */
+/** Binds payment settings, including defaults from {@code config/modules/payment.yml}. */
 @ConfigurationProperties(prefix = "payment")
 public class PaymentProperties {
-    private BigDecimal maxAmount = new BigDecimal("1000");
+    private BigDecimal maxAmount;
 
     public BigDecimal getMaxAmount() {
         return maxAmount;

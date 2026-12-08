@@ -338,6 +338,12 @@ For every module with a descriptor, regardless of its mode, check the descriptor
 `application.*` or `application-<profile>.*`, or a `config/application*` (including `config/application-<profile>*`),
 fails startup with TL0094, including files for inactive profiles. Boot can load such a resource and silently shadow
 the host's or another module's copy. The message names the resource and the target module configuration file.
+If several modules share the root, use the smallest module id in the message. TL0094 exempts the known code-source
+roots of `SpringApplication.getMainApplicationClass()` and class-valued primary sources annotated or meta-annotated
+with `@SpringBootConfiguration` (D-269). JVM AOT startup rechecks the current class-path roots of modules recorded
+at build time only. Unrecorded modules are outside the AOT topology and are not checked.
+Native images check descriptor roots during AOT processing and apply TL0093 to module resources selected from the
+recorded inventory at startup (D-268).
 
 Activation resolves modes from the environment at context refresh (R-MODE-01). Compare the mode at file selection
 with the activation mode only for modules that ship at least one `config/modules/<id>*` resource in their
@@ -384,7 +390,9 @@ Implements INV-2, INV-4, INV-9, D-256, D-257, D-265, D-266 and D-267.
   an inactive profile. A module with id `server` also raises TL0093 for `server.port` in its module file.
 - AC-CONF-10 (M16.3): A root `application.*` or `application-<profile>.*`, or a `config/application*` (including
   `config/application-<profile>*`), in a module's descriptor root fails with TL0094 in each mode, including files
-  for inactive profiles. The failure names the resource and the target module configuration file.
+  for inactive profiles. The failure names the resource and the target module configuration file. The host roots
+  defined in D-269 are exempt, including at JVM AOT startup and when a Boot test sets the main class to the test class.
+  Separate module roots are still checked.
 - AC-CONF-11 (M16.2): For a module that ships a module configuration resource, including one that ships only an
   inactive profile variant, a late `ApplicationContextInitializer` override from `internal` to `none` or from
   `none` to `internal` fails with TL0095, naming the module and its file-selection and activation modes. A mode

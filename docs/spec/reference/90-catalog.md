@@ -108,6 +108,9 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0094 | Boot application config, including profiles, in a module descriptor root (D-257) | failure | AC-CONF-10 |
 | TL0095 | Mode changed or active module config was never selected (D-266, D-272) | failure | AC-CONF-11 |
 | TL0096 | Module ships configuration only outside its owned root (D-270) | failure | AC-CONF-01 |
+| TL0097 | Adopt module or contract package absent or ambiguous (D-258) | failure | M17.3 (AC-ADOPT-04) |
+| TL0098 | Adopt apply target already exists (D-258) | failure | M17.3 (AC-ADOPT-14) |
+| TL0099 | Adopt step is `TODO` under `fail-on=todo` (D-258) | failure | M17.3 (AC-ADOPT-05) |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both
@@ -142,6 +145,16 @@ module is active at refresh, the selection mode is `<not selected>` (R-CONF-01, 
 
 TL0096 names a known module, its expected configuration root and the matching files found outside it when the
 module has no owned candidate. The check applies in every mode (R-CONF-01, D-270).
+
+TL0097 names the requested module id or contract package and every candidate found: the root package's `api`
+subpackages when `-Dtopolith.adopt.api` is unset, or the package that holds no class. Pass `-Dtopolith.adopt.api` or
+fix `-Dtopolith.module` (R-ADOPT-01).
+
+TL0098 names the first existing apply target file and leaves the tree unchanged. Remove or rename the file, or
+leave the step to the report (R-ADOPT-03).
+
+TL0099 names each step still `TODO` under `-Dtopolith.adopt.fail-on=todo`, with the section of the report that lists
+its findings (R-ADOPT-01, R-ADOPT-02).
 
 TL0083 fails on unreadable classes or migrations under `fail-on=blocker`, and on an unreadable or malformed recorded
 file under either fail-on setting (R-REP-03, D-229). Malformed recording ownership includes duplicate participant ids,

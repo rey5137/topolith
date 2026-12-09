@@ -169,3 +169,11 @@ foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspe
 | `TL0094` | Boot application config in a module root | failure | Move module defaults to `config/modules/<id>.yml`. |
 | `TL0095` | Mode changed after module config selection | failure | Set the mode before file selection. |
 | `TL0096` | Module config exists only outside its owned root | failure | Move it to the root named in the error. |
+
+## Adoption
+
+| Code | Meaning | Severity | Likely fix |
+| --- | --- | --- | --- |
+| `TL0097` | Adopt module or contract package absent or ambiguous | failure | Pass `-Dtopolith.adopt.api` or fix `-Dtopolith.module`. |
+| `TL0098` | Adopt apply target already exists | failure | Remove or rename the named file. |
+| `TL0099` | Adopt step still `TODO` under `fail-on=todo` | failure | Resolve the listed steps. |

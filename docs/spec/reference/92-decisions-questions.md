@@ -830,6 +830,43 @@ prefixes as equal, so accepting both would let host module order silently pick a
 
 Source: owner decision, 2026-12-08. R-DESC-04, AC-DESC-08.
 
+### D-274 — Adopt history script dialect
+
+The adopt history script (R-ADOPT-02, step 5) is generated per SQL dialect. The dialect comes from the one JDBC
+driver in the effective POM (H2, PostgreSQL, MySQL or MariaDB, SQL Server, Oracle) and `-Dtopolith.adopt.dialect=<name>`
+overrides it. With no driver, an unknown one or several, step 5 stays `TODO` and its finding names the override. The
+script writes identifiers in the dialect's form, creates the module's tracking table with Flyway's column shape for that
+dialect and fills it with `INSERT ... SELECT` from the old table. It assumes the module table does not exist: a rerun
+fails loudly on it, and the report says so.
+
+Rationale: spike 3 proved the copy on H2 only; one portable `CREATE TABLE ... AS SELECT` would lose Flyway's key and
+column types elsewhere, and a script that silently skips an existing table hides a half-applied adoption (INV-4).
+
+Source: owner, 2026-12-09. R-ADOPT-02, RFC 0006 spike 3, AC-ADOPT-18, AC-ADOPT-19.
+
+### D-275 — Adopt history file written on every run
+
+Every run, not only `apply`, writes `target/topolith/adopt/<id>-history.sql` whenever the module has migration scripts
+under `db/modules/<id>`. The script is deterministic from the scripts and the configuration. `apply` only moves scripts
+and writes `package-info.java`; nothing is added to the source tree.
+
+Source: owner, 2026-12-09. R-ADOPT-03.
+
+### D-276 — Adopt apply acts only on `TODO` steps
+
+`apply` acts only on steps that are `TODO` and checks targets only for those. A `DONE` step is skipped, so a second run
+is a no-op. TL0098 applies to an existing target of a `TODO` step.
+
+Source: owner, 2026-12-09. R-ADOPT-03, AC-ADOPT-14.
+
+### D-277 — Adopt diagnostics scope and Q-36
+
+TL0097 covers an absent module and an absent or ambiguous contract package (one code, RFC 0006 new ids). Step 3 also
+names the files of a configured `spring.config.name`, read from the application's own `application.*` files and POM, never
+from the runner's environment. This answers Q-36 for the adopt checklist; TL0094 itself is unchanged.
+
+Source: owner, 2026-12-09. R-ADOPT-02, Q-36.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.
@@ -2048,7 +2085,7 @@ Source: M11.4 carried Kafka retry requirement, 2026-12-02.
 | Q-33 | Answered (D-126) | An inferred contract implemented only by a non-handler `@Service` in an exposed or loopback module has no route, and nothing fails at startup; the caller sees D-117's `status 404` at call time. Should startup check that every provided contract method has a module route? |
 | Q-34 | Answered (D-138..D-146, RFC 0003) | How should a module serve gateway-facing routes for several gateways? Sketch: an audience (`@Audience("mobile")` on a module's controller class or package) whose routes a host maps only when it lists the audience (`topolith.audiences.<name>.path`) and the module runs in that process; unknown, unserved or overlapping audiences and paths fail startup; audience routes ignore `Topolith-*` headers and never return a Topolith problem. An `AudienceGuard` in a gateway module validates requests (method, path, headers, principal; no body) and decorates responses (headers always; a JSON body rewrite only when declared with media types and a size limit), run as a Spring Cloud Gateway Server MVC filter or a servlet filter wherever the gateway module is internal; reactive gateways host no Topolith module (TL0028). An audience artifact carries `AudienceAdvice` (envelope, error shape, mapping of `ModuleUnavailableException` and undeclared exceptions) applied at the source in every host serving the audience. Open: names, forced module id in the path, per-host module subsets, OpenAPI groups, gateway route generation, gateway-to-service trust (JWT pass-through preferred). Naming follows D-127 |
 | Q-35 | Answered (D-208) | Should R-ARCH-02's D-56 list also apply to `@TopolithEvent` component types? |
-| Q-36 | Open (M17 adopt checklist) | Should TL0094 match only the host's Boot application configuration? |
+| Q-36 | Open (TL0094 unchanged; adopt step 3 covers it, D-277) | Should TL0094 match only the host's Boot application configuration? |
 
 TL0094's `?onfig/application*` and `application-*.*` patterns also match `config/applicationContext.xml` and
 `application-context.xml`, which Boot does not load as configuration. They miss a host's custom

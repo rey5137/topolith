@@ -263,4 +263,32 @@ outside `sample.`. Module profile selection comes from the filename variants.
 
 The targeted run reported four tests, zero failures, zero errors and zero skips. The throwaway test was removed.
 
+**M17, spike 3.** One throwaway test ran against the Flyway version the reactor manages, on H2 2.5 with scripts on a
+temporary class-path root. The old layout was `classpath:db/migration` with `V1__init.sql`, `V2__email.sql` and
+`R__names.sql`, migrated into the default `flyway_schema_history` (three migrations applied; Flyway also wrote its
+`<< Flyway Schema Creation >>` row, so the table held four rows). The new layout held the same three files, byte for
+byte, under `db/modules/acct`. The test configured Flyway as the module runner does
+(`FlywayModulesAutoConfiguration`): `locations=classpath:db/modules/acct`, `table=flyway_schema_history_acct`,
+`baselineOnMigrate=true`, `baselineVersion=0`.
+
+Claim 1 passed. After the history was copied, `validate()` succeeded on the three moved scripts: checksums unchanged,
+locations changed.
+
+Claim 2 passed. `migrate()` with the runner's configuration applied zero migrations and added no baseline row
+(`baselineOnMigrate` does nothing when the table already has rows).
+
+Claim 3 passed. A `V3__audit.sql` added afterwards applied alone, and the new table held the four copied rows plus V3.
+
+The history copy worked in two shapes, both tried. (a) `CREATE TABLE "flyway_schema_history_<id>" AS SELECT * FROM
+"flyway_schema_history"` copies columns, types and rows but not the primary key or the `success` index; Flyway did not
+mind. (b) Let Flyway create the table with its own DDL, by running `baseline()` against the module configuration, then
+`DELETE FROM` it and `INSERT INTO "flyway_schema_history_<id>" SELECT * FROM "flyway_schema_history"`.
+Names are quoted lowercase, as Flyway creates them; an unquoted name would fold to upper case on H2.
+
+Liquibase is not part of this spike. Its history (rewriting `DATABASECHANGELOG.FILENAME` to the moved changelog's path)
+is covered by M17.3's test against a database built by the old layout.
+
+The targeted run reported one test (looping both shapes), zero failures, zero errors and zero skips. The throwaway
+test was removed.
+
 A spike that fails reopens its decision before the milestone is planned.

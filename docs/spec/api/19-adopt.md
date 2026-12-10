@@ -121,6 +121,9 @@ report says to run the script once per existing database before the first deploy
 - **Step 5:** moves the scripts from each configured Flyway location (Liquibase: the changelog tree) to
   `db/modules/<id>`, when the migration finding is `TODO`.
 
+When a change needs judgment, `apply` skips that change, leaves its step `TODO` with a finding naming the reason,
+and still makes the other steps' changes and writes the reports (D-278).
+
 `apply` checks targets only for the steps it acts on and refuses with TL0098, naming the file, when such a target
 already exists (the `package-info.java` or a file under `db/modules/<id>`), making no change. A `DONE` step is skipped,
 so a second `apply` is a no-op. The history script is not an apply target: it lives under `target/` and every run
@@ -146,3 +149,7 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   `classpath:db/changelog/...` and the bare `db/changelog/...` `FILENAME` forms.
 - AC-ADOPT-17 (M17.3): Each of TL0097, TL0098 and TL0099 has a goal test asserting its exact code and a message that
   names the input, the file or the `TODO` steps.
+- AC-ADOPT-21 (M17.3): With `fail-on=none`, apply succeeds and writes both reports when it skips a Liquibase move
+  that would require editing an `include` or `includeAll`, or a descriptor write when no selected project's compile
+  source roots contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies
+  the other step's change and leaves the rest of the source tree unchanged (D-278).

@@ -867,6 +867,16 @@ from the runner's environment. This answers Q-36 for the adopt checklist; TL0094
 
 Source: owner, 2026-12-09. R-ADOPT-02, Q-36.
 
+### D-278 — Adopt apply skips a step that would need judgment
+
+When a `TODO` step's change needs judgment, `apply` skips that change, leaves the step `TODO` with a finding naming
+the reason, and still writes the reports and makes the other steps' changes. Step 5 skips a move that would require
+editing a Liquibase `include` or `includeAll`, naming the changelog and the include. Step 2 writes only in the
+selected project whose compile source root contains the root package. With no such source root, it names the package
+and tells the user to run the goal on the owning project. TL0098 still applies only to an existing apply target.
+
+Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-21.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

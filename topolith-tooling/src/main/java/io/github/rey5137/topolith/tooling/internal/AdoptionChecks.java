@@ -21,7 +21,22 @@ public final class AdoptionChecks {
     private AdoptionChecks() { }
 
     @Incubating
-    public record Result(List<Step> steps, String historySql, int extraMigrations) { }
+    public record Result(List<Step> steps, String historySql, int extraMigrations,
+                         boolean descriptorMissing, List<MigrationMove> migrationMoves,
+                         List<String> includesNeedingEdits) { }
+
+    @Incubating
+    public record MigrationMove(Path output, String source, String target, MoveKind kind) { }
+
+    @Incubating
+    public enum MoveKind { FILE, FLYWAY_SCRIPT, LIQUIBASE_MASTER }
+
+    public static String movedMigrationHistory(ClassPathModel model, AdoptionPom pom, String id, String dialect,
+                                               Set<String> unreadable) throws IOException {
+        var resources = model.resources().stream().filter(resource -> Files.isDirectory(resource.entry())).toList();
+        var migrations = AdoptionMigrations.check(resources, pom, id, dialect, unreadable);
+        return migrations.hasMovedScripts() ? migrations.sql() : null;
+    }
 
     public static Result analyze(ClassPathModel model, BytecodeIndex index, AdoptionPom pom, String id, String root,
                                  String api, List<String> mains, Set<String> unreadable, String dialect)
@@ -54,12 +69,17 @@ public final class AdoptionChecks {
                 .filter(type -> applicationEntry(type.resource().entry(), libraryOutput, runnerOutput))
                 .map(ClassPathModel.CompiledClass::name).distinct().sorted().toList();
         var migrations = AdoptionMigrations.check(applicationResources, pom, id, dialect, unreadable);
+        String packageInfoName = root.replace('.', '/') + "/package-info";
+        var packageInfo = classes.contains(packageInfoName) ? index.get(packageInfoName) : null;
+        var declaration = packageInfo == null ? null : BytecodeIndex.annotation(packageInfo, BytecodeIndex.MODULE);
+        boolean declared = id.equals(BytecodeIndex.value(declaration, "id"));
         var steps = List.of(layout(projects, libraries, runners, id, api, mains),
-                descriptor(index, classes, library, id, root),
+                descriptor(library, id, root, declared),
                 AdoptionConfiguration.check(resources, resourceProperties, id, unreadable),
                 AdoptionPersistence.check(index, classes, root), migrations.step(),
                 index.adoptionPaths(applicationClasses, id, api), AdoptionBoot.check(pom));
-        return new Result(steps, migrations.sql(), migrations.extraInputs());
+        return new Result(steps, migrations.sql(), migrations.extraInputs(), !declared,
+                migrations.moves(), migrations.includesNeedingEdits());
     }
 
     private static boolean applicationEntry(Path entry, Path libraryOutput, Path runnerOutput) {
@@ -102,13 +122,8 @@ public final class AdoptionChecks {
         return step(1, "Library and runner", applicable, findings);
     }
 
-    private static Step descriptor(BytecodeIndex index, List<String> classes, AdoptionPom.Project library,
-                                   String id, String root) throws IOException {
+    private static Step descriptor(AdoptionPom.Project library, String id, String root, boolean declared) {
         String option = "-Atopolith.apiVersion";
-        String packageInfoName = root.replace('.', '/') + "/package-info";
-        var packageInfo = classes.contains(packageInfoName) ? index.get(packageInfoName) : null;
-        var declaration = packageInfo == null ? null : BytecodeIndex.annotation(packageInfo, BytecodeIndex.MODULE);
-        boolean declared = id.equals(BytecodeIndex.value(declaration, "id"));
         boolean versioned = library != null && library.compilerArguments().stream()
                 .anyMatch(argument -> argument.startsWith(option + "=")
                         && !argument.substring(option.length() + 1).isBlank());

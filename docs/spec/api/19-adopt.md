@@ -21,14 +21,18 @@ already partly split. It takes four properties:
 
 The goal reads the compiled classes, the resources and the reactor's effective POM model. It reads no database,
 starts no Spring context and needs no running service. The goal skips `pom` packaging and fails with a compile hint
-when the classes directory is missing, as `topolith:report` does.
+when the classes directory is missing, as `topolith:report` does. The last selected non-POM project in reactor order
+owns the analysis, apply and report writes for that goal invocation. Other selected non-POM projects validate
+`topolith.module`, `topolith.adopt.fail-on` and their classes directory, then log a skip naming the owner (D-281).
 
 The `@Incubating` `AdoptionReport.analyze(classPath, effectivePom, moduleId, options)` API lives in build-time
 `topolith-tooling` (INV-7, D-214); the Mojo is in `topolith-maven-plugin`. The goal writes
-`target/topolith/adopt/<id>.json` and `target/topolith/adopt/<id>.md`, both with `adopt-version: 1`, and nothing else unless `apply` is set. Output
-follows R-REP-01: keys appear in the order below, Markdown carries the same content, no value names an absolute local
-path, and `adopt-version` stays 1 for additive changes (new optional keys, new `inputs` counts); consumers ignore
-unknown keys.
+`target/topolith/adopt/<id>.json` and `target/topolith/adopt/<id>.md` under the owning project, both with
+`adopt-version: 1`. In the same directory it writes `<id>-history.sql` when it can generate history SQL and either
+finds scripts under `db/modules/<id>` or moves scripts there during apply (R-ADOPT-02, D-275, D-280). Output follows
+R-REP-01: keys appear in the order below, Markdown carries the same content, no value names an absolute local path,
+and `adopt-version` stays 1 for additive changes (new optional keys, new `inputs` counts). Consumers ignore unknown
+keys.
 
 When the module or the contract package is absent or ambiguous (no class of the application's root package, or more
 than one candidate), the goal fails with TL0097 naming the candidates, and still writes both files with the
@@ -52,7 +56,8 @@ can hold a service at "adopted" (R-ADOPT-02). It never fails on `NOT_APPLICABLE`
   the specified order and findings in analysis order; no value names an absolute local path.
   Declaring the same project output as a directory or a JAR gives identical reports for identical contents.
 - AC-ADOPT-03 (M17.3): The unbound goal with `-Dtopolith.module` writes both files under `target/topolith/adopt/`
-  and nothing else; with `apply=false` the tree outside `target/` is unchanged.
+  of the reactor owner. Other selected non-POM projects log a skip naming the owner and write no files. With
+  `apply=false` the tree outside `target/` is unchanged. AC-ADOPT-20 covers history output.
 - AC-ADOPT-04 (M17.3): An absent module, an application package with no or two `api` subpackages and no
   `-Dtopolith.adopt.api`, and an `-Dtopolith.adopt.api` package that holds no class each fail with TL0097 naming the
   candidates or the package; both files carry the diagnostic (`diagnostics` holds its `code` and `message`).
@@ -166,9 +171,10 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   Moving a classpath-root Liquibase changelog leaves `application.properties` and unrelated static files in place.
   In a partly split reactor with an explicit API package and a runner in a separate package, apply writes the
   descriptor in the root established by the selected library output.
-- AC-ADOPT-14 (M17.3): A second `apply=true` run on an applied tree changes nothing. An existing `package-info.java`
-  with step 2 `TODO`, and an existing file under `db/modules/<id>` with step 5 `TODO`, each refuse with TL0098 naming
-  that file and leave the tree unchanged. A `DONE` step's targets are never checked.
+- AC-ADOPT-14 (M17.3): After a clean compile of the applied tree, a second `apply=true` run makes no source changes.
+  An existing `package-info.java` with step 2 `TODO`, and an existing file under `db/modules/<id>` with step 5
+  `TODO`, each refuse with TL0098 naming that file and leave the tree unchanged. A `DONE` step's targets are never
+  checked.
 - AC-ADOPT-20 (M17.3): Every run that can generate history SQL writes `target/topolith/adopt/<id>-history.sql` when
   `db/modules/<id>` has scripts, identical for identical inputs, in the detected or overridden dialect, with the
   module table created with Flyway's column shape and filled by `INSERT ... SELECT`; a rerun of the script fails on

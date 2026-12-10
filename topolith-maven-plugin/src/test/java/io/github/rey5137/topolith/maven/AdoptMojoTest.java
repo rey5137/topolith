@@ -155,6 +155,40 @@ class AdoptMojoTest {
     }
 
     @Test
+    void ac_adopt_03_non_owner_names_the_owner_and_writes_nothing() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        var owner = project("acct-service", temp.resolve("runner/target/classes"));
+        mojo.session.setProjects(List.of(mojo.project, owner));
+        mojo.apply = true;
+        var log = new ArrayList<String>();
+        mojo.setLog(new org.apache.maven.plugin.logging.SystemStreamLog() {
+            @Override
+            public void info(CharSequence message) {
+                log.add(message.toString());
+            }
+        });
+        Path source = resource("db/migration/V1__init.sql", false);
+        writeResource("db/migration/V1__init.sql", "create table account(id int);\n");
+        var before = outsideTarget();
+
+        mojo.execute();
+
+        assertTrue(log.stream().anyMatch(line -> line.contains("Skipping adoption report")
+                && line.contains("acct-service")), log.toString());
+        mojo.module = "invalid/module";
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("topolith.module"));
+        mojo.module = "acct";
+        mojo.failOn = "invalid";
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("fail-on"));
+        mojo.failOn = "none";
+        mojo.classesDirectory = temp.resolve("missing-classes").toFile();
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("compile"));
+        assertFalse(Files.exists(output("")));
+        assertTrue(Files.isRegularFile(source));
+        assertEquals(before, outsideTarget());
+    }
+
+    @Test
     void ac_adopt_04_ac_adopt_17_unresolved_module_and_contract_candidates_have_tl0097() throws Exception {
         AdoptMojo mojo = fixture(false, false);
         Files.createDirectories(classes());
@@ -271,7 +305,7 @@ class AdoptMojoTest {
         var bom = project("topolith-bom", null);
         bom.setPackaging("pom");
         manageBoot(bom, "4.0.0");
-        mojo.session.setProjects(List.of(mojo.project, contracts, bom));
+        mojo.session.setProjects(List.of(bom, contracts, mojo.project));
 
         mojo.execute();
 
@@ -641,7 +675,7 @@ class AdoptMojoTest {
         if (ambiguous) type(libraryOutput, "example/other/Other", null);
         var library = project("acct-module", libraryOutput);
         library.addCompileSourceRoot(librarySources.toString());
-        mojo.session.setProjects(List.of(mojo.project, library));
+        mojo.session.setProjects(List.of(library, mojo.project));
 
         mojo.execute();
 

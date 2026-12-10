@@ -901,6 +901,15 @@ history script, including on TL0097.
 
 Source: owner, 2026-12-10. R-ADOPT-02, R-ADOPT-03, AC-ADOPT-10, AC-ADOPT-18, AC-ADOPT-20, AC-ADOPT-21.
 
+### D-281 — One adopt execution per reactor
+
+The last selected non-POM project in Maven reactor order analyzes and applies to the reactor and writes reports
+under its own build directory. The other selected non-POM projects validate their goal inputs and compiled output,
+then log a skip naming the owner. This prevents two projects from applying the same move against the same
+compiled resources in a single goal invocation.
+
+Source: owner, 2026-12-10. R-ADOPT-01, AC-ADOPT-03, AC-ADOPT-13, AC-ADOPT-14.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

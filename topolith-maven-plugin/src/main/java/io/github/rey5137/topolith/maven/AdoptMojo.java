@@ -84,9 +84,15 @@ public final class AdoptMojo extends AbstractMojo {
             throw new MojoFailureException("Application classes directory " + classesDirectory
                     + " does not exist; compile the application first (for example mvn compile topolith:adopt).");
         }
+        List<MavenProject> reactor = session.getProjects();
+        List<MavenProject> projects = reactor == null || reactor.isEmpty() ? List.of(project) : reactor;
+        MavenProject owner = projects.reversed().stream().filter(candidate -> !"pom".equals(candidate.getPackaging()))
+                .findFirst().orElse(project);
+        if (!project.equals(owner)) {
+            getLog().info("Skipping adoption report: " + owner.getArtifactId() + " owns this reactor execution.");
+            return;
+        }
         try {
-            List<MavenProject> reactor = session.getProjects();
-            List<MavenProject> projects = reactor == null || reactor.isEmpty() ? List.of(project) : reactor;
             var model = AdoptionMavenModel.read(projects, session, plugin, projectBuilder);
             var classPath = new LinkedHashSet<Path>();
             classPath.add(classes);
@@ -125,14 +131,8 @@ public final class AdoptMojo extends AbstractMojo {
         Files.createDirectories(directory);
         Files.writeString(directory.resolve(module + ".md"), ReportWriters.adoptionMarkdown(report));
         Files.writeString(directory.resolve(module + ".json"), ReportWriters.adoptionJson(report));
-        String migrationDirectory = "db/modules/" + module + "/";
-        boolean moved = report.steps().stream().filter(step -> step.step() == 5)
-                .flatMap(step -> step.findings().stream())
-                .anyMatch(finding -> finding.evidence().getOrDefault("path", "").startsWith(migrationDirectory));
-        boolean unresolved = report.diagnostics().stream()
-                .anyMatch(diagnostic -> diagnostic.code() == TopolithCode.TL0097);
         Path history = directory.resolve(module + "-history.sql");
-        if ((moved || migrationsMoved || unresolved) && report.historySql() != null) {
+        if ((report.hasMovedScripts() || migrationsMoved) && report.historySql() != null) {
             Files.writeString(history, report.historySql());
         } else {
             Files.deleteIfExists(history);

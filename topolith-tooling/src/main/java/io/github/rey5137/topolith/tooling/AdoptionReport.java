@@ -1,0 +1,218 @@
+package io.github.rey5137.topolith.tooling;
+
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.tooling.internal.AdoptionChecks;
+import io.github.rey5137.topolith.tooling.internal.BytecodeIndex;
+import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/** Build-time adoption analysis (R-ADOPT-01). */
+@Incubating
+public final class AdoptionReport {
+    private static final String BOOT = "Lorg/springframework/boot/autoconfigure/SpringBootApplication;";
+    private static final String BOOT_CONFIGURATION = "Lorg/springframework/boot/SpringBootConfiguration;";
+
+    private final String moduleId;
+    private final String apiPackage;
+    private final InputsSummary inputs;
+    private final List<Diagnostic> diagnostics;
+    private final List<Step> steps;
+    private final String historySql;
+
+    AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
+                   List<Step> steps) {
+        this(moduleId, apiPackage, inputs, diagnostics, steps, null);
+    }
+
+    private AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
+                           List<Step> steps, String historySql) {
+        this.moduleId = moduleId;
+        this.apiPackage = apiPackage;
+        this.inputs = inputs;
+        this.diagnostics = List.copyOf(diagnostics);
+        this.steps = List.copyOf(steps);
+        this.historySql = historySql;
+    }
+
+    public String moduleId() { return moduleId; }
+    public String apiPackage() { return apiPackage; }
+    public InputsSummary inputs() { return inputs; }
+    public List<Diagnostic> diagnostics() { return diagnostics; }
+    public List<Step> steps() { return steps; }
+
+    /** History-copy SQL, or {@code null} when no script can be generated. */
+    public String historySql() { return historySql; }
+
+    @Incubating
+    public record Options(String apiPackage, String dialect) {
+        public static Options defaults() { return new Options(null, null); }
+    }
+
+    @Incubating
+    public record InputsSummary(int classes, int resources, int migrations, List<String> unreadable) {
+        public InputsSummary {
+            unreadable = unreadable.stream().distinct().sorted().toList();
+        }
+    }
+
+    @Incubating
+    public enum Status { DONE, TODO, NOT_APPLICABLE }
+
+    @Incubating
+    public record Step(int step, String name, Status status, List<Finding> findings) {
+        public Step {
+            findings = List.copyOf(findings);
+        }
+    }
+
+    @Incubating
+    public record Finding(String kind, Map<String, String> evidence, String message, String fix) {
+        public Finding {
+            evidence = Collections.unmodifiableMap(new LinkedHashMap<>(evidence));
+        }
+    }
+
+    /** Reads compiled reactor outputs and resources without loading application classes. */
+    public static AdoptionReport analyze(List<Path> classPath, AdoptionPom effectivePom, String moduleId,
+                                         Options options) throws IOException {
+        Objects.requireNonNull(moduleId, "moduleId");
+        Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(effectivePom, "effectivePom");
+        ClassPathModel model = ClassPathModel.readForAdoption(classPath);
+        BytecodeIndex index = new BytecodeIndex(model);
+        Map<String, ClassNode> classes = new TreeMap<>();
+        for (var compiled : model.classes()) {
+            ClassNode type = index.get(compiled.name());
+            if (type != null) classes.put(type.name, type);
+        }
+        var unreadable = new TreeSet<>(index.unreadableClasses());
+        unreadable.addAll(model.unreadableMigrations());
+        var inputs = new InputsSummary(model.classes().size(), model.resources().size(), model.migrations().size(),
+                List.copyOf(unreadable));
+        if (looksLikePath(moduleId)) {
+            return unresolved("", null, inputs, "The module id is a path.", "Fix -Dtopolith.module.");
+        }
+        if (looksLikePath(options.apiPackage())) {
+            return unresolved(moduleId, null, inputs, "The contract package is a path.",
+                    "Fix -Dtopolith.adopt.api.");
+        }
+        List<String> packages = classes.values().stream().filter(type -> !packageInfo(type))
+                .map(AdoptionReport::packageName).distinct().sorted().toList();
+        List<String> roots = roots(model, effectivePom, moduleId, classes);
+        if (roots.size() != 1 || roots.getFirst().isEmpty() || !packages.contains(roots.getFirst())) {
+            return unresolved(moduleId, options.apiPackage(), inputs,
+                    "Cannot identify the root package for module '" + moduleId + "'. Candidates: " + roots + ".",
+                    "Fix -Dtopolith.module.");
+        }
+        String root = roots.getFirst();
+        String api = options.apiPackage();
+        if (api == null) {
+            List<String> candidates = packages.stream()
+                    .filter(name -> name.startsWith(root + ".") && name.endsWith(".api")).toList();
+            if (candidates.size() != 1) {
+                return unresolved(moduleId, null, inputs,
+                        "Cannot identify the contract package for module '" + moduleId + "' under '" + root
+                                + "'. Candidates: " + candidates + ".", "Pass -Dtopolith.adopt.api.");
+            }
+            api = candidates.getFirst();
+        } else if (!packages.contains(api)) {
+            return unresolved(moduleId, api, inputs, "Contract package '" + api + "' holds no class.",
+                    "Fix -Dtopolith.adopt.api.");
+        }
+        List<String> mains = classes.values().stream().filter(AdoptionReport::hasMain).map(type -> type.name)
+                .toList();
+        if (mains.isEmpty()) {
+            mains = classes.values().stream().filter(AdoptionReport::bootApplication).map(type -> type.name)
+                    .toList();
+        }
+        var checks = AdoptionChecks.analyze(model, index, effectivePom, moduleId, root, api, mains, unreadable,
+                options.dialect());
+        inputs = new InputsSummary(inputs.classes(), inputs.resources(), inputs.migrations() + checks.extraMigrations(),
+                List.copyOf(unreadable));
+        return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql());
+    }
+
+    private static List<String> roots(ClassPathModel model, AdoptionPom pom, String moduleId,
+                                      Map<String, ClassNode> classes) {
+        List<ModuleDescriptor> descriptors = model.modules().stream()
+                .filter(module -> module.id().equals(moduleId)).toList();
+        if (!descriptors.isEmpty()) return descriptors.stream().map(ModuleDescriptor::packageName).sorted().toList();
+
+        var libraryOutputs = pom.projects().stream()
+                .filter(project -> moduleId.equals(project.artifactId()) || (moduleId + "-module")
+                        .equals(project.artifactId()) && !project.bootRepackage())
+                .map(AdoptionPom.Project::output).filter(Objects::nonNull)
+                .map(path -> path.toAbsolutePath().normalize()).toList();
+        // Before descriptors exist, only project outputs identified by the POM establish library or API ownership.
+        var apiOutputs = pom.projects().stream()
+                .filter(project -> project.artifactId().endsWith("-api") && project.output() != null)
+                .map(project -> project.output().toAbsolutePath().normalize()).toList();
+        List<String> declared = model.classes().stream()
+                .filter(compiled -> {
+                    Path entry = compiled.resource().entry().toAbsolutePath().normalize();
+                    return libraryOutputs.isEmpty() ? !apiOutputs.contains(entry) : libraryOutputs.contains(entry);
+                })
+                .map(compiled -> classes.get(compiled.name())).filter(Objects::nonNull)
+                .filter(AdoptionReport::packageInfo)
+                .filter(type -> moduleId.equals(BytecodeIndex.value(
+                        BytecodeIndex.annotation(type, BytecodeIndex.MODULE), "id")))
+                .map(AdoptionReport::packageName).distinct().sorted().toList();
+        if (!declared.isEmpty()) return declared;
+
+        List<String> configured = pom.projects().stream().map(AdoptionPom.Project::bootMainClass)
+                .filter(name -> name != null && !name.isBlank()).distinct().sorted().toList();
+        if (!configured.isEmpty()) {
+            return configured.stream().map(name -> classes.get(name.replace('.', '/')))
+                    .filter(Objects::nonNull).map(AdoptionReport::packageName).distinct().sorted().toList();
+        }
+        List<String> applications = classes.values().stream()
+                .filter(AdoptionReport::bootApplication)
+                .map(AdoptionReport::packageName).distinct().sorted().toList();
+        if (!applications.isEmpty()) return applications;
+        return classes.values().stream().filter(AdoptionReport::hasMain)
+                .map(AdoptionReport::packageName).distinct().sorted().toList();
+    }
+
+    private static boolean hasMain(ClassNode type) {
+        int publicStatic = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+        return type.methods.stream().anyMatch(method -> method.name.equals("main")
+                && method.desc.equals("([Ljava/lang/String;)V") && (method.access & publicStatic) == publicStatic);
+    }
+
+    private static boolean bootApplication(ClassNode type) {
+        return BytecodeIndex.annotation(type, BOOT) != null
+                || BytecodeIndex.annotation(type, BOOT_CONFIGURATION) != null;
+    }
+
+    private static String packageName(ClassNode type) {
+        return BytecodeIndex.pkg(type.name);
+    }
+
+    private static boolean packageInfo(ClassNode type) {
+        return type.name.equals("package-info") || type.name.endsWith("/package-info");
+    }
+
+    private static boolean looksLikePath(String value) {
+        return value != null && (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0);
+    }
+
+    private static AdoptionReport unresolved(String moduleId, String apiPackage, InputsSummary inputs, String message,
+                                             String fix) {
+        var diagnostic = new Diagnostic(TopolithCode.TL0097, message, fix);
+        return new AdoptionReport(moduleId, apiPackage, inputs, List.of(diagnostic), List.of());
+    }
+}

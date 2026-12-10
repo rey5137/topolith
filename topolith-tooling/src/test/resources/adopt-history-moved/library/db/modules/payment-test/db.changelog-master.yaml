@@ -1,0 +1,3 @@
+databaseChangeLog:
+  - include:
+      file: db/modules/payment-test/payment.sql

@@ -1,0 +1,276 @@
+package io.github.rey5137.topolith.tooling.internal;
+
+import io.github.rey5137.topolith.tooling.AdoptionPom;
+import io.github.rey5137.topolith.tooling.AdoptionReport.Finding;
+import io.github.rey5137.topolith.tooling.AdoptionReport.Status;
+import io.github.rey5137.topolith.tooling.AdoptionReport.Step;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import java.util.stream.Stream;
+
+final class AdoptionMigrations {
+    private static final String FLYWAY = "flyway";
+    private static final String LIQUIBASE = "liquibase";
+    private static final Pattern SCRIPT = Pattern.compile("([VU]\\d.*__.+|R__.+)\\.sql");
+    private static final Pattern MASTER = Pattern.compile("db\\.changelog-master\\.(yaml|yml|xml|json|sql)");
+    private static final String COPY = "Run the history SQL once per existing database before the first deploy "
+            + "with the move and before starting the module runner. A rerun fails if the new tables already exist.";
+
+    record Result(Step step, String sql, int extraInputs) { }
+
+    private AdoptionMigrations() { }
+
+    static Result check(List<ClassPathModel.Resource> application, AdoptionPom pom, String id, String override,
+                        Set<String> unreadable) throws IOException {
+        Map<String, Set<String>> properties = new TreeMap<>();
+        for (var resource : application) {
+            if (!AdoptionConfiguration.applicationFile(resource.path())) continue;
+            AdoptionConfiguration.read(resource, unreadable).forEach((key, values) ->
+                    properties.computeIfAbsent(key, ignored -> new TreeSet<>()).addAll(values));
+        }
+        String destination = "db/modules/" + id;
+        var resources = new TreeMap<String, List<ClassPathModel.Resource>>();
+        for (var resource : application) {
+            resources.computeIfAbsent(resource.path(), ignored -> new ArrayList<>()).add(resource);
+        }
+        var paths = resources.navigableKeySet();
+        var flywayLocations = locations(properties, "spring.flyway.locations", "db/migration");
+        var changeLogs = locations(properties, "spring.liquibase.change-log");
+        var flywayOld = paths.stream().filter(path -> !inDirectory(path, destination) && script(path))
+                .filter(path -> flywayLocations.stream().anyMatch(location -> inDirectory(path, location))).toList();
+        var flywayMoved = paths.stream().filter(path -> inDirectory(path, destination) && script(path)).toList();
+        boolean defaultChangeLog = !properties.containsKey("spring.liquibase.change-log");
+        var liquibaseOld = paths.stream().filter(path -> !inDirectory(path, destination))
+                .filter(path -> defaultChangeLog ? directory(path).equals("db/changelog") && master(path)
+                        : changeLogs.contains(path)).toList();
+        var liquibaseMoved = paths.stream().filter(path -> directory(path).equals(destination) && master(path))
+                .toList();
+        boolean flyway = !flywayOld.isEmpty() || !flywayMoved.isEmpty();
+        boolean liquibase = !liquibaseOld.isEmpty() || !liquibaseMoved.isEmpty();
+        if (!flyway && !liquibase) return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()), null, 0);
+
+        var flywayTables = properties.getOrDefault("spring.flyway.table", Set.of("flyway_schema_history"));
+        var changeTables = properties.getOrDefault("spring.liquibase.database-change-log-table",
+                Set.of("databasechangelog"));
+        var lockTables = properties.getOrDefault("spring.liquibase.database-change-log-lock-table",
+                Set.of("databasechangeloglock"));
+        List<Finding> findings = new ArrayList<>();
+        describe(findings, FLYWAY, flywayOld, flywayMoved, flywayTables, destination);
+        describe(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, destination);
+        describe(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, destination);
+
+        var dialect = AdoptionHistorySql.dialect(pom, override);
+        boolean flywayTableKnown = oneTable(flywayTables);
+        boolean liquibaseTablesKnown = oneTable(changeTables) && oneTable(lockTables);
+        if (dialect == null) {
+            diagnose(findings, FLYWAY, flywayOld, flywayMoved, flywayTables, true);
+            diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, true);
+            diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, true);
+        }
+        if (!flywayTableKnown) diagnose(findings, FLYWAY, flywayOld, flywayMoved, flywayTables, false);
+        if (!oneTable(changeTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, false);
+        if (!oneTable(lockTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, false);
+        boolean tablesKnown = (!flyway || flywayTableKnown) && (!liquibase || liquibaseTablesKnown);
+        boolean pending = dialect == null || !tablesKnown || !flywayOld.isEmpty() || !liquibaseOld.isEmpty();
+        var step = new Step(5, "Migrations", pending ? Status.TODO : Status.DONE, findings);
+
+        var scan = new MigrationScan(resources, unreadable);
+        for (String path : flywayOld) scan.read(path);
+        for (String path : flywayMoved) scan.read(path);
+        var movedPaths = new TreeMap<String, String>();
+        for (String old : liquibaseOld) {
+            int extension = old.lastIndexOf('.');
+            if (extension > old.lastIndexOf('/')) {
+                String moved = destination + "/db.changelog-master" + old.substring(extension);
+                scan.walk(old, old, moved, destination, false, movedPaths);
+            } else {
+                scan.read(old);
+            }
+        }
+        for (String moved : liquibaseMoved) {
+            var former = changeLogs.stream().filter(path -> !inDirectory(path, destination)).toList();
+            if (former.isEmpty()) former = List.of("db/changelog/" + fileName(moved));
+            for (String old : former) scan.walk(moved, old, moved, destination, true, movedPaths);
+        }
+        if (dialect == null || !tablesKnown) return new Result(step, null, scan.extraInputs);
+
+        String suffix = "_" + id.replace('-', '_');
+        StringBuilder sql = new StringBuilder();
+        if (flyway) sql.append(dialect.flyway(flywayTables.iterator().next(), suffix));
+        if (liquibase) {
+            sql.append(dialect.liquibase(changeTables.iterator().next(), lockTables.iterator().next(), suffix,
+                    movedPaths));
+        }
+        return new Result(step, sql.toString(), scan.extraInputs);
+    }
+
+    private static void diagnose(List<Finding> findings, String tool, List<String> oldPaths, List<String> movedPaths,
+                                 Set<String> tables, boolean dialect) {
+        String names = String.join(", ", tables.stream().filter(AdoptionMigrations::validTable).sorted().toList());
+        Stream.concat(oldPaths.stream(), movedPaths.stream()).forEach(path -> findings.add(AdoptionChecks.finding(
+                dialect ? "migration-dialect" : "migration-history-table",
+                dialect ? "The history SQL dialect is undetermined."
+                        : "The existing history table names are undetermined.",
+                dialect ? "Set -Dtopolith.adopt.dialect to h2, postgresql, mysql, mariadb, sqlserver or oracle."
+                        : "Resolve the history table names for the database before copying history.",
+                "tool", tool, "path", path, "history-table", names)));
+    }
+
+    private static final class MigrationScan {
+        private final Map<String, List<ClassPathModel.Resource>> resources;
+        private final Set<String> unreadable;
+        private final Map<String, List<MigrationTables.Include>> includes = new TreeMap<>();
+        private int extraInputs;
+
+        private MigrationScan(Map<String, List<ClassPathModel.Resource>> resources, Set<String> unreadable) {
+            this.resources = resources;
+            this.unreadable = unreadable;
+        }
+
+        private List<MigrationTables.Include> read(String path) {
+            return includes.computeIfAbsent(path, key -> {
+                List<MigrationTables.Include> found = new ArrayList<>();
+                for (var resource : resources.getOrDefault(key, List.of())) {
+                    if (!ClassPathModel.migration(key)) extraInputs++;
+                    try {
+                        var migration = new ClassPathModel.Migration(resource.source(), key, null,
+                                new String(resource.bytes(), StandardCharsets.UTF_8));
+                        List<MigrationTables.Include> parsed = new ArrayList<>();
+                        if (MigrationTables.read(migration, parsed).isPresent()) found.addAll(parsed);
+                        else unreadable.add(key);
+                    } catch (IOException unavailable) {
+                        unreadable.add(key);
+                    }
+                }
+                return found.stream().distinct().toList();
+            });
+        }
+
+        private void walk(String path, String old, String moved, String destination, boolean alreadyMoved,
+                          Map<String, String> rewrites) {
+            var pending = new ArrayDeque<Changelog>();
+            var visited = new HashSet<String>();
+            String oldDirectory = directory(old);
+            pending.add(new Changelog(path, old, moved));
+            while (!pending.isEmpty()) {
+                var entry = pending.removeFirst();
+                if (!visited.add(entry.path())) continue;
+                if (!entry.old().equals(entry.moved())) rewrites.putIfAbsent(entry.old(), entry.moved());
+                for (var include : read(entry.path())) {
+                    String target = resolveInclude(entry.path(), include);
+                    if (target.isEmpty()) continue;
+                    var matches = include.directory()
+                            ? resources.keySet().stream().filter(candidate -> inDirectory(candidate, target))
+                                    .filter(ClassPathModel::migrationFormat).toList()
+                            : resources.containsKey(target) ? List.of(target) : List.<String>of();
+                    for (String child : matches) {
+                        if (alreadyMoved && inDirectory(child, destination)) {
+                            String relative = child.substring(destination.length() + 1);
+                            pending.add(new Changelog(child, under(oldDirectory, relative), child));
+                        } else if (!alreadyMoved) {
+                            String relative = inDirectory(child, oldDirectory)
+                                    ? child.substring(oldDirectory.length() + 1) : child;
+                            pending.add(new Changelog(child, child, under(destination, relative)));
+                        }
+                    }
+                }
+            }
+        }
+
+        private record Changelog(String path, String old, String moved) { }
+    }
+
+    private static String resolveInclude(String parent, MigrationTables.Include include) {
+        String value = include.path();
+        if (!include.relative() || value.startsWith("classpath:")) return classPath(value);
+        if (value.startsWith("/") || value.contains(":") || value.contains("\\")) return "";
+        try {
+            return classPath(Path.of(under(directory(parent), value)).normalize().toString());
+        } catch (InvalidPathException malformed) {
+            return "";
+        }
+    }
+
+    private static String under(String directory, String path) {
+        return directory.isEmpty() ? path : directory + "/" + path;
+    }
+
+    private static void describe(List<Finding> findings, String tool, List<String> oldPaths, List<String> movedPaths,
+                                 Set<String> tables, String destination) {
+        for (String path : oldPaths) describe(findings, tool, path, tables, "Move under " + destination + ". " + COPY);
+        for (String path : movedPaths) describe(findings, tool, path, tables, COPY);
+    }
+
+    private static void describe(List<Finding> findings, String tool, String path, Set<String> tables, String fix) {
+        for (String table : tables.stream().filter(AdoptionMigrations::validTable).sorted().toList()) {
+            findings.add(AdoptionChecks.finding("migration-history", "Copy the existing " + tool + " history.", fix,
+                    "tool", tool, "path", path, "history-table", table));
+        }
+    }
+
+    private static boolean oneTable(Set<String> tables) {
+        return tables.size() == 1 && validTable(tables.iterator().next());
+    }
+
+    private static boolean validTable(String table) {
+        return !table.isBlank() && table.chars().noneMatch(Character::isISOControl)
+                && !table.contains("/") && !table.contains("\\") && !table.contains(":") && !table.contains("$");
+    }
+
+    private static List<String> locations(Map<String, Set<String>> properties, String key, String... defaults) {
+        var values = properties.entrySet().stream()
+                .filter(entry -> entry.getKey().equals(key) || entry.getKey().startsWith(key + "["))
+                .flatMap(entry -> entry.getValue().stream()).toList();
+        if (values.isEmpty()) return List.of(defaults);
+        return values.stream().flatMap(value -> Arrays.stream(value.split(","))).map(String::strip)
+                .map(AdoptionMigrations::classPath).filter(path -> !path.isEmpty()).distinct().sorted().toList();
+    }
+
+    private static String classPath(String value) {
+        if (value.startsWith("classpath:")) value = value.substring("classpath:".length()).replaceFirst("^/+", "");
+        if (value.contains(":") || value.startsWith("/") || value.contains("..") || value.contains("\\")) return "";
+        return value.replaceFirst("/+$", "");
+    }
+
+    private static boolean inDirectory(String path, String location) {
+        if (path.startsWith(location + "/")) return true;
+        if (location.indexOf('*') < 0 && location.indexOf('?') < 0) return false;
+        try {
+            return FileSystems.getDefault().getPathMatcher("glob:" + location + "/**").matches(Path.of(path));
+        } catch (PatternSyntaxException | InvalidPathException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean script(String path) {
+        return SCRIPT.matcher(fileName(path)).matches();
+    }
+
+    private static boolean master(String path) {
+        return MASTER.matcher(fileName(path)).matches();
+    }
+
+    private static String directory(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? "" : path.substring(0, slash);
+    }
+
+    private static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+}

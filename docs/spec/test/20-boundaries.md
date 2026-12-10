@@ -33,8 +33,28 @@ field (record components, inherited fields included) of each event type a module
 An adopted repo can freeze existing architecture violations; new violations fail and the baseline only shrinks.
 Baseline tooling generates `META-INF/topolith/baseline/<id>.txt` from the frozen ArchUnit store, into an output
 directory that holds the referencing module's descriptor, or, given module ids, for the named modules into any
-directory such as `src/main/resources` (D-63). Each violation occupies one line in the format `<referencing class FQN> -> <referenced class FQN>`; blank lines
-and lines starting with `#` are ignored. Implements P-4, D-4 and D-25.
+directory such as `src/main/resources` (D-63). Each class reference occupies one line in the format
+`<referencing class FQN> -> <referenced class FQN>`. Blank lines and lines starting with `#` are ignored.
+Implements P-4, D-4 and D-25.
+
+A frozen cross-owner pair (R-ARCH-08) occupies a `table <module> -> <schema>.<table>` line in the attributed
+module's resource when the test context has one `DataSource`. With several, use
+`table <module> -> <bean>:<schema>.<table>`, where `<bean>` is the `DataSource` bean name. In both forms the writer
+uses the resolved schema and includes a catalog before the schema only when explicitly named (D-288). With
+several beans, a hit matches only a pair qualified by its own bean name.
+
+Only a `warn` run with `topolith.test.data-ownership.freeze=true` adds table pairs. The first freeze writes the
+pairs and a standalone `table-frozen` marker to the module's baseline. A freeze run against a baseline with that
+marker fails TL0030 naming the resource and marker, leaving the file unchanged. Normal `warn` and `fail` runs
+retain existing pairs and list unseen pairs as stale in the test summary. A frozen pair passes the ownership check.
+Remove stale pairs by hand or in a `warn` run with `topolith.test.data-ownership.prune=true`. The marker survives
+even after the last pair is removed. A removed pair cannot return (P-4, D-262, D-285, D-287).
+
+The TL0030 parser and both baseline writers accept the marker. `TopolithBaseline.generate` preserves table pairs
+and the marker while updating class references. The data-ownership writer preserves class references and retains
+the marker on prune. Keep files that contain only table pairs or the marker. A malformed `table` line fails
+TL0030 naming the resource and bad line. Repair table lines by hand and regenerate class references with
+`TopolithBaseline.generate` (D-58, D-262).
 
 - AC-ARCH-07 (M3.2): Existing frozen violations pass, while a new violation fails.
 - AC-ARCH-08 (M3.2): Removing a violation shrinks the frozen baseline; it cannot grow to accept a new violation.
@@ -47,6 +67,20 @@ and lines starting with `#` are ignored. Implements P-4, D-4 and D-25.
   descriptor root, or a second accepted copy fails TL0030 naming both (D-63). A baseline frozen by `verifyFrozen` and written by `generate` for a fixture with every
   covered reference kind lets startup pass, and a new unfrozen reference fails TL0012 naming only that pair.
 - AC-ARCH-16 (M3.3): A malformed packaged baseline fails startup with TL0030 naming its resource and bad line.
+- AC-ARCH-51 (M18.3): The first `warn` run with `topolith.test.data-ownership.freeze=true` writes the observed
+  cross-owner pairs and `table-frozen` in the module's existing baseline. Normal `warn` runs and `fail` runs
+  add no pairs, including with `freeze=true` under `fail`. Under `fail`, a frozen pair passes and a different,
+  unfrozen module or table pair fails.
+- AC-ARCH-52 (M18.3): Stale pairs are removed by a `warn` run with `topolith.test.data-ownership.prune=true` or
+  by hand. A `fail` run with the property set leaves the baseline unchanged. Pruning the last pair keeps
+  `table-frozen`. Restoring the access fails under `fail` and a later normal `warn` run cannot restore the pair.
+- AC-ARCH-53 (M18.3): The parser accepts a standalone `table-frozen` marker. A malformed `table` line fails
+  TL0030 naming its resource and bad line.
+- AC-ARCH-57 (M18.3): A partial run lists the unexercised frozen `table` pair as stale and preserves it on disk.
+- AC-ARCH-60 (M18.3): `TopolithBaseline.generate` preserves `table` lines and `table-frozen` while updating class
+  references, including a baseline containing only the marker. The data-ownership writer preserves class references.
+- AC-ARCH-61 (M18.3): A second `warn` freeze fails TL0030 naming the baseline and its marker, leaves the file
+  unchanged, and still fails after pruning all pairs.
 
 ### R-ARCH-04 — Startup ownership
 
@@ -111,5 +145,88 @@ which fail TL0019 alone. A `none` module and a non-default candidate never trigg
 - AC-ARCH-31 (M3.3): A module bean of a type not conditioned on by auto-configuration passes.
 - AC-ARCH-32 (M3.3): Persistence beans that make auto-configuration back off fail TL0019 without TL0031.
 - AC-ARCH-35 (M3.3): A module bean making a class-level missing-bean condition back off fails TL0031.
+
+### R-ARCH-08 — Data ownership
+
+A module claims the tables its managed entities map, using R-REP-02 to find the names, and the tables created by
+DDL in its `db/modules/<id>` migrations. Two different modules claiming the same table identity fail TL0102,
+naming the table, both modules and each claim's source entity or migration. A module claim takes precedence over
+host DDL for the same identity. The host owns only tables no module claims (D-260, D-283).
+
+For entity mappings, migration DDL and parsed SQL, a table's identity is the `DataSource` bean name and
+`schema.table`, with a catalog prefix only when explicitly named in the SQL or mapping (D-288). Claims and hits
+on different `DataSource` beans are independent. Resolve a missing schema against the connection's default
+schema, including when the listener records a hit. Fold unquoted identifiers according to the connection's
+`DatabaseMetaData.storesUpperCaseIdentifiers()` and `storesLowerCaseIdentifiers()` values. Keep unquoted
+identifiers as written if neither flag is set, and always keep quoted identifiers literal. Use the resolved
+table name for R-ARCH-03 baseline lines and R-TEST-07 recording, which always carries the bean name.
+
+Only internal and loopback modules contribute ownership or participate in attribution (INV-2). In external mode,
+statements on the remote provider are checked only in the provider's own test context.
+
+In test contexts `topolith-spring-test` wraps each `DataSource` bean with a statement listener. The mode is
+`topolith.test.data-ownership`, with `fail` by default, `warn` to log and pass, or `off` to install no wrapper
+or listener. Production contexts get no wrapper or new runtime dependency (INV-2).
+
+Resolve every referenced table in `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, upserts and statements with
+`WITH` blocks, including schema-qualified and quoted names. A `WITH` alias does not itself name a table. Count
+statements the parser cannot read and name them in the test summary. In `fail` mode an unparsed statement raises
+TL0101 only with `topolith.test.data-ownership.unparsed=fail` (D-261).
+
+Attribute a statement to the first available module in this order (D-282, D-284):
+
+1. The module named by the current `topolith.module.call` observation.
+2. On the server thread of a test-served contract request, the module of the matched Topolith-exposed contract
+   provider. Strip context and servlet paths when resolving the route. A matching prefix alone supplies no module.
+3. The current Spring transaction's opener. Map the declaring or target class in the transaction name Spring
+   sets for the `@Transactional` method to its module by package.
+4. The module whose package contains the innermost application frame.
+
+A flush at commit uses the same order. Statements with no attributable module belong to the host. Skip their
+ownership check and count and name them as unattributed in the test summary. The same check applies in internal
+and loopback mode (INV-6). A statement touching another module's table raises TL0100 in `fail` mode unless the
+pair is frozen (R-ARCH-03). The diagnostic names the module, table, owner, SQL and calling frame.
+The R-ARCH-03 baseline grows only on the first explicit `warn` freeze and can shrink on an explicit `warn` prune.
+
+- AC-ARCH-39 (M18.2): A cross-owner `JdbcTemplate` query fails with TL0100 naming the module, table, owner, SQL
+  and calling frame in internal and loopback mode.
+- AC-ARCH-40 (M18.2): A cross-owner native query fails with TL0100 naming the module, table, owner, SQL and
+  calling frame in internal and loopback mode.
+- AC-ARCH-41 (M18.2): When module A calls module B and B opens a transaction that flushes at commit, assert TL0100
+  in the provider's test context or log with B, the table, its owner, the SQL and the calling frame. In both
+  internal and loopback mode, assert that the call fails and the rejected write is rolled back.
+- AC-ARCH-42 (M18.2): On the loopback server thread at commit, with `http.server.requests` current and no module
+  frame supplying the provider id, attribute the flush to the matched Topolith-exposed contract provider. Exercise
+  the route with a context path and servlet mapping.
+- AC-ARCH-43 (M18.2): Run the same allowed own-table operation and rejected cross-owner operation as a pair in
+  internal and loopback mode. Both modes agree on the outcomes and on the reported module, table and owner.
+- AC-ARCH-44 (M18.2): Under `warn`, a cross-owner statement logs the violation and the operation passes.
+- AC-ARCH-45 (M18.2): Under `off`, no data-ownership wrapper or listener is installed.
+- AC-ARCH-46 (M18.2): An unparsed statement is counted and named in the test summary. Under `fail`, it passes
+  without `unparsed=fail` and fails with TL0101 when that setting is present.
+- AC-ARCH-47 (M18.2): A production context has no data-ownership wrapper.
+- AC-ARCH-48 (M18.2): A module in `none` contributes no owned tables or module attribution.
+- AC-ARCH-49 (M18.2): Resolve both entity and migration tables, including qualified and quoted identifiers.
+  Extract the physical tables from `WITH`, `MERGE` and upsert statements. An unowned table resolves to the host.
+  With `public` the default schema, `orders` and `public.orders` have the same identity across mappings, DDL and
+  parsed SQL. On a lower-folding database, quoted `"Orders"` stays literal and distinct. Changing the connection's
+  default catalog leaves these identities unchanged. An explicitly named catalog remains in the identity.
+- AC-ARCH-50 (M18.2): With competing candidates, use the module call observation first, then the matched provider,
+  then the current transaction's opener, then the innermost module frame. Exercise each candidate's precedence.
+- AC-ARCH-54 (M18.2): Entity/entity, entity/migration and migration/migration claims by two modules for the same
+  table on the same `DataSource` fail TL0102 naming both modules and sources. Include two module migrations with
+  `CREATE TABLE IF NOT EXISTS`. Equal table names on different `DataSource` beans allow both claims and each hit
+  resolves only against its own bean. When host DDL and one module claim the same identity, the module owns it.
+- AC-ARCH-55 (M18.2): A host executor invokes a module's `@Transactional` method through a JDK proxy. When the
+  write flushes at commit with no module observation, served route or module frame, TL0100 names the transaction
+  opener's module and the rejected write rolls back.
+- AC-ARCH-56 (M18.2): With no observation, served provider, module transaction opener or module frame, statements
+  execute as host statements without an ownership failure. Count and name them as unattributed in the summary.
+- AC-ARCH-58 (M18.3): With `public` as the default schema, freezing hits from `orders` and `public.orders` writes
+  only one pair for a given module and bean. The writer emits `public.orders` for one `DataSource` and
+  `ordersDataSource:public.orders` for several. Every pair contains a resolved schema, including pairs for tables
+  with quoted names or an explicit catalog.
+- AC-ARCH-59 (M18.2): A host handler under a module's `/<id>/…` prefix receives no route attribution. A matched
+  Topolith-exposed contract provider under that prefix receives attribution to its module.
 
 AC-ARCH-26 is retired: it was never defined, and the id is not reused because tests carry the ids.

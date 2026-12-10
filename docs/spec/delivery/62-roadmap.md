@@ -138,7 +138,9 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 |---|---|
 | C-1 through C-3: module configuration files | R-CONF-01, R-MODE-01, R-TOPO-04, R-AOT-01 |
 | A-1 through A-4: adoption goal, checks and apply | R-ADOPT-01 through R-ADOPT-03, R-BUILD-01 |
-| O-1 through O-4: ownership checks, baseline and report | R-ARCH-08, R-ARCH-03, R-REP-03 |
+| O-1, O-2: test data ownership and attribution | R-ARCH-08 (D-260, D-261, D-282 through D-284, D-288) |
+| O-3: explicit freeze and shrink-only table baseline | R-ARCH-03 (D-262, D-285, D-287, D-288) |
+| O-4: recorded shared tables | R-REP-03 (D-263, D-286 through D-288) |
 | P-1: adoption pilot and release | [M19 plan][m19-plan] |
 
 M19.1 defines P-1's ACs for the expected adopt report, shared contract tests and legacy database upgrade.

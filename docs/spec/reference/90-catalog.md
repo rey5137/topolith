@@ -41,7 +41,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0027 | A contract's exceptions cannot cross HTTP: a contract method of an internal, loopback or external module names a checked exception outside its api packages, or one that is abstract, not public, lacks a public `(String)` or no-arg constructor, or carries a `@ResponseStatus` that is not 4xx or 5xx (D-116); a concrete exception class in its api packages is not public, lacks a public `(String)` or no-arg constructor, or carries a `@ResponseStatus` (direct, composed or inherited) that is not 4xx or 5xx; or a contract’s methods cannot be read. Raised in every topology, a monolith too | failure | M2.3 (AC-EXT-30) |
 | TL0028 | A module is exposed (`topolith.modules.<id>.expose.enabled=true`) or `loopback` in a reactive (WebFlux) application, which has no exposure support (D-43, D-44, D-76); or `topolith.audiences.<a>.gateway.enabled=true` in a reactive host (D-140); or a listed audience an internal or loopback module declares in a reactive host (D-167) | failure | M2.4 (AC-EXT-11), M9.5 (AC-AUD-13) |
 | TL0029 | A provider bean of an internal module that implements a provided contract is a `final` handler class (a `@Controller`, `@RestController` or `@RequestMapping` type), so the class proxy that carries the contract transaction boundary (D-47) and the call observation (D-89) cannot be made; it fails whether or not a transaction manager or an `ObservationRegistry` bean exists, and turning observation off does not avoid it; the fix is a non-final class; a `final` provider that is not a handler takes an interface proxy | failure | M2.4 (AC-EXT-16) |
-| TL0030 | A packaged boundary baseline is malformed; regenerate it with `TopolithBaseline.generate`; a copy outside the module descriptor's root also fails (D-58, D-63) | failure | M3.3 (AC-ARCH-16) |
+| TL0030 | Malformed boundary baseline (including a malformed `table` line), copy outside the module descriptor's root, or an explicit table freeze against a baseline with `table-frozen` (D-58, D-63, D-262, D-287) | failure | M3.3 (AC-ARCH-16), M18.3 (AC-ARCH-53, AC-ARCH-61) |
 | TL0031 | An internal module default-candidate bean makes an auto-configuration back off (D-60); make it a non-default candidate and use a qualifier, or move it to the host | failure | M3.3 (AC-ARCH-28) |
 | TL0032 | A test class is in a loopback module's package or a subpackage, where D-81's caller rule would treat it as inside the module (D-85); move the test class out of the module's package | failure | M5 gate (AC-TEST-20) |
 | TL0033 | More than one `ModuleCallObservationConvention` bean exists, so the call observation's convention is ambiguous; keep one (D-89) | failure | M6.2 (AC-EXT-47) |
@@ -94,7 +94,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0080 | Event transport cannot prepare its outbound destination (D-199) | failure | M11.5 (AC-EVT-28) |
 | TL0081 | Report module unknown or implementation absent (D-211) | failure | M12.5 (AC-REP-04) |
 | TL0082 | Report found a blocker under `topolith.report.fail-on=blocker` (D-211) | failure | M12.5 (AC-REP-05) |
-| TL0083 | Report input unreadable or malformed (D-225, D-229, D-240) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27) |
+| TL0083 | Report input unreadable or malformed, including a recorded SQL hit sidecar (D-225, D-229, D-240, D-263) | failure | M12 gate (AC-REP-22), M13.3 (AC-REP-27), M18.3 (AC-REP-37) |
 | TL0084 | Recording coverage unavailable, including incomplete inventory (D-232, D-240) | failure | M13.5 (AC-TEST-47), M13.9 (AC-REP-33) |
 | TL0085 | Invalid topology file or selection (D-243) | failure | M14.2 (AC-TOPO-04) |
 | TL0086 | Known module missing from deployable (D-243) | failure | M14.3 (AC-TOPO-08) |
@@ -111,6 +111,9 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0097 | Adopt module or contract package absent or ambiguous (D-258) | failure | M17.3 (AC-ADOPT-04) |
 | TL0098 | Adopt apply target already exists (D-258) | failure | M17.3 (AC-ADOPT-14) |
 | TL0099 | Adopt step is `TODO` under `fail-on=todo` (D-258) | failure | M17.3 (AC-ADOPT-05) |
+| TL0100 | Test statement touches a table owned by another module under `fail`, with no frozen pair (D-260, D-262) | failure | M18.2 (AC-ARCH-39..41) |
+| TL0101 | Test statement cannot be parsed under `fail` with `topolith.test.data-ownership.unparsed=fail` (D-261) | failure | M18.2 (AC-ARCH-46) |
+| TL0102 | Two modules claim the same table identity on one `DataSource`, naming both claims and sources (D-283, D-288) | failure | M18.2 (AC-ARCH-54) |
 
 TL0085 through TL0089 are the R-TOPO-03 build checks. TL0085 covers unreadable/malformed YAML, unsupported version,
 unknown keys, duplicate mapping keys, invalid schema/values and an absent selected deployable. TL0087 covers both

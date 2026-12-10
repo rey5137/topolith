@@ -265,9 +265,9 @@ owner (`Q-n`). Rules live in the child specs; this file says why. A later decisi
 | D-257 | **Startup fails when a module configuration file sets a key outside `<id>.`, and when any module's descriptor root carries a root `application.*` or `config/application*` resource, whatever its mode** (RFC 0006 C-3) | Any other key changes the whole host; a root config file shadows another copy silently (INV-4) | RFC 0006, 2026-12-08; owner |
 | D-258 | **`topolith:adopt -Dtopolith.module=<id>` (contract package from `-Dtopolith.adopt.api` or a single `api` subpackage) reads one service's classes, resources and effective POM, reports each checklist step as `DONE`, `TODO` or `NOT_APPLICABLE` in `target/topolith/adopt/<id>.json` and `.md`, and fails under `-Dtopolith.adopt.fail-on=todo`, default `none`** (RFC 0006 A-1, A-2, A-4) | Shows how far a service is from bundling without a host, including the `/<id>` URL change | RFC 0006, 2026-12-08; owner |
 | D-259 | **`-Dtopolith.adopt.apply=true` writes only the descriptor `package-info.java` and moves `db/migration` to `db/modules/<id>`, with `<id>-history.sql` copying the existing migration history to the module's tracking table; it refuses when a target exists and never edits POMs, classes or configuration** (RFC 0006 A-3) | The other steps carry decisions a tool would make silently; the history copy keeps an existing database from running migrations twice | RFC 0006, 2026-12-08; owner |
-| D-260 | **A module owns the tables its managed entities map and its `db/modules/<id>` migrations create; in tests `topolith-spring-test` wraps each `DataSource` and, under `topolith.test.data-ownership` (`fail` by default, `warn`, `off`), fails a statement a module runs against another module's table, attributing it through the current `topolith.module.call` observation, else the innermost module frame** (RFC 0006 O-1, O-2) | A `DataSource` listener sees JPA, JDBC and jOOQ alike; test-only keeps parsing and the parser off production | RFC 0006, 2026-12-08; owner |
+| D-260 | **A module owns the tables its managed entities map and its `db/modules/<id>` migrations create. In tests `topolith-spring-test` wraps each `DataSource` and, under `topolith.test.data-ownership` (`fail` by default, `warn`, `off`), fails a statement a module runs against another module's table. Attribution uses the current `topolith.module.call` observation, then the matched served contract provider, then the current Spring transaction's opener, then the innermost module frame** (RFC 0006 O-1, O-2, D-282 through D-284) | A `DataSource` listener sees JPA, JDBC and jOOQ alike; test-only keeps parsing and the parser off production | RFC 0006, 2026-12-08; owner |
 | D-261 | **A statement the parser can't read is counted and named in the test summary and fails only with `topolith.test.data-ownership.unparsed=fail`** (RFC 0006 O-2) | Vendor SQL the parser can't read would otherwise block the whole check; counting keeps it visible | RFC 0006, 2026-12-08; owner |
-| D-262 | **Frozen cross-owner table access is a `table <module> -> <table>` line in the existing `META-INF/topolith/baseline/<id>.txt`, written from a `warn` run, shrink-only, malformed lines TL0030** (RFC 0006 O-3) | One baseline format and one failure code (D-4, P-4) | RFC 0006, 2026-12-08; owner |
+| D-262 | **Frozen table access uses a `table` line in `META-INF/topolith/baseline/<id>.txt`, shrink-only, malformed lines TL0030** (RFC 0006 O-3, D-287, D-288) | One baseline format and one failure code (D-4, P-4) | RFC 0006, 2026-12-08; owner |
 | D-263 | **In a recording build the ownership listener also records cross-owner hits; `topolith:report` adds them as `SHARED_TABLE` findings with `source: recorded`, calling site and count, an additive format change** (RFC 0006 O-4) | Completes the runtime side RFC 0005 deferred | RFC 0006, 2026-12-08; owner |
 | D-264 | **The pilot is `samples/legacy/inventory-service`, a legacy-shaped service checked by `topolith:adopt` against a committed expected report, and its adopted copy `samples/legacy/inventory` running standalone and in the monolith with the same contract tests** (RFC 0006 P-1) | Tracked files can't name a real legacy repo; the sample proves RFC 0001 §10's success criterion in CI | RFC 0006, 2026-12-08; owner |
 | D-265 | **Reserve host prefixes in module config (see below)** | Host-wide keys | M16.1, 2026-12-08; owner |
@@ -917,6 +917,85 @@ compiled resources in a single goal invocation.
 
 Source: owner, 2026-12-10. R-ADOPT-01, AC-ADOPT-03, AC-ADOPT-13, AC-ADOPT-14.
 
+### D-282 — Data ownership on a served contract route
+
+On a loopback or other test-served provider request, the data-ownership listener attributes server-thread statements
+to the module of the matched Topolith-exposed contract provider. Resolve the route after stripping the context and
+servlet paths as `RecordingServletFilter` does. A host handler under the same `/<id>/…` prefix receives no route
+attribution. A current `topolith.module.call` observation takes precedence. D-284 adds the transaction opener before
+the frame fallback. The rule is test-only and needs no server-side observation or runtime change.
+
+Spike 2 found only `http.server.requests` current on the loopback server thread at commit. The frame fallback at
+that point works only through CGLIB proxy frames.
+
+Source: RFC 0006 spike 2 and owner, 2026-12-10. R-ARCH-08, AC-ARCH-42, AC-ARCH-50, AC-ARCH-59.
+
+### D-283 — Conflicting table claims
+
+If two modules claim the same canonical table on the same `DataSource` (D-288) through entity mappings or migration
+DDL, the data-ownership check fails TL0102 naming both modules and their sources. This includes two migrations
+using `CREATE TABLE IF NOT EXISTS`. A module claim takes precedence over host DDL. The host owns only tables
+without a module claim.
+
+Idempotent DDL can succeed for two conflicting claims, so successful migration does not establish a unique owner.
+
+Source: owner, 2026-12-10. R-ARCH-08, AC-ARCH-54, TL0102.
+
+### D-284 — Transaction opener attribution
+
+Use the current `topolith.module.call` observation, then the served contract provider (D-282), then the current
+Spring transaction's opener, then the innermost module frame. Resolve the opener by mapping the declaring or target
+class in Spring's `@Transactional` transaction name to its module package. If none identifies a module, treat the
+statement as the host's, skip the ownership check, and count and name it as unattributed in the test summary.
+
+A JDK proxy can flush a transaction at commit after the module method's frame has unwound.
+
+Source: owner, 2026-12-10. R-ARCH-08, AC-ARCH-50, AC-ARCH-55, AC-ARCH-56. Amends D-260 and D-282.
+
+### D-285 — Explicit pruning of table baselines
+
+Normal runs retain every frozen table pair and list unseen pairs as stale in the test summary. Remove stale pairs
+only in a `warn` run with `topolith.test.data-ownership.prune=true` (D-287) or by hand. A removed pair cannot come
+back (P-4).
+
+A partial run may skip legitimate frozen accesses.
+
+Source: owner, 2026-12-10. R-ARCH-03, AC-ARCH-52, AC-ARCH-57. Amends D-262.
+
+### D-286 — Recorded shared-table severity
+
+A recorded `SHARED_TABLE` finding is a `BLOCKER` unless the attributed module's `table` baseline freezes that
+module and table pair, in which case it is a `COST`. `fail-on=blocker` fails on the unfrozen finding.
+
+A frozen hit retains evidence of the extraction cost while respecting the existing exception.
+
+Source: owner, 2026-12-10. R-REP-03, AC-REP-36. Amends D-263.
+
+### D-287 — Explicit one-time table freeze
+
+Only a `warn` run with `topolith.test.data-ownership.freeze=true` adds table pairs. The first freeze writes
+`table-frozen` to the module's baseline. A repeat freeze fails TL0030 naming the baseline and marker.
+The baseline parser and both writers accept the marker, and it survives pruning the last pair. Pruning with
+`topolith.test.data-ownership.prune=true` works only under `warn`.
+
+Keeping the marker after pruning prevents a later freeze from restoring a removed exception.
+
+Source: owner, 2026-12-10. R-ARCH-03, R-ARCH-08, AC-ARCH-51 through AC-ARCH-53, AC-ARCH-60, AC-ARCH-61, TL0030.
+Amends D-262 and D-285.
+
+### D-288 — DataSource-scoped table identity
+
+Identify a table by its `DataSource` bean name and resolved `schema.table`. Fold unquoted identifiers per
+`DatabaseMetaData` and keep quoted identifiers literal. Include a catalog only when named in SQL or the mapping.
+Claims and hits on different beans are independent. The listener resolves the default schema for each hit and
+always records the bean name. Baseline writers use the resolved name, prefixed with `<bean>:` when the context
+has several `DataSource` beans, so the offline report can match baseline text.
+
+Connection defaults can include a generated catalog name, and two beans can serve identically named tables.
+
+Source: owner, 2026-12-10. R-ARCH-03, R-ARCH-08, R-REP-03, R-TEST-07, AC-ARCH-49, AC-ARCH-54, AC-ARCH-58,
+AC-REP-38. Amends D-262, D-283 and D-286.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.
@@ -1282,8 +1361,10 @@ resource without depending on ArchUnit.
 
 ### D-58 — Malformed packaged baselines (M3.3)
 
-A malformed packaged boundary baseline fails startup with TL0030 naming the resource and bad line. Regenerate it
-with `TopolithBaseline.generate`. The baseline is read only from the descriptor's root (D-63).
+A malformed packaged boundary baseline fails startup with TL0030 naming the resource and bad line. Regenerate
+class-reference lines with `TopolithBaseline.generate`. Repair a malformed `table` line by hand using its canonical
+pair. The data-ownership writer generates table lines from `warn` runs subject to R-ARCH-03. The baseline is read
+only from the descriptor's root (D-63).
 
 ### D-59 — Topolith dependencies in module code (M3.3)
 

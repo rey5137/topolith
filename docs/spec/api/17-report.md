@@ -50,8 +50,8 @@ and `fix`, and a "Not visible to bytecode" list.
 | `kind` (recorded) | `CHATTY_CALL`, `BOUNCE_BACK`, `MEASURED_CALL_VOLUME` |
 
 Evidence keys per kind. Class values are binary names; a `member` is `Owner#name` plus a method descriptor, a field
-`Owner#name`, `super-interface` or `event type`; a `count` is a decimal string. Recorded kinds use `test` and
-`call-site` as defined in R-REP-03 (D-228).
+`Owner#name`, `super-interface` or `event type`; a `count` is a decimal string. Recorded call kinds use `test`
+and `call-site` as defined in R-REP-03 (D-228).
 
 | Kind | Evidence keys |
 | --- | --- |
@@ -59,6 +59,7 @@ Evidence keys per kind. Class values are binary names; a `member` is `Owner#name
 | `PROHIBITED_TYPE` | `contract` or `event` (the subject), `type` (the prohibited type), `member` (where it is used) |
 | `UNROUTABLE_CONTRACT` | Blocker: `contract`, `member` (the unroutable method). Cost (D-224), with the affected methods in `members` and no `member`: `contract`, `http-interface` (a D-49 HTTP interface extending it) for a contract that carries no `@HttpExchange`, or `contract` alone for a partly annotated contract |
 | `SHARED_TABLE` | `table` (the moved module's entity table, `catalog.schema.name` with absent parts left out), `entity` (the moved module's), then `other-entity` (another module's) or `migration` (class-path-relative path of the outside script) |
+| `SHARED_TABLE` (recorded) | `source` (`recorded`), `module` (attributed id), `table` (resolved name), `owner` (module id), `call-site` (SQL calling site), `count` (hits) |
 | `REMOTE_CALL_SITE` | `caller` (class), `callee` (contract), `count` (call sites) |
 | `TRANSACTIONAL_BOUNDARY` | `caller` (class), `member` (transactional method), `count` (remote calls) |
 | `CALL_IN_LOOP` | `caller` (class), `callee` (contract), `member` (origin method) |
@@ -150,8 +151,9 @@ iteration methods.
 
 **Selection and provenance (D-231, D-234).** The report reads R-TEST-07 v2 from
 `<topolith.test.record-calls.directory>/runs/<topolith.test.record-calls.run-id>/manifest.json` and exactly the class
-files it lists, in filename order. In a Maven recording build, `prepare-recording` at `initialize` generates the run
-id/claim and sets those project properties, sharing one normalized absolute root with Surefire/Failsafe; the root
+files and SQL hit sidecars it lists, in filename order. In a Maven recording build, `prepare-recording` at
+`initialize` generates the run id/claim and sets those project properties, sharing one normalized absolute root
+with Surefire/Failsafe. The root
 defaults to `${project.build.directory}/topolith/calls`. `finalize-recording` at `verify` seals it after successful
 class/launcher verification and test-JVM exit. Fixed plugin/Surefire/Failsafe wiring is in RFC 0005 Amendment 1;
 recording=true remains the only adopter setting. A test-only lifecycle explicitly finalizes before reporting.
@@ -182,10 +184,25 @@ configuration naming the property/value. No automatic legacy fallback. Empty v1 
 
 `inputs.recorded-files` counts class files consulted, including zero-call classes and selected empty v1 files,
 excluding claim/manifest/control files; `inputs.recorded-tests` counts distinct public `test` names in valid call
-rows. Missing unrequested, zero-call or unrelated valid evidence adds no recorded finding; retain static findings.
-Both outputs describe only tests run with enabled eligible internal observations, through the finalized recording
-window. Skipped modes, observations suppressed upstream and unexecuted code remain unmeasured. Fixture, autonomous,
-late, unattributed and linkage-gap activity is visible in audit, never silently treated as no work.
+rows. Retain static findings. Recorded call findings in both outputs describe only tests run with enabled eligible
+internal observations through the finalized recording window. Missing, unrequested or unrelated call evidence and
+zero-call classes add no recorded call finding. Skipped modes, observations suppressed upstream and unexecuted code
+remain unmeasured. Fixture, autonomous, late, unattributed and linkage-gap activity is visible in audit.
+
+**Recorded data ownership (D-263, D-286 through D-288).** In a recording build the R-ARCH-08 listener writes
+cross-owner hits to the R-TEST-07 SQL hit sidecars. From the selected finalized run, both outputs add a
+`SHARED_TABLE` finding with `source: recorded` for each module, `DataSource` bean, resolved table, owner and SQL
+calling site with hits across the extraction boundary. Include the bean name and calling site and sum the hit
+counts across that run's sidecars.
+
+For each hit, compare the recorded, resolved table text with the attributed module's R-ARCH-03 baseline. Use
+`<schema>.<table>` for a hit from a one-`DataSource` context and `<bean>:<schema>.<table>` otherwise, keeping
+any explicit catalog before the schema. The hit supplies the bean name and context's line form, so the report
+can match the text without a database connection. Only a matching `table` pair freezes the hit. A
+`table-frozen` marker alone supplies no pair. A finding is a `BLOCKER` if any hit in it is unfrozen and a
+`COST` if all are frozen. Under `fail-on=blocker`, an unfrozen hit fails the goal with TL0082. A frozen hit alone
+passes. Keep the static `SHARED_TABLE` findings and `report-version: 1`. A malformed sidecar fails with TL0083.
+A v2 run with no SQL hits remains valid and contributes no recorded `SHARED_TABLE` finding.
 
 **Coverage output (D-231, D-232, D-239).** Both outputs always carry an additive top-level `recording` object, including
 static reports without requested recording (JSON key order below; Markdown shows equivalent fields/tables), while
@@ -221,9 +238,8 @@ Only a version 2 recording manifest with the requested run ID can supply `covera
 Without such a manifest these fields are `unknown`. Recording coverage remains `unknown` when recording was
 requested, and both reports have empty findings (D-250).
 
-Only evidence crossing the selected module's extraction boundary produces a recorded finding: a row whose caller
-or callee is that module, or a nested chain containing an edge into or out of it. Ignore unrelated valid evidence.
-The three kinds are:
+For recorded calls, keep rows whose caller or callee is the selected module and nested chains containing an edge
+into or out of it. Ignore unrelated valid evidence. The three call finding kinds are:
 
 - **Chatty call — cost (`CHATTY_CALL`):** One root call makes more than `topolith.report.chatty-threshold` calls to
   the same callee, contract and method, summing callers as R-TEST-07 specifies. The property defaults to `10` and is
@@ -268,12 +284,13 @@ keys keep `report-version: 1` (D-223).
 
 **Invalid recorded inputs (D-229).** A file that cannot be opened or decoded as UTF-8, an incomplete or invalid JSON
 line, a blank line, a non-object row, a missing required key, a wrong value type or a violated R-TEST-07 count or chain
-constraint makes the input unreadable. So do a `test` class differing from the filename, a duplicate test/tuple across
-any files, repeated root ordinals within a row, or root counts inconsistent with `count` or `largest-per-root`.
-Unknown keys are ignored. Only an explicitly selected empty v1 file is valid. A v2 file requires the ordered
-header/call/audit envelope, matching class identity, supported format version, typed counters, valid reason entries
-and the R-TEST-07 reconciliation rules; wrong envelope/version or inconsistent counts are TL0083. A well-formed
-foreign run id, incomplete status or unresolved coverage is TL0084 instead. A missing listed file is incomplete;
+constraint makes the input unreadable. For class files, so do a `test` class differing from the filename, a duplicate
+test/tuple across class files, repeated root ordinals within a row, or root counts inconsistent with `count` or
+`largest-per-root`. Unknown keys are ignored. Only an explicitly selected empty v1 class file is valid. A v2 class
+file requires the ordered header/call/audit envelope, matching class identity, supported format version, typed
+counters, valid reason entries and the R-TEST-07 reconciliation rules. SQL sidecars follow R-TEST-07's
+`sql-header`/`sql-hit` envelope and SQL tuple rules. Wrong envelope/version or inconsistent counts are TL0083.
+A well-formed foreign run id, incomplete status or unresolved coverage is TL0084. A missing listed file is incomplete;
 an existing unreadable one is TL0083. List bad inputs using normalized names (`calls/<filename>` for v1,
 `calls/runs/<id>/<filename>` or `manifest.json`/`claim.json` within that run for v2), never absolute local paths.
 Fail the goal with TL0083 naming the file under both `fail-on=none` and `blocker`; do not silently discard bad rows and
@@ -332,12 +349,26 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
   Guide/CHANGELOG document automatic Maven run ownership, exact goal/property wiring, the sole recording opt-in,
   IDE/non-Maven id/path selection, configurable 5 s deadline, audits/capabilities, exclusions, legacy unknown coverage
   and TL0083/TL0084 failures. CI consumes the same named finalized run, without guessing from disk.
+- AC-REP-36 (M18.3): A selected finalized run with repeated cross-owner hits at a SQL calling site on a test-served
+  provider thread produces a `SHARED_TABLE` finding with `source: recorded`, the calling site and the exact hit
+  count in Markdown and JSON. An unfrozen pair is a `BLOCKER` and fails with TL0082 under `fail-on=blocker`. The
+  same hit with a frozen pair is a `COST` and passes under `fail-on=blocker` in the absence of other blockers.
+  Unrelated hits and an existing v2 run without SQL hits add no recorded table finding. Static findings and
+  `report-version: 1` are preserved.
+- AC-REP-37 (M18.3): Accept a valid `sql-header`/`sql-hit` sidecar and aggregate the same SQL tuple from two
+  participants. Reject a malformed listed sidecar, including a nonpositive count, with TL0083 under both
+  `fail-on` settings. A well-formed sidecar from another run or outside the selected manifest fails TL0084.
+- AC-REP-38 (M18.3): Compare the baseline and recorded resolved names without Spring or a database. In a
+  one-`DataSource` context a schema-qualified pair freezes the hit even though the sidecar carries a bean name.
+  In a multi-`DataSource` context, a bean-qualified pair freezes only hits for that bean. Identical table names
+  on different beans yield separate findings and counts. An unfrozen hit contributes a blocker when its baseline
+  contains only `table-frozen`.
 
 ### R-REP-04 — Precision
 
 A blocker must come only from a rule Topolith already enforces (R-ARCH-02, R-ARCH-03, TL0026 or TL0044) or an exact
-table-name match, catalog and schema included. Inferred loops, transactions and crossing events are costs, never
-blockers (D-212).
+table-name match, catalog and schema included. Recorded SQL uses the R-ARCH-08 identity and the R-REP-03 baseline
+match. Inferred loops, transactions and crossing events are costs, never blockers (D-212).
 Recorded chatty and bounce-back evidence is also a cost, never a blocker; measured volume is info. Unattributed,
 late, fixture or unlinked starts cannot justify a test-named recorded finding, and missing evidence cannot establish
 safety (R-REP-03, D-226, D-228, D-230 through D-235). Display their audit counts/reasons and capability limits in both

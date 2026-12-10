@@ -38,6 +38,7 @@ class AdoptionHistoryTest {
     @Test
     void ac_adopt_10_names_default_history_and_distinguishes_moved_and_absent_migrations() throws IOException {
         var legacy = fixture("history-default").analyze();
+        assertFalse(legacy.hasMovedScripts());
         var step = step(legacy, 5, Status.TODO);
         evidence(step, "tool", "flyway", "path", "db/migration/V1__payment.sql",
                 "history-table", "flyway_schema_history");
@@ -51,6 +52,7 @@ class AdoptionHistoryTest {
         assertTrue(fix.contains("rerun fails"));
 
         var moved = fixture("history-moved").analyze();
+        assertTrue(moved.hasMovedScripts());
         evidence(step(moved, 5, Status.DONE), "tool", "flyway", "path", "db/modules/payment-test/V1__payment.sql",
                 "history-table", "flyway_schema_history");
         assertRewrite(moved.historySql(), "db/changelog/db.changelog-master.yaml", "db.changelog-master.yaml");
@@ -59,6 +61,7 @@ class AdoptionHistoryTest {
         assertFalse(moved.historySql().contains("IF NOT EXISTS"));
 
         var empty = fixture("handlers-empty").analyze();
+        assertFalse(empty.hasMovedScripts());
         assertEquals(List.of(), step(empty, 5, Status.NOT_APPLICABLE).findings());
         assertNull(empty.historySql());
     }
@@ -197,6 +200,7 @@ class AdoptionHistoryTest {
         var report = fixture.analyze("postgresql");
         var finding = evidence(step(report, 5, Status.TODO), "tool", tool, "property", "spring." + tool + "." + key);
         assertEquals("migration-history-schema", finding.kind());
+        assertTrue(report.hasMovedScripts());
         assertNull(report.historySql());
     }
 

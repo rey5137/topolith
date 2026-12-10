@@ -21,9 +21,11 @@ public final class AdoptionChecks {
     private AdoptionChecks() { }
 
     @Incubating
-    public record Result(List<Step> steps, String historySql, int extraMigrations,
+    public record Result(List<Step> steps, MigrationHistory history, int extraMigrations,
                          boolean descriptorMissing, List<MigrationMove> migrationMoves,
                          List<String> referencesNeedingEdits) { }
+
+    public record MigrationHistory(String sql, boolean hasMovedScripts) { }
 
     @Incubating
     public record MigrationMove(Path output, String source, String target, MoveKind kind) { }
@@ -31,11 +33,12 @@ public final class AdoptionChecks {
     @Incubating
     public enum MoveKind { FILE, FLYWAY_SCRIPT }
 
-    public static String movedMigrationHistory(ClassPathModel model, AdoptionPom pom, String id, String dialect,
-                                               Set<String> unreadable) throws IOException {
+    public static MigrationHistory migrationHistory(ClassPathModel model, AdoptionPom pom, String id, String dialect,
+                                                     Set<String> unreadable) throws IOException {
         var resources = model.resources().stream().filter(resource -> Files.isDirectory(resource.entry())).toList();
         var migrations = AdoptionMigrations.check(resources, pom, id, dialect, unreadable);
-        return migrations.hasMovedScripts() ? migrations.sql() : null;
+        return new MigrationHistory(migrations.hasMovedScripts() ? migrations.sql() : null,
+                migrations.hasMovedScripts());
     }
 
     public static Result analyze(ClassPathModel model, BytecodeIndex index, AdoptionPom pom, String id, String root,
@@ -78,7 +81,8 @@ public final class AdoptionChecks {
                 AdoptionConfiguration.check(resources, resourceProperties, id, unreadable),
                 AdoptionPersistence.check(index, classes, root), migrations.step(),
                 index.adoptionPaths(applicationClasses, id, api), AdoptionBoot.check(pom));
-        return new Result(steps, migrations.sql(), migrations.extraInputs(), !declared,
+        var history = new MigrationHistory(migrations.sql(), migrations.hasMovedScripts());
+        return new Result(steps, history, migrations.extraInputs(), !declared,
                 migrations.moves(), migrations.referencesNeedingEdits());
     }
 

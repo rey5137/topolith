@@ -5,6 +5,7 @@ import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.tooling.internal.AdoptionChecks;
+import io.github.rey5137.topolith.tooling.internal.AdoptionChecks.MigrationHistory;
 import io.github.rey5137.topolith.tooling.internal.BytecodeIndex;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
 import org.objectweb.asm.Opcodes;
@@ -32,22 +33,22 @@ public final class AdoptionReport {
     private final InputsSummary inputs;
     private final List<Diagnostic> diagnostics;
     private final List<Step> steps;
-    private final String historySql;
+    private final MigrationHistory history;
     private final AdoptionApply.Plan applyPlan;
 
     AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
                    List<Step> steps) {
-        this(moduleId, apiPackage, inputs, diagnostics, steps, null, null);
+        this(moduleId, apiPackage, inputs, diagnostics, steps, new MigrationHistory(null, false), null);
     }
 
     private AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
-                           List<Step> steps, String historySql, AdoptionApply.Plan applyPlan) {
+                           List<Step> steps, MigrationHistory history, AdoptionApply.Plan applyPlan) {
         this.moduleId = moduleId;
         this.apiPackage = apiPackage;
         this.inputs = inputs;
         this.diagnostics = List.copyOf(diagnostics);
         this.steps = List.copyOf(steps);
-        this.historySql = historySql;
+        this.history = history;
         this.applyPlan = applyPlan;
     }
 
@@ -61,7 +62,7 @@ public final class AdoptionReport {
     public AdoptionReport withDiagnostic(Diagnostic diagnostic) {
         var all = new ArrayList<>(diagnostics);
         all.add(Objects.requireNonNull(diagnostic, "diagnostic"));
-        return new AdoptionReport(moduleId, apiPackage, inputs, all, steps, historySql, applyPlan);
+        return new AdoptionReport(moduleId, apiPackage, inputs, all, steps, history, applyPlan);
     }
 
     AdoptionApply.Plan applyPlan() { return applyPlan; }
@@ -73,11 +74,14 @@ public final class AdoptionReport {
             all.add(finding);
             return new Step(step.step(), step.name(), Status.TODO, all);
         }).toList();
-        return new AdoptionReport(moduleId, apiPackage, inputs, diagnostics, updated, historySql, applyPlan);
+        return new AdoptionReport(moduleId, apiPackage, inputs, diagnostics, updated, history, applyPlan);
     }
 
     /** History-copy SQL, or {@code null} when no script can be generated. */
-    public String historySql() { return historySql; }
+    public String historySql() { return history.sql(); }
+
+    /** Whether the analysis found scripts already under the module migration directory. */
+    public boolean hasMovedScripts() { return history.hasMovedScripts(); }
 
     @Incubating
     public record Options(String apiPackage, String dialect) {
@@ -117,7 +121,7 @@ public final class AdoptionReport {
         ClassPathModel model = ClassPathModel.readForAdoption(classPath);
         AdoptionReport report = analyzePackages(model, effectivePom, moduleId, options);
         if (report.diagnostics.isEmpty() || looksLikePath(moduleId)) return report;
-        String history = AdoptionChecks.movedMigrationHistory(model, effectivePom, moduleId, options.dialect(),
+        var history = AdoptionChecks.migrationHistory(model, effectivePom, moduleId, options.dialect(),
                 new TreeSet<>(report.inputs.unreadable()));
         return new AdoptionReport(moduleId, report.apiPackage, report.inputs, report.diagnostics, report.steps,
                 history, null);
@@ -215,7 +219,7 @@ public final class AdoptionReport {
         if (libraryOwnsRoot) descriptorOutput = libraryOutput;
         var plan = new AdoptionApply.Plan(checks.descriptorMissing() ? root : null, descriptorOutput,
                 checks.migrationMoves(), checks.referencesNeedingEdits());
-        return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql(), plan);
+        return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.history(), plan);
     }
 
     private record DeclaredRoots(List<String> packages, List<Path> outputs) { }

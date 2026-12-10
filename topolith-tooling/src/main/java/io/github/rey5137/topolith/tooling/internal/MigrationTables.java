@@ -30,6 +30,10 @@ final class MigrationTables {
             "addDefaultValue", "dropDefaultValue", "addPrimaryKey", "dropPrimaryKey", "addUniqueConstraint",
             "dropUniqueConstraint", "addAutoIncrement", "addCheckConstraint", "dropCheckConstraint",
             "setTableRemarks", "setColumnRemarks");
+    private static final Map<String, String> REFERENCE_ATTRIBUTES = Map.of(
+            "include", "file", "includeAll", "path", "sqlFile", "path", "loadData", "file",
+            "loadUpdateData", "file", "createProcedure", "path", "createView", "path");
+    private static final List<String> COLUMN_FILES = List.of("valueBlobFile", "valueClobFile");
     private static final Pattern DOLLAR = Pattern.compile("\\$(?:[A-Za-z_][A-Za-z_0-9]*)?\\$");
 
     private MigrationTables() { }
@@ -72,26 +76,29 @@ final class MigrationTables {
     private static final Pattern SQL_INCLUDE =
             Pattern.compile("(?im)^--(includeAll|include) +(?:file|path):([^\\s]+)([^\\r\\n]*)");
 
-    record Include(String path, boolean relative, boolean directory) { }
+    record Reference(String path, boolean relative, String kind) {
+        boolean directory() { return kind.equals("includeAll"); }
+        boolean changelog() { return directory() || kind.equals("include"); }
+    }
 
     /** The literal tables a script touches, or empty when the script cannot be parsed. */
     static Optional<Set<Table>> read(ClassPathModel.Migration migration) {
         return read(migration, new ArrayList<>());
     }
 
-    static Optional<Set<Table>> read(ClassPathModel.Migration migration, List<Include> includes) {
+    static Optional<Set<Table>> read(ClassPathModel.Migration migration, List<Reference> references) {
         String path = migration.path().toLowerCase(Locale.ROOT);
         if (path.endsWith(".sql")) {
             var directives = SQL_INCLUDE.matcher(migration.text());
             while (directives.find()) {
-                includes.add(new Include(directives.group(2),
+                references.add(new Reference(directives.group(2),
                         directives.group(3).contains("relativeToChangelogFile:true"),
-                        directives.group(1).equalsIgnoreCase("includeAll")));
+                        directives.group(1).equalsIgnoreCase("includeAll") ? "includeAll" : "include"));
             }
             return Optional.of(sql(migration.text()));
         }
-        if (path.endsWith(".xml")) return xml(migration.text(), includes);
-        return yaml(migration.text(), includes);
+        if (path.endsWith(".xml")) return xml(migration.text(), references);
+        return yaml(migration.text(), references);
     }
 
     private static Set<Table> sql(String text) {
@@ -174,7 +181,7 @@ final class MigrationTables {
         return code.toString();
     }
 
-    private static Optional<Set<Table>> xml(String text, List<Include> includes) {
+    private static Optional<Set<Table>> xml(String text, List<Reference> references) {
         Set<Table> names = new TreeSet<>();
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
@@ -185,11 +192,17 @@ final class MigrationTables {
                 while (reader.hasNext()) {
                     if (reader.next() == javax.xml.stream.XMLStreamConstants.START_ELEMENT) {
                         String element = reader.getLocalName();
-                        if (element.equals("include") || element.equals("includeAll")) {
-                            boolean directory = element.equals("includeAll");
-                            String path = reader.getAttributeValue(null, directory ? "path" : "file");
-                            if (path != null) includes.add(new Include(path, Boolean.parseBoolean(
-                                    reader.getAttributeValue(null, "relativeToChangelogFile")), directory));
+                        String attribute = REFERENCE_ATTRIBUTES.get(element);
+                        if (attribute != null) {
+                            String path = reader.getAttributeValue(null, attribute);
+                            if (path != null) references.add(new Reference(path, Boolean.parseBoolean(
+                                    reader.getAttributeValue(null, "relativeToChangelogFile")), element));
+                        }
+                        if (element.equals("column")) {
+                            for (String field : COLUMN_FILES) {
+                                String path = reader.getAttributeValue(null, field);
+                                if (path != null) references.add(new Reference(path, true, field));
+                            }
                         }
                         String name = reader.getAttributeValue(null, "tableName");
                         if (name != null && TABLE_CHANGES.contains(reader.getLocalName())) {
@@ -207,21 +220,21 @@ final class MigrationTables {
         return Optional.of(names);
     }
 
-    private static Optional<Set<Table>> yaml(String text, List<Include> includes) {
+    private static Optional<Set<Table>> yaml(String text, List<Reference> references) {
         Set<Table> names = new TreeSet<>();
         var options = new LoaderOptions();
         options.setCodePointLimit(Integer.MAX_VALUE);
         var parser = new Yaml(new SafeConstructor(options));
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
-            for (Object document : parser.loadAll(text)) collectChanges(document, names, includes, seen);
+            for (Object document : parser.loadAll(text)) collectChanges(document, names, references, seen);
         } catch (YAMLException invalid) {
             return Optional.empty();
         }
         return Optional.of(names);
     }
 
-    private static void collectChanges(Object value, Set<Table> names, List<Include> includes, Set<Object> seen) {
+    private static void collectChanges(Object value, Set<Table> names, List<Reference> references, Set<Object> seen) {
         if (value == null || !seen.add(value)) return;
         if (value instanceof Map<?, ?> mapping) {
             for (var entry : mapping.entrySet()) {
@@ -229,18 +242,26 @@ final class MigrationTables {
                         && change.get("tableName") instanceof String table) {
                     names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
                 }
-                boolean directory = "includeAll".equals(entry.getKey());
-                if ((directory || "include".equals(entry.getKey())) && entry.getValue() instanceof Map<?, ?> include
-                        && include.get(directory ? "path" : "file") instanceof String path) {
-                    includes.add(new Include(path, Boolean.parseBoolean(
-                            String.valueOf(include.get("relativeToChangelogFile"))), directory));
+                if (entry.getKey() instanceof String kind && entry.getValue() instanceof Map<?, ?> change) {
+                    String attribute = REFERENCE_ATTRIBUTES.get(kind);
+                    if (attribute != null && change.get(attribute) instanceof String path) {
+                        references.add(new Reference(path, Boolean.parseBoolean(
+                                String.valueOf(change.get("relativeToChangelogFile"))), kind));
+                    }
+                    if (kind.equals("column")) {
+                        for (String field : COLUMN_FILES) {
+                            if (change.get(field) instanceof String path) {
+                                references.add(new Reference(path, true, field));
+                            }
+                        }
+                    }
                 }
                 if (!"preConditions".equals(entry.getKey()) && !"preconditions".equals(entry.getKey())) {
-                    collectChanges(entry.getValue(), names, includes, seen);
+                    collectChanges(entry.getValue(), names, references, seen);
                 }
             }
         } else if (value instanceof Iterable<?> sequence) {
-            for (Object child : sequence) collectChanges(child, names, includes, seen);
+            for (Object child : sequence) collectChanges(child, names, references, seen);
         }
     }
 

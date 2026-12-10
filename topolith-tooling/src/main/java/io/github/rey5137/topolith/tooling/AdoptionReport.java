@@ -176,7 +176,7 @@ public final class AdoptionReport {
         inputs = new InputsSummary(inputs.classes(), inputs.resources(), inputs.migrations() + checks.extraMigrations(),
                 List.copyOf(unreadable));
         var plan = new AdoptionApply.Plan(checks.descriptorMissing() ? root : null,
-                checks.migrationMoves(), checks.includesNeedingEdits());
+                checks.migrationMoves(), checks.referencesNeedingEdits());
         return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql(), plan);
     }
 

@@ -118,11 +118,16 @@ report says to run the script once per existing database before the first deploy
 
 - **Step 2:** writes `package-info.java` with `@TopolithModule(id = "<id>", api = ...)` in the root package, when the
   descriptor finding is `TODO`.
-- **Step 5:** moves the scripts from each configured Flyway location (Liquibase: the changelog tree) to
-  `db/modules/<id>`, when the migration finding is `TODO`.
+- **Step 5:** moves scripts from each configured Flyway location or the configured Liquibase changelog and its
+  referenced migration files to `db/modules/<id>`, when the migration finding is `TODO`. Relative Liquibase
+  `sqlFile` payloads move with their changelog when their references still resolve. Unrelated resources stay in
+  place, including when the changelog is at the classpath root (D-279).
 
 When a change needs judgment, `apply` skips that change, leaves its step `TODO` with a finding naming the reason,
 and still makes the other steps' changes and writes the reports (D-278).
+Step 5 skips the move when a Liquibase `sqlFile` would need a reference edit. If a Maven resource output prefix
+excludes the destination, apply uses a single alternative resource root that can supply the target classpath path.
+With zero or multiple alternatives it skips step 5 and names the destination (D-279).
 
 `apply` checks targets only for the steps it acts on and refuses with TL0098, naming the file, when such a target
 already exists (the `package-info.java` or a file under `db/modules/<id>`), making no change. A `DONE` step is skipped,
@@ -136,6 +141,7 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
 - AC-ADOPT-13 (M17.3): `apply=true` writes `package-info.java` and moves the scripts and leaves every POM, class and
   configuration file byte-identical. After a recompile the report's descriptor finding for the missing annotation and
   the step 5 move finding are gone; only the processor-option finding of step 2 remains when the POM lacks it.
+  Moving a classpath-root Liquibase changelog leaves `application.properties` and unrelated static files in place.
 - AC-ADOPT-14 (M17.3): A second `apply=true` run on an applied tree changes nothing. An existing `package-info.java`
   with step 2 `TODO`, and an existing file under `db/modules/<id>` with step 5 `TODO`, each refuse with TL0098 naming
   that file and leave the tree unchanged. A `DONE` step's targets are never checked.
@@ -150,6 +156,7 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
 - AC-ADOPT-17 (M17.3): Each of TL0097, TL0098 and TL0099 has a goal test asserting its exact code and a message that
   names the input, the file or the `TODO` steps.
 - AC-ADOPT-21 (M17.3): With `fail-on=none`, apply succeeds and writes both reports when it skips a Liquibase move
-  that would require editing an `include` or `includeAll`, or a descriptor write when no selected project's compile
-  source roots contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies
-  the other step's change and leaves the rest of the source tree unchanged (D-278).
+  that would require editing an `include`, `includeAll` or `sqlFile`, a move from a prefixed resource root without
+  a unique alternative destination root, or a descriptor write when no selected project's compile source roots
+  contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies the other
+  step's change and leaves the rest of the source tree unchanged (D-278, D-279).

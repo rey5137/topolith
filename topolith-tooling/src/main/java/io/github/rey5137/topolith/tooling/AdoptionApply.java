@@ -16,7 +16,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -26,7 +28,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class AdoptionApply {
     private AdoptionApply() { }
 
-    record Plan(String rootPackage, List<MigrationMove> moves, List<String> includesNeedingEdits) { }
+    record Plan(String rootPackage, List<MigrationMove> moves, List<String> referencesNeedingEdits) { }
 
     /** Source directories that produce a project's compiled output. */
     @Incubating
@@ -60,11 +62,11 @@ public final class AdoptionApply {
         Plan plan = report.applyPlan();
         if (plan == null) return new Result(false, report);
         List<MigrationMove> moves = plan.moves();
-        if (!moves.isEmpty() && !plan.includesNeedingEdits().isEmpty()) {
+        if (!moves.isEmpty() && !plan.referencesNeedingEdits().isEmpty()) {
             report = report.withFinding(5, new Finding("apply-skipped",
-                    Map.of("includes", String.join(", ", plan.includesNeedingEdits())),
-                    "Liquibase includes need edits before moving the changelogs.",
-                    "Move the changelogs and update the listed includes manually."));
+                    Map.of("references", String.join(", ", plan.referencesNeedingEdits())),
+                    "Liquibase references need edits before moving the migrations.",
+                    "Move the migrations and update the listed references manually."));
             moves = List.of();
         }
         Map<Path, Move> targets = new LinkedHashMap<>();
@@ -91,13 +93,24 @@ public final class AdoptionApply {
             }
             var planned = moves.stream().collect(Collectors.groupingBy(MigrationMove::output,
                     Collectors.mapping(MigrationMove::source, Collectors.toSet())));
+            var unmapped = new TreeSet<String>();
             for (MigrationMove migration : moves) {
                 var layout = layout(layouts, migration.output(), migration.source());
-                Move move = move(layout.resources(), migration);
-                addMove(targets, outputTargets, migration.output(), move);
-                for (MigrationMove extra : sourceCompanions(migration, move, planned.get(migration.output()))) {
-                    addMove(targets, outputTargets, extra.output(), move(layout.resources(), extra));
+                Path source = prepareMove(layout.resources(), migration, targets, outputTargets, unmapped);
+                String name = migration.source() + ".conf";
+                if (migration.kind() == MoveKind.FLYWAY_SCRIPT && !planned.get(migration.output()).contains(name)
+                        && Files.exists(Path.of(source + ".conf"), NOFOLLOW_LINKS)) {
+                    var extra = new MigrationMove(migration.output(), name, migration.target() + ".conf",
+                            MoveKind.FILE);
+                    prepareMove(layout.resources(), extra, targets, outputTargets, unmapped);
                 }
+            }
+            if (!unmapped.isEmpty()) {
+                report = report.withFinding(5, new Finding("apply-skipped",
+                        Map.of("targets", String.join(", ", unmapped)),
+                        "No unique resource root can supply the listed migration targets.",
+                        "Move the migrations manually to a resource root that supplies those classpath paths."));
+                targets.clear();
             }
             write(descriptor, targets.values());
         } catch (FileAlreadyExistsException existing) {
@@ -105,7 +118,7 @@ public final class AdoptionApply {
             return new Result(false, report.withDiagnostic(new Diagnostic(TopolithCode.TL0098,
                     "Adoption target already exists: " + existing.getFile() + ".", "Clear the conflicting target.")));
         }
-        return new Result(!moves.isEmpty(), report);
+        return new Result(!targets.isEmpty(), report);
     }
 
     private static void addMove(Map<Path, Move> targets, Set<Path> outputTargets, Path output, Move move)
@@ -114,37 +127,6 @@ public final class AdoptionApply {
         if (!outputTargets.add(output.resolve(move.name())) || targets.putIfAbsent(move.target(), move) != null) {
             throw new FileAlreadyExistsException(move.name());
         }
-    }
-
-    private static List<MigrationMove> sourceCompanions(MigrationMove migration, Move move, Set<String> planned)
-            throws IOException {
-        if (migration.kind() == MoveKind.FLYWAY_SCRIPT) {
-            String name = migration.source() + ".conf";
-            if (!planned.contains(name) && Files.exists(Path.of(move.source() + ".conf"), NOFOLLOW_LINKS)) {
-                String target = migration.target() + ".conf";
-                return List.of(new MigrationMove(migration.output(), name, target, MoveKind.FILE));
-            }
-        } else if (migration.kind() == MoveKind.LIQUIBASE_MASTER) {
-            Path parent = move.source().getParent();
-            Path destination = move.target().getParent();
-            int sourcePrefix = migration.source().lastIndexOf('/') + 1;
-            int targetPrefix = migration.target().lastIndexOf('/') + 1;
-            var companions = new ArrayList<MigrationMove>();
-            try (var paths = Files.walk(parent)) {
-                for (Path path : paths.filter(file -> !file.startsWith(destination))
-                        .filter(file -> !Files.isDirectory(file, NOFOLLOW_LINKS)).sorted().toList()) {
-                    String relative = parent.relativize(path).toString()
-                            .replace(path.getFileSystem().getSeparator(), "/");
-                    String source = migration.source().substring(0, sourcePrefix) + relative;
-                    if (!planned.contains(source)) {
-                        String target = migration.target().substring(0, targetPrefix) + relative;
-                        companions.add(new MigrationMove(migration.output(), source, target, MoveKind.FILE));
-                    }
-                }
-            }
-            return companions;
-        }
-        return List.of();
     }
 
     private static Descriptor descriptor(AdoptionReport report, String root, Path sourcePackage)
@@ -166,11 +148,11 @@ public final class AdoptionApply {
         return layout;
     }
 
-    private static Move move(List<Resources> resources, MigrationMove migration) throws IOException {
-        for (Resources candidate : resources) {
-            Path candidateTarget = candidate.path(migration.target());
-            if (candidateTarget != null) requireVacant(candidateTarget, migration.target());
-        }
+    private static Path prepareMove(List<Resources> resources, MigrationMove migration, Map<Path, Move> targets,
+                                    Set<Path> outputTargets, Set<String> unmapped) throws IOException {
+        var destinations = resources.stream().map(root -> root.path(migration.target()))
+                .filter(Objects::nonNull).distinct().toList();
+        for (Path target : destinations) requireVacant(target, migration.target());
         var sources = resources.stream().filter(root -> root.path(migration.source()) != null).toList();
         var present = sources.stream().filter(root -> Files.exists(root.path(migration.source()), NOFOLLOW_LINKS))
                 .toList();
@@ -184,8 +166,13 @@ public final class AdoptionApply {
             throw new IOException("Migration source is not a regular file: " + migration.source());
         }
         Path target = root.path(migration.target());
-        if (target == null) throw new IOException("Resource output prefix excludes " + migration.target());
-        return new Move(source, target, migration.target());
+        if (target == null && destinations.size() == 1) target = destinations.getFirst();
+        if (target == null) {
+            unmapped.add(migration.target());
+        } else {
+            addMove(targets, outputTargets, migration.output(), new Move(source, target, migration.target()));
+        }
+        return source;
     }
 
     private static void requireVacant(Path target, String name) throws IOException {

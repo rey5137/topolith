@@ -877,6 +877,18 @@ and tells the user to run the goal on the owning project. TL0098 still applies o
 
 Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-21.
 
+### D-279 — Adopt apply moves referenced migrations
+
+Step 5 moves only migration files referenced by a configured location or changelog. A Liquibase changelog at the
+classpath root leaves unrelated resources in place. A relative `sqlFile` moves with its changelog when the reference
+still resolves. A `sqlFile` move that needs a reference edit leaves step 5 `TODO` with a finding.
+
+When the source resource root's Maven output prefix excludes the destination, apply uses a unique alternative root
+that can supply the target path. With zero or multiple alternatives, step 5 stays `TODO` with a finding naming the
+target. Both skips follow D-278, so the descriptor step and reports still run.
+
+Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-13, AC-ADOPT-21.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -589,6 +589,9 @@ class AdoptMojoTest {
         String target = "db/modules/acct/" + script;
         write(source, sql);
         write(resource("legacy/db/migration/" + script, true), sql);
+        if (destinationRoots == 2) {
+            write(temp.resolve("src/resources-0").resolve(target), "create table other(id int);\n");
+        }
         var before = outsideTarget();
 
         mojo.execute();
@@ -606,6 +609,73 @@ class AdoptMojoTest {
             assertEquals(before, outsideTarget().stream().filter(entry -> !entry.equals(added)).toList());
             assertFalse(Files.exists(output("acct-history.sql")));
         }
+    }
+
+    @Test
+    void ac_adopt_21_apply_skips_sql_file_with_a_placeholder_reference() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.failOn = "none";
+        mojo.dialect = "h2";
+        String master = "db/changelog/db.changelog-master.yaml";
+        String changelog = """
+                databaseChangeLog:
+                  - property:
+                      name: payload
+                      value: changes/init.sql
+                  - changeSet:
+                      id: 1
+                      author: acct
+                      changes:
+                        - sqlFile:
+                            path: ${payload}
+                            relativeToChangelogFile: true
+                """;
+        String payload = "db/changelog/changes/init.sql";
+        String sql = "create table acct(id int);\n";
+        writeResource(master, changelog);
+        writeResource(payload, sql);
+
+        mojo.execute();
+
+        assertSkippedStep(5, "references", master, "sqlFile ${payload}");
+        assertEquals(changelog, Files.readString(resource(master, false)));
+        assertEquals(sql, Files.readString(resource(payload, false)));
+        assertFalse(Files.exists(resource("db/modules/acct", false)));
+        assertTrue(Files.readString(descriptor()).contains("@TopolithModule(id = \"acct\""));
+        assertTrue(Files.isRegularFile(output("acct.md")));
+    }
+
+    @Test
+    void ac_adopt_20_history_includes_placed_flyway_but_excludes_skipped_liquibase() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.failOn = "none";
+        mojo.dialect = "h2";
+        writeResource("db/modules/acct/V1__init.sql", "create table payment(id int);\n");
+        String master = "db/changelog/db.changelog-master.yaml";
+        String payload = "db/changelog/init.sql";
+        writeResource(master, """
+                databaseChangeLog:
+                  - changeSet:
+                      id: 1
+                      author: acct
+                      changes:
+                        - sqlFile:
+                            path: db/changelog/init.sql
+                            relativeToChangelogFile: false
+                """);
+        writeResource(payload, "create table acct(id int);\n");
+
+        mojo.execute();
+
+        assertSkippedStep(5, "references", master, "sqlFile " + payload);
+        String sql = Files.readString(output("acct-history.sql"));
+        assertTrue(sql.contains("CREATE TABLE \"flyway_schema_history_acct\""), sql);
+        assertTrue(sql.contains("INSERT INTO \"flyway_schema_history_acct\" SELECT * FROM \"flyway_schema_history\";"),
+                sql);
+        assertFalse(sql.contains("DATABASECHANGELOG"), sql);
+        assertFalse(sql.contains("FILENAME"), sql);
     }
 
     @Test

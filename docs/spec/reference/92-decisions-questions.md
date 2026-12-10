@@ -881,11 +881,13 @@ Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-21.
 
 Step 5 moves only migration files referenced by a configured location or changelog. A Liquibase changelog at the
 classpath root leaves unrelated resources in place. A relative `sqlFile` moves with its changelog when the reference
-still resolves. A `sqlFile` move that needs a reference edit leaves step 5 `TODO` with a finding.
+still resolves. A `sqlFile` move that needs a reference edit leaves step 5 `TODO` with a finding. A placeholder in
+a relative `sqlFile` path leaves the changelog and payload in place, and the finding names the placeholder.
 
 When the source resource root's Maven output prefix excludes the destination, apply uses a unique alternative root
 that can supply the target path. With zero or multiple alternatives, step 5 stays `TODO` with a finding naming the
-target. Both skips follow D-278, so the descriptor step and reports still run.
+target. With two alternatives, a target file in one of them still leaves step 5 skipped. Both kinds of skip follow
+D-278, so the descriptor step and reports still run.
 
 Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-13, AC-ADOPT-21.
 
@@ -898,6 +900,8 @@ Liquibase schema or default schema, in that order for each tool. It qualifies th
 An ambiguous schema leaves step 5 `TODO` with a finding. Unresolved locations and ambiguous history schemas
 prevent history SQL generation. When a run writes the reports with no script to publish, it deletes the previous
 history script, including on TL0097.
+When Flyway scripts are already in the module migration directory and apply skips the Liquibase move, the script
+contains only Flyway history SQL.
 
 Source: owner, 2026-12-10. R-ADOPT-02, R-ADOPT-03, AC-ADOPT-10, AC-ADOPT-18, AC-ADOPT-20, AC-ADOPT-21.
 

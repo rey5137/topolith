@@ -132,8 +132,9 @@ public final class AdoptMojo extends AbstractMojo {
         Files.writeString(directory.resolve(module + ".md"), ReportWriters.adoptionMarkdown(report));
         Files.writeString(directory.resolve(module + ".json"), ReportWriters.adoptionJson(report));
         Path history = directory.resolve(module + "-history.sql");
-        if ((report.hasMovedScripts() || migrationsMoved) && report.historySql() != null) {
-            Files.writeString(history, report.historySql());
+        String sql = report.historySqlForReport(migrationsMoved);
+        if (sql != null) {
+            Files.writeString(history, sql);
         } else {
             Files.deleteIfExists(history);
         }

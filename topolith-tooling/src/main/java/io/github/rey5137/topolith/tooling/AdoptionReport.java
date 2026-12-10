@@ -38,7 +38,7 @@ public final class AdoptionReport {
 
     AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
                    List<Step> steps) {
-        this(moduleId, apiPackage, inputs, diagnostics, steps, new MigrationHistory(null, false), null);
+        this(moduleId, apiPackage, inputs, diagnostics, steps, new MigrationHistory(null, false, null, null), null);
     }
 
     private AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
@@ -79,6 +79,11 @@ public final class AdoptionReport {
 
     /** History-copy SQL, or {@code null} when no script can be generated. */
     public String historySql() { return history.sql(); }
+
+    /** History-copy SQL for tools with migrations in the module directory after this run. */
+    public String historySqlForReport(boolean migrationsMoved) {
+        return migrationsMoved ? history.appliedSql() : history.existingSql();
+    }
 
     /** Whether the analysis found scripts already under the module migration directory. */
     public boolean hasMovedScripts() { return history.hasMovedScripts(); }

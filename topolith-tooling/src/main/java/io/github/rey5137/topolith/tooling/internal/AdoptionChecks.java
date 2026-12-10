@@ -25,7 +25,7 @@ public final class AdoptionChecks {
                          boolean descriptorMissing, List<MigrationMove> migrationMoves,
                          List<String> referencesNeedingEdits) { }
 
-    public record MigrationHistory(String sql, boolean hasMovedScripts) { }
+    public record MigrationHistory(String sql, boolean hasMovedScripts, String existingSql, String appliedSql) { }
 
     @Incubating
     public record MigrationMove(Path output, String source, String target, MoveKind kind) { }
@@ -36,9 +36,8 @@ public final class AdoptionChecks {
     public static MigrationHistory migrationHistory(ClassPathModel model, AdoptionPom pom, String id, String dialect,
                                                      Set<String> unreadable) throws IOException {
         var resources = model.resources().stream().filter(resource -> Files.isDirectory(resource.entry())).toList();
-        var migrations = AdoptionMigrations.check(resources, pom, id, dialect, unreadable);
-        return new MigrationHistory(migrations.hasMovedScripts() ? migrations.sql() : null,
-                migrations.hasMovedScripts());
+        var history = AdoptionMigrations.check(resources, pom, id, dialect, unreadable).history();
+        return history.hasMovedScripts() ? history : new MigrationHistory(null, false, null, null);
     }
 
     public static Result analyze(ClassPathModel model, BytecodeIndex index, AdoptionPom pom, String id, String root,
@@ -81,8 +80,7 @@ public final class AdoptionChecks {
                 AdoptionConfiguration.check(resources, resourceProperties, id, unreadable),
                 AdoptionPersistence.check(index, classes, root), migrations.step(),
                 index.adoptionPaths(applicationClasses, id, api), AdoptionBoot.check(pom));
-        var history = new MigrationHistory(migrations.sql(), migrations.hasMovedScripts());
-        return new Result(steps, history, migrations.extraInputs(), !declared,
+        return new Result(steps, migrations.history(), migrations.extraInputs(), !declared,
                 migrations.moves(), migrations.referencesNeedingEdits());
     }
 

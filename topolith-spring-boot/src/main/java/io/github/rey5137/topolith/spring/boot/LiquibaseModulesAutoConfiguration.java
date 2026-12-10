@@ -86,15 +86,20 @@ class LiquibaseModulesAutoConfiguration {
             implements InitializingBean, BeanNameAware, ResourceLoaderAware {
         private final SpringLiquibase liquibase;
 
-        ModuleLiquibase(SpringLiquibase liquibase) {
+        ModuleLiquibase(String id, SpringLiquibase liquibase) {
+            super(id);
             this.liquibase = liquibase;
         }
+
+        @Override public SpringLiquibase migrationRunner() { return liquibase; }
+
+        @Override public DataSource dataSource() { return liquibase.getDataSource(); }
 
         static ModuleLiquibase create(String id, String own, String host, ConfigurableListableBeanFactory factory,
                 Environment environment) {
             ClassLoader loader = factory.getBeanClassLoader();
             String changeLog = ModuleMigrations.location(id) + "/" + ModuleMigrations.migrations(loader, id).master();
-            return new ModuleLiquibase(own == null
+            return new ModuleLiquibase(id, own == null
                     ? ModuleChangelogsRegistrar.moduleLiquibase(factory, environment, id, changeLog, host)
                     : ModuleChangelogsRegistrar.ownLiquibase(factory.getBean(own, DataSource.class), id, changeLog));
         }

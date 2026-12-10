@@ -996,6 +996,31 @@ Connection defaults can include a generated catalog name, and two beans can serv
 Source: owner, 2026-12-10. R-ARCH-03, R-ARCH-08, R-REP-03, R-TEST-07, AC-ARCH-49, AC-ARCH-54, AC-ARCH-58,
 AC-REP-38. Amends D-262, D-283 and D-286.
 
+### D-289 — Data-ownership model placement
+
+`topolith-core` resolves table identities and validates claims using JDK JDBC metadata. It also supplies the table
+name rules and migration declaration reader shared by R-REP-02 and the test check. The Spring test integration
+supplies the DataSource bean, managed entity mappings, and migration sources for each claim.
+
+Source: M18.2 ownership-model placement. R-ARCH-08, R-REP-02, INV-7.
+
+### D-290 — SQL during test context initialization
+
+Build the ownership model once the singleton migration runners and entity managers are initialized. The test summary
+counts and names intercepted SQL before that point as pre-activation SQL, including application initialization SQL.
+
+Source: M18.2 review round 1. R-ARCH-08.
+
+### D-291 — Unresolved migration table placeholders
+
+Apply the selected runner's placeholder or changelog parameter settings when discovering migration tables.
+If a migration table name still contains a placeholder, omit the claim and count and name it in the test summary
+with its DataSource and migration source. Discovery reads only runners that have already been created, so it never
+creates a runner or runs a migration. A runner it cannot read, such as a version without a field it inspects,
+never fails startup: count and name it in the summary as an unreadable migration runner.
+
+Source: M18.2 review round 2. R-ARCH-08.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

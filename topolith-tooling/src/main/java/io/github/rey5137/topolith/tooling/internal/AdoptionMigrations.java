@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.tooling.internal;
 
+import io.github.rey5137.topolith.core.internal.MigrationTableNames.Reference;
 import io.github.rey5137.topolith.tooling.AdoptionPom;
 import io.github.rey5137.topolith.tooling.AdoptionReport.Finding;
 import io.github.rey5137.topolith.tooling.AdoptionReport.Status;
@@ -201,7 +202,7 @@ final class AdoptionMigrations {
     private static final class MigrationScan {
         private final Map<String, List<ClassPathModel.Resource>> resources;
         private final Set<String> unreadable;
-        private final Map<String, List<MigrationTables.Reference>> references = new TreeMap<>();
+        private final Map<String, List<Reference>> references = new TreeMap<>();
         private final Map<String, String> plannedMoves = new TreeMap<>();
         private final Set<String> referencesNeedingEdits = new TreeSet<>();
         private int extraInputs;
@@ -211,15 +212,15 @@ final class AdoptionMigrations {
             this.unreadable = unreadable;
         }
 
-        private List<MigrationTables.Reference> read(String path) {
+        private List<Reference> read(String path) {
             return references.computeIfAbsent(path, key -> {
-                List<MigrationTables.Reference> found = new ArrayList<>();
+                List<Reference> found = new ArrayList<>();
                 for (var resource : resources.getOrDefault(key, List.of())) {
                     if (!ClassPathModel.migration(key)) extraInputs++;
                     try {
                         var migration = new ClassPathModel.Migration(resource.source(), key, null,
                                 new String(resource.bytes(), StandardCharsets.UTF_8));
-                        List<MigrationTables.Reference> parsed = new ArrayList<>();
+                        List<Reference> parsed = new ArrayList<>();
                         if (MigrationTables.read(migration, parsed).isPresent()) found.addAll(parsed);
                         else unreadable.add(key);
                     } catch (IOException unavailable) {
@@ -285,14 +286,14 @@ final class AdoptionMigrations {
             return previous == null || previous.equals(target);
         }
 
-        private void needsEdit(Changelog entry, MigrationTables.Reference reference, String target) {
+        private void needsEdit(Changelog entry, Reference reference, String target) {
             referencesNeedingEdits.add(entry.path() + " → " + reference.kind() + " " + target);
         }
 
         private record Changelog(String path, String old, String moved) { }
     }
 
-    private static String resolveReference(String parent, MigrationTables.Reference reference) {
+    private static String resolveReference(String parent, Reference reference) {
         String value = reference.path();
         if (!reference.relative() || value.startsWith("classpath:")) return classPath(value);
         if (value.startsWith("/") || value.contains(":") || value.contains("\\")) return "";

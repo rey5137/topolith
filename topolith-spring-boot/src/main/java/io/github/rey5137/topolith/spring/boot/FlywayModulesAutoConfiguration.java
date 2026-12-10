@@ -77,9 +77,14 @@ class FlywayModulesAutoConfiguration {
     static final class ModuleFlyway extends ModuleRunner implements InitializingBean {
         private final Flyway flyway;
 
-        ModuleFlyway(Flyway flyway) {
+        ModuleFlyway(String id, Flyway flyway) {
+            super(id);
             this.flyway = flyway;
         }
+
+        @Override public Flyway migrationRunner() { return flyway; }
+
+        @Override public DataSource dataSource() { return flyway.getConfiguration().getDataSource(); }
 
         static ModuleFlyway create(String id, String own, String host, ConfigurableListableBeanFactory factory,
                 Environment environment) {
@@ -89,7 +94,7 @@ class FlywayModulesAutoConfiguration {
         static ModuleFlyway createForRuntime(String id, String own, String host,
                 ConfigurableListableBeanFactory factory, Environment environment, boolean nativeImage) {
             ClassLoader loader = factory.getBeanClassLoader();
-            return new ModuleFlyway(own == null
+            return new ModuleFlyway(id, own == null
                     ? ModuleMigrationsRegistrar.moduleFlyway(factory, environment, loader, id, host, nativeImage)
                     : ModuleMigrationsRegistrar.ownFlyway(factory.getBean(own, DataSource.class), loader, id,
                             nativeImage));

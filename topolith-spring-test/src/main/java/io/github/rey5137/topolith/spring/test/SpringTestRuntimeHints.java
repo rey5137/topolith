@@ -1,10 +1,13 @@
 package io.github.rey5137.topolith.spring.test;
 
 import java.util.List;
+import java.util.Map;
+import javax.sql.DataSource;
 
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.TypeReference;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.ReflectionUtils;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;
 
@@ -38,6 +41,16 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             "reactor.netty.http.client.HttpClient",
             "org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer");
 
+    // Probed only by the data-ownership check, so hinted only for a context that installs it.
+    private static final List<String> OWNERSHIP_PROBED_TYPES = List.of(
+            "jakarta.servlet.http.HttpServletRequest",
+            "jakarta.persistence.EntityManagerFactory",
+            "org.flywaydb.core.Flyway",
+            MigrationOwnership.FLYWAY_INITIALIZER,
+            MigrationOwnership.LIQUIBASE,
+            "org.springframework.jdbc.datasource.DelegatingDataSource",
+            "org.springframework.orm.jpa.EntityManagerFactoryInfo");
+
     @Override
     public void registerHints(RuntimeHints hints, ClassLoader classLoader) {
         registerPresenceHints(hints, classLoader);
@@ -53,6 +66,37 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
             }
             return (generation, code) ->
                     registerRecordingHints(generation.getRuntimeHints(), factory.getBeanClassLoader());
+        }
+    }
+
+    static final class DataOwnershipHints
+            implements org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor {
+        @Override
+        public org.springframework.beans.factory.aot.BeanFactoryInitializationAotContribution processAheadOfTime(
+                org.springframework.beans.factory.config.ConfigurableListableBeanFactory factory) {
+            if (!factory.containsBeanDefinition(DataOwnership.class.getName())) return null;
+            boolean jdbc = factory.getBeanNamesForType(DataSource.class, true, false).length > 0;
+            return (generation, code) -> {
+                var hints = generation.getRuntimeHints();
+                registerOwnershipPresenceHints(hints, factory.getBeanClassLoader());
+                if (!jdbc) return;
+                for (var type : List.of(java.sql.Connection.class, java.sql.Statement.class,
+                        java.sql.PreparedStatement.class, java.sql.CallableStatement.class,
+                        java.sql.DatabaseMetaData.class, java.sql.ResultSet.class)) {
+                    hints.proxies().registerJdkProxy(type);
+                    hints.reflection().registerType(type, MemberCategory.INVOKE_PUBLIC_METHODS);
+                }
+                var fields = Map.of(MigrationOwnership.FLYWAY_INITIALIZER, MigrationOwnership.INITIALIZER_FLYWAY,
+                        MigrationOwnership.LIQUIBASE, MigrationOwnership.LIQUIBASE_PARAMETERS);
+                fields.forEach((name, field) -> {
+                    if (!ClassUtils.isPresent(name, factory.getBeanClassLoader())) return;
+                    // A runner version without the field is read as unavailable; hint only a field that exists.
+                    var runner = ClassUtils.resolveClassName(name, factory.getBeanClassLoader());
+                    if (ReflectionUtils.findField(runner, field) != null) {
+                        hints.reflection().registerType(TypeReference.of(name), type -> type.withField(field));
+                    }
+                });
+            };
         }
     }
 
@@ -99,5 +143,9 @@ class SpringTestRuntimeHints implements RuntimeHintsRegistrar {
 
     void registerPresenceHints(RuntimeHints hints, ClassLoader classLoader) {
         PROBED_TYPES.forEach(name -> hints.reflection().registerTypeIfPresent(classLoader, name));
+    }
+
+    static void registerOwnershipPresenceHints(RuntimeHints hints, ClassLoader classLoader) {
+        OWNERSHIP_PROBED_TYPES.forEach(name -> hints.reflection().registerTypeIfPresent(classLoader, name));
     }
 }

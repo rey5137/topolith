@@ -13,11 +13,15 @@ import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;
 import org.springframework.aot.hint.TypeReference;
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
+import org.springframework.aot.test.generate.TestGenerationContext;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.core.io.support.SpringFactoriesLoader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +71,8 @@ class ClassPresenceRuntimeHintsTest {
                         }
                     } else if (file.equals("ByValue.java") && Set.of("contract", "name").contains(argument)) {
                         computed.add(file + ":" + argument);
+                    } else if (file.equals("StatementAttribution.java") && argument.equals("type")) {
+                        computed.add(file + ":" + argument);
                     } else if (file.equals("SpringTestRuntimeHints.java") && argument.equals("name")) {
                         // Runtime hint registration iterates the already audited fixed probe list.
                     } else if (file.equals("SpringTestRuntimeHints.java") && argument.equals("customizer")) {
@@ -78,10 +84,11 @@ class ClassPresenceRuntimeHintsTest {
             }
         }
         // Descriptor-driven contract names have type hints from TopologyRuntimeHints.
-        assertEquals(Set.of("ByValue.java:contract", "ByValue.java:name"), computed);
-        assertEquals(25, names.size());
+        assertEquals(Set.of("ByValue.java:contract", "ByValue.java:name", "StatementAttribution.java:type"), computed);
+        assertEquals(32, names.size());
         RuntimeHints hints = new RuntimeHints();
         new SpringTestRuntimeHints().registerPresenceHints(hints, getClass().getClassLoader());
+        SpringTestRuntimeHints.registerOwnershipPresenceHints(hints, getClass().getClassLoader());
         for (String name : names) {
             if (!org.springframework.util.ClassUtils.isPresent(name, getClass().getClassLoader())) {
                 assertFalse(RuntimeHintsPredicates.reflection().onType(TypeReference.of(name)).test(hints), name);
@@ -110,6 +117,26 @@ class ClassPresenceRuntimeHintsTest {
             assertTrue(RuntimeHintsPredicates.reflection()
                     .onType(TypeReference.of("org.springframework.web.client.RestClient")).test(hints));
         }
+    }
+
+    @Test
+    void ac_arch_47_ownership_presence_hints_come_only_from_a_context_with_the_check() {
+        String probe = "org.springframework.jdbc.datasource.DelegatingDataSource";
+        ClassLoader loader = getClass().getClassLoader();
+        RuntimeHints global = new RuntimeHints();
+        SpringFactoriesLoader.forResourceLocation("META-INF/spring/aot.factories", loader)
+                .load(RuntimeHintsRegistrar.class).forEach(registrar -> registrar.registerHints(global, loader));
+        assertFalse(RuntimeHintsPredicates.reflection().onType(TypeReference.of(probe)).test(global));
+
+        var hints = new SpringTestRuntimeHints.DataOwnershipHints();
+        var production = new DefaultListableBeanFactory();
+        assertNull(hints.processAheadOfTime(production));
+        var test = new DefaultListableBeanFactory();
+        test.registerBeanDefinition(DataOwnership.class.getName(), new RootBeanDefinition(DataOwnership.class));
+        var generation = new TestGenerationContext(ClassPresenceRuntimeHintsTest.class);
+        hints.processAheadOfTime(test).applyTo(generation, null);
+        assertTrue(RuntimeHintsPredicates.reflection().onType(TypeReference.of(probe))
+                .test(generation.getRuntimeHints()));
     }
 
     @Test

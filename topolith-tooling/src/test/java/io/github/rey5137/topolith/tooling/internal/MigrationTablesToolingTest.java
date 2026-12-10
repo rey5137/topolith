@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal;
 
+import io.github.rey5137.topolith.core.internal.MigrationTableNames.Table;
+
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -10,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MigrationTablesToolingTest {
     private Set<String> tables(String extension, String text) {
         return MigrationTables.touched(new ClassPathModel.Migration("host!/db/shared/test." + extension,
-                "db/shared/test." + extension, null, text)).stream().map(MigrationTables.Table::toString)
+                "db/shared/test." + extension, null, text)).stream().map(Table::toString)
                 .collect(Collectors.toSet());
     }
 
@@ -113,16 +115,16 @@ class MigrationTablesToolingTest {
     }
 
 
-    private static Set<MigrationTables.Table> qualified(String extension, String text) {
+    private static Set<Table> qualified(String extension, String text) {
         return MigrationTables.touched(new ClassPathModel.Migration("host!/db/shared/test." + extension,
                 "db/shared/test." + extension, null, text));
     }
 
     @Test
     void ac_rep_09_catalog_and_schema_stay_with_the_table_name() {
-        var plain = new MigrationTables.Table("", "", "audit");
-        var schema = new MigrationTables.Table("", "ord", "audit");
-        var catalog = new MigrationTables.Table("cat", "ord", "audit");
+        var plain = new Table("", "", "audit");
+        var schema = new Table("", "ord", "audit");
+        var catalog = new Table("cat", "ord", "audit");
         assertEquals(Set.of(plain, schema, catalog), qualified("sql", """
                 CREATE TABLE audit (id integer);
                 ALTER TABLE "ord".audit ADD COLUMN value integer;

@@ -173,6 +173,7 @@ final class TopolithContextCustomizerFactory implements ContextCustomizerFactory
     private record Customizer(Map<String, Mode> modes, Set<String> byValue) implements ContextCustomizer {
         @Override
         public void customizeContext(ConfigurableApplicationContext context, MergedContextConfiguration configuration) {
+            DataOwnership.install(context);
             context.addBeanFactoryPostProcessor(factory -> {
                 if (context.getEnvironment().getProperty("topolith.test.record-calls", Boolean.class, false)) {
                     if (!org.springframework.util.ClassUtils.isPresent(

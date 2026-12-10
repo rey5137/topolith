@@ -21,11 +21,12 @@ class LayeringTest {
     private static final String BASE = "io.github.rey5137.topolith";
     private static final String[] OPTIONAL = {BASE + ".spring.cloud..", BASE + ".events.."};
 
-    // INV-7: javax is excluded because not every javax package belongs to the JDK.
+    // INV-7: allow the JDK's StAX API specifically, since not every javax package belongs to the JDK.
     private static final ArchRule CORE = classes().that()
             .resideInAnyPackage(BASE + ".core..", BASE + ".annotation..", BASE + ".contract..")
             .should().onlyDependOnClassesThat()
-            .resideInAnyPackage("java..", "jdk..", BASE + ".core..", BASE + ".annotation..", BASE + ".contract..")
+            .resideInAnyPackage("java..", "jdk..", "javax.xml.stream..",
+                    BASE + ".core..", BASE + ".annotation..", BASE + ".contract..")
             .allowEmptyShould(true);
     private static final ArchRule SPRING = noClasses().that()
             .resideInAPackage(BASE + "..")
@@ -64,6 +65,7 @@ class LayeringTest {
             SPRING_BOOT + "ModuleCallObserver", SPRING_BOOT + "observation.ModuleCallContext",
             SPRING_BOOT + "observation.ModuleCallObservationConvention",
             SPRING_BOOT + "observation.DefaultModuleCallObservationConvention",
+            SPRING_BOOT + "internal.CurrentModuleCall",
             BASE + ".spring.test.ModuleCallRecorder",
             BASE + ".spring.test.RestClientSerializer", BASE + ".spring.cloud.gateway.InternalGatewayTarget",
             BASE + ".spring.cloud.gateway.TopolithGatewayAutoConfiguration");
@@ -75,7 +77,8 @@ class LayeringTest {
             BASE + ".spring.cloud.gateway.InternalGatewayTarget", BASE + ".spring.cloud.gateway.TargetRequest",
             BASE + ".spring.cloud.gateway.CapturedResponse", BASE + ".spring.cloud.gateway.BodyLimit",
             BASE + ".spring.cloud.gateway.GatewayBypass", SPRING_BOOT + "internal.DispatcherServletMapping",
-            BASE + ".spring.test.RecordingServletFilter", BASE + ".spring.test.RecordingMockMvc");
+            BASE + ".spring.test.RecordingServletFilter", BASE + ".spring.test.RecordingMockMvc",
+            BASE + ".spring.test.StatementAttribution");
     private static final ArchRule GUARDED = classes().that().resideInAnyPackage(OPTIONAL)
             .and(new com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>(
                     "depend on an integration and are Spring configurations") {

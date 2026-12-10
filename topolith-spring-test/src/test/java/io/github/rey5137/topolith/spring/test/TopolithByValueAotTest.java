@@ -1,10 +1,18 @@
 package io.github.rey5137.topolith.spring.test;
 
+import java.sql.CallableStatement;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.function.Consumer;
 
+import com.zaxxer.hikari.HikariDataSource;
 import fixture.invoice.FinalInvoices;
 import fixture.invoice.InterfaceInvoicesFactory;
 import fixture.invoice.InvoicesImpl;
@@ -22,6 +30,7 @@ import org.springframework.aop.support.AopUtils;
 import org.springframework.aot.AotDetector;
 import org.springframework.aot.generate.GeneratedFiles;
 import org.springframework.aot.hint.RuntimeHints;
+import org.springframework.aot.hint.TypeReference;
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
 import org.springframework.aot.test.generate.TestGenerationContext;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
@@ -38,6 +47,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.test.tools.CompileWithForkedClassLoader;
 import org.springframework.core.test.tools.TestCompiler;
+import org.springframework.jdbc.datasource.AbstractDataSource;
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.test.context.BootstrapUtils;
 import org.springframework.test.context.aot.AotContextLoader;
 import org.springframework.test.util.AopTestUtils;
@@ -63,16 +74,24 @@ class TopolithByValueAotTest {
 
     @Test
     void ac_aot_14_none_module_contributes_no_by_value_proxy() {
-        try (var build = proxyContext("none")) {
+        try (var baseline = new GenericApplicationContext(); var build = proxyContext("none")) {
+            var baselineGeneration = new TestGenerationContext(TopolithByValueAotTest.class);
+            new ApplicationContextAotGenerator().processAheadOfTime(baseline, baselineGeneration);
             var generation = new TestGenerationContext(TopolithByValueAotTest.class);
             new ApplicationContextAotGenerator().processAheadOfTime(build, generation);
             var processor = build.getBean(ByValue.Processor.class);
             assertEquals(FinalInvoices.class, processor.determineBeanType(FinalInvoices.class, "invoices"));
             var bean = new FinalInvoices();
             assertSame(bean, processor.postProcessAfterInitialization(bean, "invoices"));
-            assertEquals(0, generation.getRuntimeHints().proxies().jdkProxyHints().count());
+            assertEquals(proxyInterfaces(baselineGeneration.getRuntimeHints()),
+                    proxyInterfaces(generation.getRuntimeHints()));
             assertTrue(generation.getGeneratedFiles().getGeneratedFiles(GeneratedFiles.Kind.CLASS).isEmpty());
         }
+    }
+
+    private static Set<List<TypeReference>> proxyInterfaces(RuntimeHints hints) {
+        return hints.proxies().jdkProxyHints().map(hint -> hint.getProxiedInterfaces())
+                .collect(Collectors.toSet());
     }
 
     private static GenericApplicationContext proxyContext(String mode) {
@@ -224,6 +243,33 @@ class TopolithByValueAotTest {
                         checkProxy.accept(invoices);
                         assertByValue(invoices);
                         assertNotNull(runtime.getBean(ByValueRecorder.class));
+                        var pool = runtime.getBean(HikariDataSource.class);
+                        // The declared factory type differs from the pool it returns; AOT generated only its proxy.
+                        var declared = runtime.getBean("declaredPool", AbstractDataSource.class);
+                        for (var source : List.of(pool, declared)) {
+                            assertTrue(AopUtils.isCglibProxy(source));
+                            String path = source.getClass().getName().replace('.', '/') + ".class";
+                            assertTrue(proxyClasses.containsKey(path), path + " missing from " + proxyClasses.keySet());
+                        }
+                        assertSame(AbstractDataSource.class, declared.getClass().getSuperclass());
+                        assertDoesNotThrow(() -> {
+                            try (var connection = declared.getConnection()) {
+                                assertTrue(connection.isValid(1));
+                            }
+                        });
+                        for (var type : List.of(Connection.class, Statement.class, PreparedStatement.class,
+                                CallableStatement.class, DatabaseMetaData.class, ResultSet.class)) {
+                            assertTrue(RuntimeHintsPredicates.proxies().forInterfaces(type)
+                                    .test(generation.getRuntimeHints()), type.getName());
+                        }
+                        assertDoesNotThrow(() -> {
+                            try (var connection = pool.getConnection(); var statement = connection.createStatement();
+                                    var rows = statement.executeQuery("select 1")) {
+                                assertTrue(rows.next());
+                                assertEquals(1, rows.getInt(1));
+                                assertSame(connection, statement.getConnection());
+                            }
+                        });
                     }
                 });
             }
@@ -239,9 +285,24 @@ class TopolithByValueAotTest {
 
     @TopolithByValue("invoice")
     @TopolithModuleMode(id = "invoice", mode = Mode.INTERNAL)
-    @SpringBootTest(classes = TopolithTestModesTest.Host.class,
-            properties = "spring.cloud.refresh.enabled=false")
+    @SpringBootTest(classes = {TopolithTestModesTest.Host.class, OwnershipPool.class},
+            properties = {"spring.cloud.refresh.enabled=false", "spring.flyway.enabled=false"})
     static class AotScenario { }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnershipPool {
+        @Bean HikariDataSource ownershipPool() {
+            var source = new org.h2.jdbcx.JdbcDataSource();
+            source.setURL("jdbc:h2:mem:ownership-aot;DATABASE_TO_LOWER=TRUE");
+            var pool = new HikariDataSource();
+            pool.setDataSource(source);
+            return pool;
+        }
+
+        @Bean(defaultCandidate = false) AbstractDataSource declaredPool() {
+            return new SimpleDriverDataSource(new org.h2.Driver(), "jdbc:h2:mem:ownership-aot-declared");
+        }
+    }
 
     @Configuration(proxyBeanMethods = false)
     static class ProxyHost {

@@ -1,6 +1,6 @@
 package io.github.rey5137.topolith.core;
 
-/** The 0.1 diagnostic codes of the catalog (reference/90-catalog.md), each with its severity. */
+/** The diagnostic codes of the catalog (reference/90-catalog.md), each with its severity. */
 @Incubating
 public enum TopolithCode {
     TL0001(Severity.FAILURE),
@@ -101,9 +101,12 @@ public enum TopolithCode {
     TL0096(Severity.FAILURE),
     TL0097(Severity.FAILURE),
     TL0098(Severity.FAILURE),
-    TL0099(Severity.FAILURE);
+    TL0099(Severity.FAILURE),
+    TL0100(Severity.FAILURE),
+    TL0101(Severity.FAILURE),
+    TL0102(Severity.FAILURE);
 
-    /** Whether a diagnostic fails startup or is only reported. */
+    /** Whether a diagnostic fails the operation or is only reported. */
     @Incubating
     public enum Severity {
         FAILURE,

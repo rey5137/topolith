@@ -434,6 +434,31 @@ reports below. Control/lock files are not call inputs; unexpected class JSONL fi
 foreign ids or absent listed files
 prevent finalization/ingestion. Never combine legacy flat files or another run with a v2 manifest.
 
+**SQL hit sidecars (D-263, D-288).** With recording enabled, the data-ownership listener records cross-owner hits,
+including frozen pairs and hits on test-served provider threads. It resolves the schema on the connection when it
+records the hit. The evidence belongs to the participant that ran the SQL and needs no attributed contract call
+or test class. It leaves contract-call and observation audit totals unchanged.
+
+Before completing, a participant with SQL hits atomically publishes a UTF-8 JSONL sidecar with a final newline at
+`<root>/runs/<run-id>/sql/<filename>.jsonl`. It lists the normalized run-relative path in its optional `sql-files`
+array. The coordinator seals the manifest's optional `sql-files` array as the sorted unique union of those paths.
+Every path belongs to exactly one participant. Validate the sidecars before sealing and read exactly that manifest
+list for a selected finalized run. Absent `sql-files` arrays mean empty lists, so existing v2 runs remain valid.
+
+The first line has `type: "sql-header"`, `format-version: 2`, `run-id` and `participant-id`. Both ids must match
+the manifest entry. Each subsequent line has `type: "sql-hit"`, the attributed `module` id, `data-source` (the
+`DataSource` bean name even in a context with one bean), `table` (the resolved `schema.table`, with a catalog
+prefix only when explicitly named), the `owner` module id, the SQL calling frame as `call-site`, the boolean
+`single-data-source` (whether the test context has exactly one `DataSource` bean), and a positive integer `count`.
+The module and owner ids must differ. The bean name, table and calling site are nonempty strings. Aggregate and
+sort tuples within each participant by `module`, `data-source`, `table`, `owner`, `call-site` and
+`single-data-source` in that order. Use one row per tuple. The flag selects the R-ARCH-03 baseline line form
+without starting the recording context.
+
+Malformed SQL records, headers, or duplicate claims are TL0083 with the offending file named. Missing or unlisted
+sidecars and well-formed records for another run or participant are TL0084. Apply the recording publication and
+cleanup rules to sidecars and count class files and call observations as before.
+
 **Lifecycle and publication (D-233).** The Spring listener opens/closes each invocation around per-method setup,
 execution and teardown; retain failed tests' starts. Positively identified startup/class fixtures are audit-only.
 Publish the class's accumulated rows and audit atomically after each invocation, keeping status open until

@@ -108,30 +108,46 @@ contracts, which keys belong to the runner) and the report lists them instead.
 
 ### Part O — Data-ownership checks
 
-**O-1, ownership.** A module owns the tables its managed entities map (R-REP-02's name resolution, catalog and schema
-included) and the tables its `db/modules/<id>` migrations create. A table nobody owns is the host's. One table owned by
-two modules is already TL0021 or a `SHARED_TABLE` blocker; this part adds the statements.
+**O-1, ownership.** A module claims the tables its managed entities map (R-REP-02) and the tables its
+`db/modules/<id>` migrations create. A table's identity is the `DataSource` bean name and resolved `schema.table`.
+Use the connection's default schema when absent and its `DatabaseMetaData` case folding for unquoted names.
+Quoted names stay literal. Include a catalog only when SQL or the mapping names it explicitly (D-288). Two
+modules claiming the same identity on one bean fail TL0102 naming both claims and sources, including claims from
+idempotent DDL. Claims and hits on separate beans are independent. A module claim takes precedence over host DDL
+for that identity. The host owns tables no module claims (D-283).
 
 **O-2, the check (tests only).** `topolith-spring-test` wraps each `DataSource` bean in a statement listener while a
 test context runs with `topolith.test.data-ownership` (`fail` by default, `warn`, `off`). For each statement it:
 
 1. finds the tables (a SQL parser; `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `WITH` blocks);
-2. finds the module running it: the module whose `topolith.module.call` observation is current (M13), else the module
-   whose package holds the innermost application frame; a flush at commit runs inside the observation of the module
-   that opened the transaction, so it is attributed to that module, not its caller;
+2. finds the module running it (D-282, D-284). Use the current `topolith.module.call` observation (M13), then the
+   matched Topolith-exposed contract provider on a test-served route, then the current Spring transaction's opener
+   from the class named by the `@Transactional` transaction, then the innermost module frame. With no match,
+   treat the statement as the host's, skip the ownership check, and count and name it as unattributed in the summary;
 3. fails when the module touches a table another module owns, unless the pair is in the baseline. The failure names
    the module, the table, its owner, the SQL and the calling frame.
 
 A statement the parser can't read is counted, and named in the test summary; under `fail` it fails only with
 `topolith.test.data-ownership.unparsed=fail` (D-261). Production contexts never get the wrapper: no
-runtime cost, no new runtime dependency.
+runtime cost, no new runtime dependency. After context and servlet path stripping, a host handler under a
+module's prefix still supplies no route attribution. In external mode the remote provider's statements are
+checked only in its own test context.
 
-**O-3, baseline.** R-ARCH-03's baseline gains a second line kind, `table <module> -> <table>`. Baseline tooling writes
-it from a run under `warn`; as for class references, a removed entry can't come back (P-4).
+**O-3, baseline.** The R-ARCH-03 baseline adds a `table <module> -> <schema>.<table>` line for one `DataSource`,
+or `table <module> -> <bean>:<schema>.<table>` for several. The writer always uses the resolved name, keeping
+any explicit catalog before the schema. Only a `warn` run with `topolith.test.data-ownership.freeze=true` adds
+pairs. The first freeze adds `table-frozen` to the module's baseline. The parser and both writers accept that
+marker, and another freeze on a baseline with the marker fails TL0030. Normal runs retain frozen pairs and
+report unseen pairs as stale. Remove stale pairs by hand or with `topolith.test.data-ownership.prune=true`
+under `warn`. Pruning the last pair keeps the marker, so a removed pair can't come back (P-4, D-285, D-287).
+The class-reference and table writers preserve one another's lines and retain a marker-only baseline.
 
 **O-4, report evidence.** In a recording build (R-REP-03) the listener also writes each cross-owner hit to the run's
-recording files. `topolith:report` then adds a `SHARED_TABLE` finding with `source: recorded`, the SQL's calling site
-and the count, beside the static ones. The recording format change is additive.
+SQL hit sidecars listed in the finalized manifest. Each hit carries the bean name and the resolved table name,
+including the default schema when the SQL omits it. `topolith:report` adds a `SHARED_TABLE` finding with
+`source: recorded`, the SQL's calling site and the count, beside the static ones. It matches hits to frozen
+pairs by the baseline text for the recorded context's line form. A finding with any unfrozen hit is a `BLOCKER`.
+A finding with only frozen hits is a `COST` (D-286 through D-288). The recording format change is additive.
 
 ### Part P — Pilot
 
@@ -164,15 +180,17 @@ parser is a new test-time dependency there, and never on a runtime module's clas
 
 - **Rules:** R-CONF-01 (module configuration files) in `api/11-modes-activation.md`; R-ADOPT-01 to R-ADOPT-03 (goal,
   checks, apply) in a new `api/19-adopt.md`; R-ARCH-08 (data ownership) and an R-ARCH-03 amendment in
-  `test/20-boundaries.md`; amendments to R-REP-03 (recorded tables), R-BUILD-01 and R-ROAD-01.
+  `test/20-boundaries.md`; amendments to R-REP-03 and R-TEST-07 (recorded tables), R-BUILD-01 and R-ROAD-01.
 - **TL codes** (TL0093 onward): module config key outside its prefix; root `application.*` in a module JAR; adopt on
   an absent or ambiguous module or contract package; adopt `apply` target exists; adopt step `TODO` under
-  `fail-on=todo`; cross-owner statement; unparsed statement under `unparsed=fail`; and TL0030 extended to a malformed `table`
-  baseline line (D-262).
+  `fail-on=todo`; cross-owner statement; unparsed statement under `unparsed=fail`; conflicting module table claims
+  on one `DataSource` (TL0102); and TL0030 extended to a malformed `table` line or a repeated table freeze
+  (D-262, D-287).
 - **ACs:** module file loaded for `internal` and `loopback`, absent for `none` and `external` (INV-2); host value wins;
   each C-3 failure; one adopt fixture per step in each state; apply idempotence and refusal; the history SQL against a
-  database built by the old layout; a cross-owner `JdbcTemplate` query, native query and flush at commit; baseline
-  shrink-only; a recorded `SHARED_TABLE`; the pilot's standalone and bundled runs.
+  database built by the old layout; a cross-owner `JdbcTemplate` query, native query and flush at commit; a one-time
+  baseline freeze and shrink-only pruning; per-bean claims, hits and recorded `SHARED_TABLE` findings; the pilot's
+  standalone and bundled runs.
 
 ## Compatibility
 
@@ -262,6 +280,42 @@ its values, even though that profile was inactive. D-257 requires rejecting that
 outside `sample.`. Module profile selection comes from the filename variants.
 
 The targeted run reported four tests, zero failures, zero errors and zero skips. The throwaway test was removed.
+
+**M18, spike 2.** Two throwaway test classes ran with Spring Boot 4.2.0, Hibernate ORM 7.4.15.Final, Spring Data JDBC
+4.2.0, Micrometer 1.18.0 and JSqlParser 5.4. The SQL fixture used the samples' `user_order`, `payment_charge` and
+`user_payment_receipt` migrations on H2 2.5.252 and PostgreSQL 16.16 (the local `postgres:16` image, Testcontainers
+2.0.5 and PostgreSQL JDBC 42.7.14).
+
+Claim 1 passed. A JDBC listener captured executed statements, counting each entry of a JDBC batch. The fixture ran
+inserts, selects by id, find-by queries, updates, deletes, batches and paging, including Hibernate inserts and dirty
+updates deferred to commit. It also ran the samples' five `JdbcTemplate` statements, including the order/receipt
+join. Extra `JdbcTemplate` cases ran a CTE and `MERGE` against a schema-qualified table with quoted identifiers on
+both databases, and `INSERT … ON CONFLICT DO UPDATE` on PostgreSQL. The parser's table sets matched the expected
+physical tables in each case, including both tables of the `MERGE` and excluding the CTE name. Counts are parsed /
+unparsed statements.
+
+| Database | Hibernate | Spring Data JDBC | Sample JDBC | Extra JDBC |
+|---|---|---|---|---|
+| H2 2.5.252 | 28 / 0 | 23 / 0 | 5 / 0 | 2 / 0 |
+| PostgreSQL 16.16 | 28 / 0 | 23 / 0 | 5 / 0 | 3 / 0 |
+
+Claim 2 failed in loopback. The `shop` module called the `wallet` contract in a running servlet host. A
+`@Transactional` wallet provider persisted an entity with an assigned id, returned before the insert executed, and
+committed it. The same H2 fixture checked `ObservationRegistry.getCurrentObservation()` on the thread executing the
+insert and verified the committed row.
+
+- **Internal.** The insert ran on the calling thread with `topolith.module.call` current, naming `wallet`, the
+  transaction-opening module. The call's caller was `shop`.
+- **Loopback.** The insert ran on the HTTP server thread with `http.server.requests` current. The caller-side
+  `topolith.module.call` named `wallet` with caller `shop`. The server thread had no current `ModuleCallContext`
+  during the commit.
+
+The SQL run reported two passing tests. The observation run reported one pass and one failure, with the loopback
+assertion expecting `topolith.module.call` and receiving `http.server.requests`. The throwaway fixtures and
+dependencies were removed. The observation result initially stopped M18.1 before the spec and diagnostic-code changes.
+
+The failed loopback half reopened D-260's attribution order. On 2026-12-10 the owner chose the test-served contract
+route as the fallback before module frames (D-282), so the server thread can name the provider at commit.
 
 **M17, spike 3.** One throwaway test ran against the Flyway version the reactor manages, on H2 2.5 with scripts on a
 temporary class-path root. The old layout was `classpath:db/migration` with `V1__init.sql`, `V2__email.sql` and

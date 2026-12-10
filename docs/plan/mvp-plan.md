@@ -342,13 +342,13 @@ existing target, and the history SQL runs no migration twice.
 
 ## 19. M18 — Data-ownership checks
 
-Builds RFC 0006 Part O (D-260 to D-263).
+Builds RFC 0006 Part O (D-260 to D-263, D-282 to D-288).
 
 | Slice | Contents | Done when |
 |---|---|---|
 | M18.1 | Spike first (RFC 0006 spike 2: the SQL parser reads every statement Hibernate 7 and Spring Data JDBC emit for the samples on H2 and PostgreSQL, and the `topolith.module.call` observation is current on the thread that flushes at commit in internal and loopback mode); a failed spike stops the slice. Spec: R-ARCH-08 and the R-ARCH-03 `table` line in `test/20-boundaries.md`, R-REP-03's recorded tables, their ACs; TL codes for a cross-owner statement and an unparsed statement under `unparsed=fail`; TL0030 extended | Spike recorded; M18 rules, ACs and TL rows written |
-| M18.2 | Ownership model in `topolith-core`/`topolith-tooling` (entity tables, `db/modules/<id>` DDL); the `topolith-spring-test` `DataSource` wrapper and listener under `topolith.test.data-ownership`, attribution by observation then innermost module frame; `JdbcTemplate`, native-query and flush-at-commit fixtures; production contexts get no wrapper | M18.2-owned ACs |
-| M18.3 | The `table` baseline line (written from a `warn` run, shrink-only); recorded cross-owner hits and the report's `SHARED_TABLE` with `source: recorded`; docs-site data-ownership page; CHANGELOG | M18.3-owned ACs |
+| M18.2 | Ownership model in `topolith-core`/`topolith-tooling` (entity tables, `db/modules/<id>` DDL); the `topolith-spring-test` `DataSource` wrapper and listener under `topolith.test.data-ownership`, attribution per R-ARCH-08 (D-282); `JdbcTemplate`, native-query and flush-at-commit fixtures; production contexts get no wrapper | M18.2-owned ACs |
+| M18.3 | The `table` baseline (one explicit `warn` freeze, shrink-only); recorded cross-owner hits and `SHARED_TABLE` with `source: recorded`; docs-site data-ownership page; CHANGELOG | M18.3-owned ACs |
 
 **Model:** `opus` / `high` (attribution in every mode, parity of the check in internal and loopback).
 

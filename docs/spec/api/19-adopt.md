@@ -50,11 +50,14 @@ can hold a service at "adopted" (R-ADOPT-02). It never fails on `NOT_APPLICABLE`
   starting Spring or opening a database connection.
 - AC-ADOPT-02 (M17.2): Markdown and JSON writers produce equivalent content, each with `adopt-version: 1`, keys in
   the specified order and findings in analysis order; no value names an absolute local path.
+  Declaring the same project output as a directory or a JAR gives identical reports for identical contents.
 - AC-ADOPT-03 (M17.3): The unbound goal with `-Dtopolith.module` writes both files under `target/topolith/adopt/`
   and nothing else; with `apply=false` the tree outside `target/` is unchanged.
 - AC-ADOPT-04 (M17.3): An absent module, an application package with no or two `api` subpackages and no
   `-Dtopolith.adopt.api`, and an `-Dtopolith.adopt.api` package that holds no class each fail with TL0097 naming the
   candidates or the package; both files carry the diagnostic (`diagnostics` holds its `code` and `message`).
+  Boot root discovery uses the selected project outputs. A second Boot application in a runtime dependency JAR
+  leaves the reactor application's root unambiguous.
 - AC-ADOPT-05 (M17.3): `fail-on=none` succeeds with `TODO` steps; `fail-on=todo` fails with TL0099 naming each `TODO`
   step if and only if one exists, after both files are written.
 
@@ -126,6 +129,8 @@ schema prevents history SQL generation (D-280).
 - AC-ADOPT-11 (M17.2): Step 6 lists every handler mapping with its path today and after adoption, flags a class-level
   `/<id>` prefix and a mapping on a controller that implements no contract, is `DONE` when none, and
   `NOT_APPLICABLE` when the application has no handler.
+  A path supplied through two composed annotation aliases appears in both paths. A cyclic alias falls back to the
+  underlying mapping.
 - AC-ADOPT-12 (M17.2): Step 7 lists each Boot major mismatch and each BOM-overridden managed dependency, and is `DONE`
   when none; it is `NOT_APPLICABLE` when the reactor does not use a Boot parent or BOM.
 
@@ -159,6 +164,8 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   configuration file byte-identical. After a recompile the report's descriptor finding for the missing annotation and
   the step 5 move finding are gone; only the processor-option finding of step 2 remains when the POM lacks it.
   Moving a classpath-root Liquibase changelog leaves `application.properties` and unrelated static files in place.
+  In a partly split reactor with an explicit API package and a runner in a separate package, apply writes the
+  descriptor in the root established by the selected library output.
 - AC-ADOPT-14 (M17.3): A second `apply=true` run on an applied tree changes nothing. An existing `package-info.java`
   with step 2 `TODO`, and an existing file under `db/modules/<id>` with step 5 `TODO`, each refuse with TL0098 naming
   that file and leave the tree unchanged. A `DONE` step's targets are never checked.
@@ -179,5 +186,7 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   a unique alternative destination root, or a descriptor write when no selected project's compile source roots
   contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies the other
   step's change and leaves the rest of the source tree unchanged (D-278, D-279).
+  Descriptor apply also skips a selected library whose output has competing roots. A library available only as a
+  dependency JAR is skipped even when the selected runner has classes and sources in the same package.
   An unresolved migration location skips the move and leaves descriptor apply eligible, including when
   `fail-on=todo` subsequently reports TL0099 (D-280).

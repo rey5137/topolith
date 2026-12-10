@@ -20,6 +20,7 @@ import java.util.jar.JarFile;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.tree.AnnotationNode;
@@ -114,7 +115,7 @@ public final class BytecodeIndex {
     }
 
     /** One compiled class, or null (and marked unreadable) when ASM cannot read it: an unsupported or corrupt file. */
-    ClassNode read(ClassPathModel.CompiledClass type) throws IOException {
+    public ClassNode read(ClassPathModel.CompiledClass type) throws IOException {
         byte[] bytes = type.bytes();
         try {
             return read(bytes);
@@ -549,19 +550,10 @@ public final class BytecodeIndex {
         return null;
     }
 
-    private static Set<String> mappingAliases(AnnotationNode annotation, ClassNode type) {
+    private Set<String> mappingAliases(AnnotationNode annotation, ClassNode type) throws IOException {
         Set<String> paths = new TreeSet<>();
         for (MethodNode method : type.methods) {
-            var alias = annotation(method, ALIAS_FOR);
-            if (alias == null) continue;
-            String target = value(alias, "attribute");
-            if (target.isEmpty()) target = value(alias, "value");
-            if (target.isEmpty()) target = method.name;
-            String owner = value(alias, "annotation");
-            if (!(owner.contains("/web/bind/annotation/") || owner.contains("/web/service/annotation/"))
-                    || !Set.of("value", "path", "url").contains(target)) {
-                continue;
-            }
+            if (!aliasesMappingPath(type, method, new HashSet<>())) continue;
             if (method.desc.equals("()[Ljava/lang/String;")) {
                 var values = values(annotation, method.name);
                 if (values.isEmpty() && method.annotationDefault instanceof List<?> defaults) {
@@ -575,6 +567,29 @@ public final class BytecodeIndex {
             }
         }
         return paths;
+    }
+
+    private boolean aliasesMappingPath(ClassNode type, MethodNode method, Set<Map.Entry<String, String>> seen)
+            throws IOException {
+        var alias = annotation(method, ALIAS_FOR);
+        if (alias == null || !seen.add(Map.entry(type.name, method.name))) return false;
+        String target = value(alias, "attribute");
+        if (target.isEmpty()) target = value(alias, "value");
+        if (target.isEmpty()) target = method.name;
+        String owner = value(alias, "annotation");
+        if (owner.contains("/web/bind/annotation/") || owner.contains("/web/service/annotation/")) {
+            return Set.of("value", "path", "url").contains(target);
+        }
+        if (owner.length() < 3 || owner.charAt(0) != 'L' || !owner.endsWith(";")
+                || !annotated(annotationList(type), owner, new HashSet<>())) {
+            return false;
+        }
+        ClassNode parent = get(Type.getType(owner).getInternalName());
+        if (parent == null) return false;
+        for (MethodNode member : parent.methods) {
+            if (member.name.equals(target) && aliasesMappingPath(parent, member, seen)) return true;
+        }
+        return false;
     }
 
     private static String parameters(MethodNode method) {

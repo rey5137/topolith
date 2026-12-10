@@ -147,6 +147,11 @@ class AdoptionChecklistTest {
     @Test
     void ac_adopt_08_ignores_dependency_configuration_without_a_project_output() throws IOException {
         var fixture = fixture("empty");
+        writeType(fixture.library, ROOT + "package-info", null, null, null, Opcodes.ACC_INTERFACE, writer -> {
+            var module = writer.visitAnnotation("Lio/github/rey5137/topolith/annotation/TopolithModule;", false);
+            module.visit("id", "payment");
+            module.visitEnd();
+        });
         Path dependency = temp.resolve("other.jar");
         try (var jar = new JarOutputStream(Files.newOutputStream(dependency))) {
             jar.putNextEntry(new JarEntry("application.properties"));

@@ -227,6 +227,28 @@ class AdoptMojoTest {
     }
 
     @Test
+    void ac_adopt_04_ignores_boot_applications_in_runtime_dependencies() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        Path dependencyOutput = temp.resolve("target/dependency-classes");
+        String name = "example/other/App";
+        type(dependencyOutput, name, "Lorg/springframework/boot/autoconfigure/SpringBootApplication;");
+        Path dependency = temp.resolve("target/dependency.jar");
+        try (var jar = new JarOutputStream(Files.newOutputStream(dependency))) {
+            jar.putNextEntry(new JarEntry(name + ".class"));
+            Files.copy(dependencyOutput.resolve(name + ".class"), jar);
+            jar.closeEntry();
+        }
+        mojo.runtimeClasspathElements = List.of(dependency.toString());
+
+        mojo.execute();
+
+        String json = Files.readString(output("acct.json"));
+        assertTrue(json.contains("\"diagnostics\": []"), json);
+        assertTrue(json.contains("\"api-package\": \"example.acct.api\""), json);
+        assertTrue(json.contains("\"package\": \"example.acct\""), json);
+    }
+
+    @Test
     void ac_adopt_03_effective_reactor_supplies_output_main_and_platform_versions() throws Exception {
         AdoptMojo mojo = fixture(false, true);
         Path apiOutput = temp.resolve("target/api-classes");
@@ -602,7 +624,41 @@ class AdoptMojoTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void ac_adopt_21_apply_skips_descriptor_without_a_unique_compile_source_root(boolean ambiguous) throws Exception {
+    void ac_adopt_13_ac_adopt_21_apply_resolves_only_the_selected_library_root(boolean ambiguous) throws Exception {
+        AdoptMojo mojo = fixture(false, false);
+        mojo.project.setArtifactId("acct-service");
+        mojo.api = "example.acct.api";
+        mojo.apply = true;
+        mojo.failOn = "none";
+        type("example/runner/App", "Lorg/springframework/boot/autoconfigure/SpringBootApplication;");
+        Path runnerSource = temp.resolve("src/main/java/example/runner");
+        write(runnerSource.resolve("App.java"), "package example.runner; class App {}\n");
+        Path libraryOutput = temp.resolve("target/library-classes");
+        type(libraryOutput, "example/acct/Account", null);
+        type(libraryOutput, "example/acct/api/Contract", null);
+        Path librarySources = temp.resolve("library/src/main/java");
+        write(librarySources.resolve("example/acct/Account.java"), "package example.acct; class Account {}\n");
+        if (ambiguous) type(libraryOutput, "example/other/Other", null);
+        var library = project("acct-module", libraryOutput);
+        library.addCompileSourceRoot(librarySources.toString());
+        mojo.session.setProjects(List.of(mojo.project, library));
+
+        mojo.execute();
+
+        assertFalse(Files.exists(runnerSource.resolve("package-info.java")));
+        Path descriptor = librarySources.resolve("example/acct/package-info.java");
+        if (ambiguous) {
+            assertFalse(Files.exists(descriptor));
+            assertSkippedStep(2, "example.runner", "establishes ownership", "owning project");
+        } else {
+            assertTrue(Files.readString(descriptor).contains("package example.acct;"));
+            assertTrue(Files.readString(descriptor).contains("example.acct.api"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void ac_adopt_21_apply_skips_descriptor_for_a_dependency_library(int sourceRoots) throws Exception {
         AdoptMojo mojo = fixture(false, false);
         mojo.project.setArtifactId("acct-service");
         mojo.apply = true;
@@ -625,10 +681,13 @@ class AdoptMojoTest {
         }
         mojo.runtimeClasspathElements = List.of(library.toString());
         write(temp.resolve("src/main/java/example/runner/Runner.java"), "package example.runner; class Runner {}\n");
-        if (ambiguous) {
+        if (sourceRoots > 0) {
+            type("example/acct/Local", null);
+            write(descriptor().resolveSibling("Local.java"), "package example.acct; class Local {}\n");
+        }
+        if (sourceRoots > 1) {
             Path extraSources = temp.resolve("src/custom/java");
             mojo.project.addCompileSourceRoot(extraSources.toString());
-            write(descriptor().resolveSibling("Local.java"), "package example.acct; class Local {}\n");
             write(extraSources.resolve("example/acct/Extra.java"), "package example.acct; class Extra {}\n");
         }
         String migration = "create table account(id int);\n";
@@ -637,8 +696,12 @@ class AdoptMojoTest {
 
         mojo.execute();
 
-        assertSkippedStep(2, "example.acct", "owning project",
-                ambiguous ? "Multiple selected compile source roots" : "No selected project");
+        String reason = switch (sourceRoots) {
+            case 0 -> "No selected project";
+            case 1 -> "No single selected project output";
+            default -> "Multiple selected compile source roots";
+        };
+        assertSkippedStep(2, "example.acct", "owning project", reason);
         assertFalse(Files.exists(descriptor()));
         assertFalse(Files.exists(resource("db/migration/V1__init.sql", false)));
         assertEquals(migration, Files.readString(resource("db/modules/acct/V1__init.sql", false)));
@@ -914,6 +977,10 @@ class AdoptMojoTest {
     }
 
     private void type(String name, String annotation) throws Exception {
+        type(classes(), name, annotation);
+    }
+
+    private static void type(Path output, String name, String annotation) throws Exception {
         var writer = new ClassWriter(0);
         writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
         if (annotation != null) {
@@ -922,7 +989,7 @@ class AdoptMojoTest {
             declaration.visitEnd();
         }
         writer.visitEnd();
-        Path target = classes().resolve(name + ".class");
+        Path target = output.resolve(name + ".class");
         Files.createDirectories(target.getParent());
         Files.write(target, writer.toByteArray());
     }

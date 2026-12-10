@@ -59,7 +59,7 @@ class AdoptionReportTest {
         Path second = temp.resolve("second");
         descriptor(first, "example.payment");
         descriptor(second, "example.other");
-        var report = AdoptionReport.analyze(List.of(first, second), pom(null), "payment",
+        var report = AdoptionReport.analyze(List.of(first, second), pom(null, first), "payment",
                 AdoptionReport.Options.defaults());
         assertUnresolved(report, "payment", "[example.other, example.payment]");
     }
@@ -144,12 +144,13 @@ class AdoptionReportTest {
     }
 
     private static AdoptionReport analyze(Path output, String main, String api) throws IOException {
-        return AdoptionReport.analyze(List.of(output), pom(main), "payment", new AdoptionReport.Options(api, null));
+        return AdoptionReport.analyze(List.of(output), pom(main, output), "payment",
+                new AdoptionReport.Options(api, null));
     }
 
-    private static AdoptionPom pom(String main) {
+    private static AdoptionPom pom(String main, Path output) {
         var project = new AdoptionPom.Project("legacy-payment", "jar", true, main, "4.0.0",
-                List.of(), Map.of(), List.of());
+                List.of(), Map.of(), List.of(), output);
         return new AdoptionPom(List.of(project), "4.0.0", List.of());
     }
 

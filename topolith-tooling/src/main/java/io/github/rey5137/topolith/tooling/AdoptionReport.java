@@ -127,9 +127,26 @@ public final class AdoptionReport {
                                                   Options options) throws IOException {
         BytecodeIndex index = new BytecodeIndex(model);
         Map<String, ClassNode> classes = new TreeMap<>();
+        Map<String, ClassPathModel.CompiledClass> firstEntries = new TreeMap<>();
         for (var compiled : model.classes()) {
+            firstEntries.putIfAbsent(compiled.name(), compiled);
             ClassNode type = index.get(compiled.name());
             if (type != null) classes.put(type.name, type);
+        }
+        var projectOutputs = effectivePom.projects().stream().map(AdoptionPom.Project::output)
+                .filter(Objects::nonNull).map(AdoptionReport::normalized).toList();
+        Map<String, ClassNode> applicationClasses = new TreeMap<>();
+        Map<Path, List<String>> outputPackages = new TreeMap<>();
+        for (var compiled : model.classes()) {
+            Path output = normalized(compiled.resource().entry());
+            if (!projectOutputs.contains(output)) continue;
+            ClassNode type = firstEntries.get(compiled.name()) == compiled
+                    ? classes.get(compiled.name()) : index.read(compiled);
+            if (type == null) continue;
+            applicationClasses.putIfAbsent(type.name, type);
+            if (!packageInfo(type)) {
+                outputPackages.computeIfAbsent(output, unused -> new ArrayList<>()).add(packageName(type));
+            }
         }
         var unreadable = new TreeSet<>(index.unreadableClasses());
         unreadable.addAll(model.unreadableMigrations());
@@ -144,7 +161,19 @@ public final class AdoptionReport {
         }
         List<String> packages = classes.values().stream().filter(type -> !packageInfo(type))
                 .map(AdoptionReport::packageName).distinct().sorted().toList();
-        List<String> roots = roots(model, effectivePom, moduleId, classes);
+        var libraries = effectivePom.projects().stream().filter(project -> !"pom".equals(project.packaging()))
+                .filter(project -> !project.bootRepackage() && (moduleId + "-module").equals(project.artifactId()))
+                .toList();
+        Path libraryOutput = libraries.size() == 1 && libraries.getFirst().output() != null
+                ? normalized(libraries.getFirst().output()) : null;
+        List<String> libraryPackages = libraryOutput == null ? List.of()
+                : outputPackages.getOrDefault(libraryOutput, List.of()).stream().distinct().sorted().toList();
+        List<String> libraryRoots = libraryRoots(libraryPackages, options.apiPackage());
+        var declarations = declaredRoots(model, effectivePom, moduleId, index, firstEntries);
+        List<String> roots = declarations.packages();
+        if (roots.isEmpty()) {
+            roots = libraryRoots.size() == 1 ? libraryRoots : applicationRoots(effectivePom, applicationClasses);
+        }
         if (roots.size() != 1 || roots.getFirst().isEmpty() || !packages.contains(roots.getFirst())) {
             return unresolved(moduleId, options.apiPackage(), inputs,
                     "Cannot identify the root package for module '" + moduleId + "'. Candidates: " + roots + ".",
@@ -165,26 +194,48 @@ public final class AdoptionReport {
             return unresolved(moduleId, api, inputs, "Contract package '" + api + "' holds no class.",
                     "Fix -Dtopolith.adopt.api.");
         }
-        List<String> mains = classes.values().stream().filter(AdoptionReport::hasMain).map(type -> type.name)
+        List<String> mains = applicationClasses.values().stream().filter(AdoptionReport::hasMain).map(type -> type.name)
                 .toList();
         if (mains.isEmpty()) {
-            mains = classes.values().stream().filter(AdoptionReport::bootApplication).map(type -> type.name)
+            mains = applicationClasses.values().stream().filter(AdoptionReport::bootApplication).map(type -> type.name)
                     .toList();
         }
         var checks = AdoptionChecks.analyze(model, index, effectivePom, moduleId, root, api, mains, unreadable,
                 options.dialect());
         inputs = new InputsSummary(inputs.classes(), inputs.resources(), inputs.migrations() + checks.extraMigrations(),
                 List.copyOf(unreadable));
-        var plan = new AdoptionApply.Plan(checks.descriptorMissing() ? root : null,
+        boolean libraryOwnsRoot = libraryPackages.contains(root)
+                && (declarations.outputs().contains(libraryOutput) || libraryRoots.equals(List.of(root)));
+        var owners = outputPackages.entrySet().stream().filter(entry -> entry.getValue().contains(root))
+                .map(Map.Entry::getKey)
+                .filter(output -> declarations.packages().isEmpty() || declarations.outputs().contains(output))
+                .toList();
+        Path descriptorOutput = null;
+        if (libraries.isEmpty() && owners.size() == 1) descriptorOutput = owners.getFirst();
+        if (libraryOwnsRoot) descriptorOutput = libraryOutput;
+        var plan = new AdoptionApply.Plan(checks.descriptorMissing() ? root : null, descriptorOutput,
                 checks.migrationMoves(), checks.referencesNeedingEdits());
         return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql(), plan);
     }
 
-    private static List<String> roots(ClassPathModel model, AdoptionPom pom, String moduleId,
-                                      Map<String, ClassNode> classes) {
+    private record DeclaredRoots(List<String> packages, List<Path> outputs) { }
+
+    private static DeclaredRoots declaredRoots(ClassPathModel model, AdoptionPom pom, String moduleId,
+                                                BytecodeIndex index,
+                                                Map<String, ClassPathModel.CompiledClass> firstEntries)
+            throws IOException {
         List<ModuleDescriptor> descriptors = model.modules().stream()
                 .filter(module -> module.id().equals(moduleId)).toList();
-        if (!descriptors.isEmpty()) return descriptors.stream().map(ModuleDescriptor::packageName).sorted().toList();
+        if (!descriptors.isEmpty()) {
+            var outputs = new ArrayList<Path>();
+            for (var descriptor : descriptors) {
+                String source = descriptor.source();
+                int separator = source.lastIndexOf("!/");
+                if (separator >= 0) outputs.add(normalized(Path.of(source.substring(0, separator))));
+            }
+            return new DeclaredRoots(descriptors.stream().map(ModuleDescriptor::packageName).sorted().toList(),
+                    outputs);
+        }
 
         var libraryOutputs = pom.projects().stream()
                 .filter(project -> moduleId.equals(project.artifactId()) || (moduleId + "-module")
@@ -195,18 +246,24 @@ public final class AdoptionReport {
         var apiOutputs = pom.projects().stream()
                 .filter(project -> project.artifactId().endsWith("-api") && project.output() != null)
                 .map(project -> project.output().toAbsolutePath().normalize()).toList();
-        List<String> declared = model.classes().stream()
-                .filter(compiled -> {
-                    Path entry = compiled.resource().entry().toAbsolutePath().normalize();
-                    return libraryOutputs.isEmpty() ? !apiOutputs.contains(entry) : libraryOutputs.contains(entry);
-                })
-                .map(compiled -> classes.get(compiled.name())).filter(Objects::nonNull)
-                .filter(AdoptionReport::packageInfo)
-                .filter(type -> moduleId.equals(BytecodeIndex.value(
-                        BytecodeIndex.annotation(type, BytecodeIndex.MODULE), "id")))
-                .map(AdoptionReport::packageName).distinct().sorted().toList();
-        if (!declared.isEmpty()) return declared;
+        var packages = new TreeSet<String>();
+        var outputs = new ArrayList<Path>();
+        for (var compiled : model.classes()) {
+            if (!compiled.name().equals("package-info") && !compiled.name().endsWith("/package-info")) continue;
+            Path output = normalized(compiled.resource().entry());
+            if (libraryOutputs.isEmpty() ? apiOutputs.contains(output) : !libraryOutputs.contains(output)) continue;
+            ClassNode type = firstEntries.get(compiled.name()) == compiled
+                    ? index.get(compiled.name()) : index.read(compiled);
+            if (type != null && moduleId.equals(BytecodeIndex.value(
+                    BytecodeIndex.annotation(type, BytecodeIndex.MODULE), "id"))) {
+                packages.add(packageName(type));
+                outputs.add(output);
+            }
+        }
+        return new DeclaredRoots(List.copyOf(packages), outputs);
+    }
 
+    private static List<String> applicationRoots(AdoptionPom pom, Map<String, ClassNode> classes) {
         List<String> configured = pom.projects().stream().map(AdoptionPom.Project::bootMainClass)
                 .filter(name -> name != null && !name.isBlank()).distinct().sorted().toList();
         if (!configured.isEmpty()) {
@@ -219,6 +276,19 @@ public final class AdoptionReport {
         if (!applications.isEmpty()) return applications;
         return classes.values().stream().filter(AdoptionReport::hasMain)
                 .map(AdoptionReport::packageName).distinct().sorted().toList();
+    }
+
+    private static List<String> libraryRoots(List<String> packages, String api) {
+        List<String> contracts = api == null ? packages.stream().filter(name -> name.endsWith(".api")).toList()
+                : List.of(api);
+        return packages.stream().filter(name -> !name.isEmpty())
+                .filter(name -> contracts.stream().noneMatch(contract -> name.equals(contract)
+                        || name.startsWith(contract + ".")))
+                .filter(name -> packages.stream().noneMatch(parent -> name.startsWith(parent + "."))).toList();
+    }
+
+    private static Path normalized(Path path) {
+        return path.toAbsolutePath().normalize();
     }
 
     private static boolean hasMain(ClassNode type) {

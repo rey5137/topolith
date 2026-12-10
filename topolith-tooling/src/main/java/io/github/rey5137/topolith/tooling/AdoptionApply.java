@@ -28,7 +28,8 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class AdoptionApply {
     private AdoptionApply() { }
 
-    record Plan(String rootPackage, List<MigrationMove> moves, List<String> referencesNeedingEdits) { }
+    record Plan(String rootPackage, Path descriptorOutput,
+                List<MigrationMove> moves, List<String> referencesNeedingEdits) { }
 
     /** Source directories that produce a project's compiled output. */
     @Incubating
@@ -79,13 +80,18 @@ public final class AdoptionApply {
                 var packages = layouts.values().stream().flatMap(layout -> layout.sources().stream())
                         .map(source -> source.toAbsolutePath().normalize().resolve(packagePath)).distinct()
                         .filter(Files::isDirectory).toList();
-                if (packages.size() == 1) {
+                if (packages.size() == 1
+                        && containsPackage(layouts, plan.descriptorOutput(), packagePath, packages.getFirst())) {
                     descriptor = descriptor(report, root, packages.getFirst());
                 } else {
-                    boolean missing = packages.isEmpty();
+                    boolean missing = packages.size() <= 1;
                     String message = missing ? "No selected project has the root package " + root
                             + " in its compile source roots."
                             : "Multiple selected compile source roots contain the root package " + root + ".";
+                    if (packages.size() == 1 && plan.descriptorOutput() == null) {
+                        message = "No single selected project output establishes ownership of the root package "
+                                + root + ".";
+                    }
                     String fix = missing ? "Run the goal on the owning project."
                             : "Run the goal on the owning project with a single source root for this package.";
                     report = report.withFinding(2, new Finding("apply-skipped", Map.of("package", root), message, fix));
@@ -119,6 +125,13 @@ public final class AdoptionApply {
                     "Adoption target already exists: " + existing.getFile() + ".", "Clear the conflicting target.")));
         }
         return new Result(!targets.isEmpty(), report);
+    }
+
+    private static boolean containsPackage(Map<Path, Layout> layouts, Path output, String packagePath, Path target) {
+        if (output == null) return false;
+        return layouts.entrySet().stream().filter(entry -> entry.getKey().toAbsolutePath().normalize().equals(output))
+                .flatMap(entry -> entry.getValue().sources().stream())
+                .anyMatch(source -> source.toAbsolutePath().normalize().resolve(packagePath).equals(target));
     }
 
     private static void addMove(Map<Path, Move> targets, Set<Path> outputTargets, Path output, Move move)

@@ -309,6 +309,56 @@ class AdoptionHistoryTest {
     }
 
     @Test
+    void ac_adopt_11_follows_composed_path_aliases_and_falls_back_on_cycles() throws IOException {
+        var fixture = fixture("handlers-empty");
+        String get = MVC + "GetMapping;";
+        String custom = "L" + ROOT + "CustomGet;";
+        String admin = "L" + ROOT + "AdminGet;";
+        String cycleStart = "L" + ROOT + "CycleStart;";
+        String cycleEnd = "L" + ROOT + "CycleEnd;";
+        writeRoute(fixture.library, custom, get, "path", null, null);
+        writeRoute(fixture.library, admin, custom, "route", null, null);
+        writeRoute(fixture.library, cycleStart, cycleEnd, "route", null, null);
+        writeRoute(fixture.library, cycleEnd, cycleStart, "route", get, "/fallback");
+        String controller = ROOT + "OrderController";
+        write(fixture.library, controller, 0, null, writer -> {
+            writer.visitAnnotation(MVC + "RestController;", true).visitEnd();
+            mapping(writer, false, "orders", admin, "route", "/orders");
+            mapping(writer, false, "cycle", cycleStart, "route", "/ignored");
+        });
+
+        var paths = step(fixture.analyze(), 6, Status.TODO);
+        assertEquals(2, paths.findings().size());
+        evidence(paths, "class", "example.payment.OrderController", "member", "orders()",
+                "path", "/orders", "adopted-path", "/" + ID + "/orders");
+        evidence(paths, "class", "example.payment.OrderController", "member", "cycle()",
+                "path", "/fallback", "adopted-path", "/" + ID + "/fallback");
+    }
+
+    private static void writeRoute(Path output, String annotation, String owner, String attribute,
+                                   String fallbackMapping, String fallbackPath) throws IOException {
+        write(output, Type.getType(annotation).getInternalName(),
+                Opcodes.ACC_ANNOTATION | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                "java/lang/annotation/Annotation", writer -> {
+                    if (fallbackMapping != null) {
+                        var mapping = writer.visitAnnotation(fallbackMapping, true);
+                        var paths = mapping.visitArray("path");
+                        paths.visit(null, fallbackPath);
+                        paths.visitEnd();
+                        mapping.visitEnd();
+                    }
+                    writer.visitAnnotation(owner, true).visitEnd();
+                    var method = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+                            "route", "()[Ljava/lang/String;", null, null);
+                    var alias = method.visitAnnotation("Lorg/springframework/core/annotation/AliasFor;", true);
+                    alias.visit("annotation", Type.getType(owner));
+                    alias.visit("attribute", attribute);
+                    alias.visitEnd();
+                    method.visitEnd();
+                });
+    }
+
+    @Test
     void ac_adopt_11_reports_handler_paths_and_only_flags_class_prefix_or_missing_contract() throws IOException {
         var legacy = step(fixture("handlers-legacy").analyze(), 6, Status.TODO);
         assertEquals(6, legacy.findings().size());

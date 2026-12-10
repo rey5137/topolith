@@ -31,7 +31,8 @@ final class AdoptionMigrations {
     private static final String COPY = "Run the history SQL once per existing database before the first deploy "
             + "with the move and before starting the module runner. A rerun fails if the new tables already exist.";
 
-    record Result(Step step, String sql, int extraInputs) { }
+    record Result(Step step, String sql, boolean hasMovedScripts, int extraInputs,
+                  List<AdoptionChecks.MigrationMove> moves, List<String> includesNeedingEdits) { }
 
     private AdoptionMigrations() { }
 
@@ -62,7 +63,10 @@ final class AdoptionMigrations {
                 .toList();
         boolean flyway = !flywayOld.isEmpty() || !flywayMoved.isEmpty();
         boolean liquibase = !liquibaseOld.isEmpty() || !liquibaseMoved.isEmpty();
-        if (!flyway && !liquibase) return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()), null, 0);
+        if (!flyway && !liquibase) {
+            return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()), null, false, 0,
+                    List.of(), List.of());
+        }
 
         var flywayTables = properties.getOrDefault("spring.flyway.table", Set.of("flyway_schema_history"));
         var changeTables = properties.getOrDefault("spring.liquibase.database-change-log-table",
@@ -102,12 +106,36 @@ final class AdoptionMigrations {
                 scan.read(old);
             }
         }
+        var moves = new ArrayList<AdoptionChecks.MigrationMove>();
+        for (String path : flywayOld) {
+            String target = destination + "/" + fileName(path);
+            addMoves(moves, resources, path, target, AdoptionChecks.MoveKind.FLYWAY_SCRIPT);
+            addMoves(moves, resources, path + ".conf", target + ".conf", AdoptionChecks.MoveKind.FILE);
+        }
+        var liquibaseMoves = new TreeMap<>(movedPaths);
+        for (String master : liquibaseOld) {
+            if (!movedPaths.containsKey(master)) continue;
+            String parent = directory(master);
+            for (String path : paths) {
+                if (!path.equals(master) && !inDirectory(path, destination)
+                        && (parent.isEmpty() || path.startsWith(parent + "/"))) {
+                    liquibaseMoves.putIfAbsent(path, under(destination, path.substring(
+                            parent.isEmpty() ? 0 : parent.length() + 1)));
+                }
+            }
+        }
+        liquibaseMoves.forEach((old, moved) -> addMoves(moves, resources, old, moved, liquibaseOld.contains(old)
+                ? AdoptionChecks.MoveKind.LIQUIBASE_MASTER : AdoptionChecks.MoveKind.FILE));
         for (String moved : liquibaseMoved) {
             var former = changeLogs.stream().filter(path -> !inDirectory(path, destination)).toList();
             if (former.isEmpty()) former = List.of("db/changelog/" + fileName(moved));
             for (String old : former) scan.walk(moved, old, moved, destination, true, movedPaths);
         }
-        if (dialect == null || !tablesKnown) return new Result(step, null, scan.extraInputs);
+        var includesNeedingEdits = List.copyOf(scan.includesNeedingEdits);
+        boolean hasMovedScripts = !flywayMoved.isEmpty() || !liquibaseMoved.isEmpty();
+        if (dialect == null || !tablesKnown) {
+            return new Result(step, null, hasMovedScripts, scan.extraInputs, List.copyOf(moves), includesNeedingEdits);
+        }
 
         String suffix = "_" + id.replace('-', '_');
         StringBuilder sql = new StringBuilder();
@@ -116,7 +144,16 @@ final class AdoptionMigrations {
             sql.append(dialect.liquibase(changeTables.iterator().next(), lockTables.iterator().next(), suffix,
                     movedPaths));
         }
-        return new Result(step, sql.toString(), scan.extraInputs);
+        return new Result(step, sql.toString(), hasMovedScripts, scan.extraInputs, List.copyOf(moves),
+                includesNeedingEdits);
+    }
+
+    private static void addMoves(List<AdoptionChecks.MigrationMove> moves,
+                                 Map<String, List<ClassPathModel.Resource>> resources, String source, String target,
+                                 AdoptionChecks.MoveKind kind) {
+        for (var resource : resources.getOrDefault(source, List.of())) {
+            moves.add(new AdoptionChecks.MigrationMove(resource.entry(), source, target, kind));
+        }
     }
 
     private static void diagnose(List<Finding> findings, String tool, List<String> oldPaths, List<String> movedPaths,
@@ -135,6 +172,7 @@ final class AdoptionMigrations {
         private final Map<String, List<ClassPathModel.Resource>> resources;
         private final Set<String> unreadable;
         private final Map<String, List<MigrationTables.Include>> includes = new TreeMap<>();
+        private final Set<String> includesNeedingEdits = new TreeSet<>();
         private int extraInputs;
 
         private MigrationScan(Map<String, List<ClassPathModel.Resource>> resources, Set<String> unreadable) {
@@ -185,7 +223,15 @@ final class AdoptionMigrations {
                         } else if (!alreadyMoved) {
                             String relative = inDirectory(child, oldDirectory)
                                     ? child.substring(oldDirectory.length() + 1) : child;
-                            pending.add(new Changelog(child, child, under(destination, relative)));
+                            String relocated = under(destination, relative);
+                            String movedTarget = resolveInclude(entry.moved(), include);
+                            String referenced = include.directory() && child.startsWith(target + "/")
+                                    ? under(movedTarget, child.substring(target.length() + 1)) : movedTarget;
+                            if (!relocated.equals(referenced)) {
+                                String kind = include.directory() ? "includeAll" : "include";
+                                includesNeedingEdits.add(entry.old() + " → " + kind + " " + target);
+                            }
+                            pending.add(new Changelog(child, child, relocated));
                         }
                     }
                 }

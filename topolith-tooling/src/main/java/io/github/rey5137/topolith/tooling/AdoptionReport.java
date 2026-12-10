@@ -12,6 +12,7 @@ import org.objectweb.asm.tree.ClassNode;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,20 +33,22 @@ public final class AdoptionReport {
     private final List<Diagnostic> diagnostics;
     private final List<Step> steps;
     private final String historySql;
+    private final AdoptionApply.Plan applyPlan;
 
     AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
                    List<Step> steps) {
-        this(moduleId, apiPackage, inputs, diagnostics, steps, null);
+        this(moduleId, apiPackage, inputs, diagnostics, steps, null, null);
     }
 
     private AdoptionReport(String moduleId, String apiPackage, InputsSummary inputs, List<Diagnostic> diagnostics,
-                           List<Step> steps, String historySql) {
+                           List<Step> steps, String historySql, AdoptionApply.Plan applyPlan) {
         this.moduleId = moduleId;
         this.apiPackage = apiPackage;
         this.inputs = inputs;
         this.diagnostics = List.copyOf(diagnostics);
         this.steps = List.copyOf(steps);
         this.historySql = historySql;
+        this.applyPlan = applyPlan;
     }
 
     public String moduleId() { return moduleId; }
@@ -53,6 +56,25 @@ public final class AdoptionReport {
     public InputsSummary inputs() { return inputs; }
     public List<Diagnostic> diagnostics() { return diagnostics; }
     public List<Step> steps() { return steps; }
+
+    /** Returns the report with an additional diagnostic from the goal that ran the analysis. */
+    public AdoptionReport withDiagnostic(Diagnostic diagnostic) {
+        var all = new ArrayList<>(diagnostics);
+        all.add(Objects.requireNonNull(diagnostic, "diagnostic"));
+        return new AdoptionReport(moduleId, apiPackage, inputs, all, steps, historySql, applyPlan);
+    }
+
+    AdoptionApply.Plan applyPlan() { return applyPlan; }
+
+    AdoptionReport withFinding(int stepNumber, Finding finding) {
+        var updated = steps.stream().map(step -> {
+            if (step.step() != stepNumber) return step;
+            var all = new ArrayList<>(step.findings());
+            all.add(finding);
+            return new Step(step.step(), step.name(), Status.TODO, all);
+        }).toList();
+        return new AdoptionReport(moduleId, apiPackage, inputs, diagnostics, updated, historySql, applyPlan);
+    }
 
     /** History-copy SQL, or {@code null} when no script can be generated. */
     public String historySql() { return historySql; }
@@ -93,6 +115,16 @@ public final class AdoptionReport {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(effectivePom, "effectivePom");
         ClassPathModel model = ClassPathModel.readForAdoption(classPath);
+        AdoptionReport report = analyzePackages(model, effectivePom, moduleId, options);
+        if (report.diagnostics.isEmpty() || looksLikePath(moduleId)) return report;
+        String history = AdoptionChecks.movedMigrationHistory(model, effectivePom, moduleId, options.dialect(),
+                new TreeSet<>(report.inputs.unreadable()));
+        return new AdoptionReport(moduleId, report.apiPackage, report.inputs, report.diagnostics, report.steps,
+                history, null);
+    }
+
+    private static AdoptionReport analyzePackages(ClassPathModel model, AdoptionPom effectivePom, String moduleId,
+                                                  Options options) throws IOException {
         BytecodeIndex index = new BytecodeIndex(model);
         Map<String, ClassNode> classes = new TreeMap<>();
         for (var compiled : model.classes()) {
@@ -143,7 +175,9 @@ public final class AdoptionReport {
                 options.dialect());
         inputs = new InputsSummary(inputs.classes(), inputs.resources(), inputs.migrations() + checks.extraMigrations(),
                 List.copyOf(unreadable));
-        return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql());
+        var plan = new AdoptionApply.Plan(checks.descriptorMissing() ? root : null,
+                checks.migrationMoves(), checks.includesNeedingEdits());
+        return new AdoptionReport(moduleId, api, inputs, List.of(), checks.steps(), checks.historySql(), plan);
     }
 
     private static List<String> roots(ClassPathModel model, AdoptionPom pom, String moduleId,

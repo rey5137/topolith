@@ -68,8 +68,39 @@ class AdoptMojoTest {
         assertEquals(sql, Files.readString(history));
 
         mojo.dialect = null;
-        assertThrows(MojoFailureException.class, mojo::execute);
-        assertEquals(sql, Files.readString(history));
+        expectDiagnostic(mojo, "TL0097", "example.missing");
+        assertFalse(Files.exists(history));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "spring.flyway.locations, '${FLYWAY_LOCATIONS:classpath:db/migration}'",
+        "spring.flyway.locations[1], 'classpath:db/extra,${FLYWAY_LOCATIONS:classpath:db/migration}'",
+        "spring.liquibase.change-log, '${CHANGELOG:classpath:db/changelog/db.changelog-master.yaml}'"
+    })
+    void ac_adopt_10_ac_adopt_21_unresolved_locations_block_moves_and_fail_on_todo(String key, String location)
+            throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.dialect = "h2";
+        mojo.failOn = "todo";
+        String script = "db/migration/V1__init.sql";
+        String sql = "create table acct(id int);\n";
+        writeResource(script, sql);
+        if (location.startsWith("classpath:db/extra,")) writeResource("db/extra/V2__extra.sql", sql);
+        writeResource("application.properties", key + "=" + location + "\n");
+        Path history = output("acct-history.sql");
+        write(history, "stale\n");
+
+        expectDiagnostic(mojo, "TL0099", "5 Migrations");
+
+        String json = Files.readString(output("acct.json"));
+        assertTrue(json.contains("\"kind\": \"migration-location\""), json);
+        assertTrue(json.contains("\"location\": \"" + location + "\""), json);
+        assertEquals(sql, Files.readString(resource(script, false)));
+        assertFalse(Files.exists(resource("db/modules/acct", false)));
+        assertFalse(Files.exists(history));
+        assertTrue(Files.readString(descriptor()).contains("@TopolithModule(id = \"acct\""));
     }
 
     @Test

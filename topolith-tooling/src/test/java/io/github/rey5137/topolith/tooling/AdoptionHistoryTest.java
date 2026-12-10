@@ -5,6 +5,8 @@ import io.github.rey5137.topolith.tooling.AdoptionReport.Status;
 import io.github.rey5137.topolith.tooling.AdoptionReport.Step;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -141,6 +143,76 @@ class AdoptionHistoryTest {
         assertTrue(sql.contains("FROM \"PaymentHistory\";"), sql);
         assertTrue(sql.contains("FROM \"PaymentHistoryLock\";"), sql);
         assertTrue(sql.contains("\"filename\""), sql);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "postgresql, default-schema=billing, schemas=other, liquibase-schema=ledger, default-schema=other, ledger",
+        "h2, 'schemas=billing,other', , default-schema=ledger, , LEDGER",
+        "postgresql, schemas[0]=billing, schemas[1]=other, default-schema=ledger, , ledger"
+    })
+    void ac_adopt_18_qualifies_history_tables_with_the_runner_schemas(String dialect, String flyway,
+            String additionalFlyway, String liquibase, String additionalLiquibase, String changelogSchema)
+            throws IOException {
+        var fixture = fixture("history-moved");
+        Files.writeString(fixture.library.resolve("application.properties"), "spring.flyway." + flyway + "\n"
+                + (additionalFlyway == null ? "" : "spring.flyway." + additionalFlyway + "\n")
+                + "spring.liquibase." + liquibase + "\n"
+                + (additionalLiquibase == null ? "" : "spring.liquibase." + additionalLiquibase + "\n"));
+        var report = fixture.analyze(dialect);
+        step(report, 5, Status.DONE);
+        String sql = report.historySql();
+        String history = "\"billing\".\"flyway_schema_history";
+        String changelog = "\"" + changelogSchema + "\".\""
+                + ("h2".equals(dialect) ? "DATABASECHANGELOG" : "databasechangelog");
+        String lock = changelog + ("h2".equals(dialect) ? "LOCK" : "lock");
+        String changelogSuffix = "h2".equals(dialect) ? "_PAYMENT_TEST" : "_payment_test";
+        assertQualifiedHistory(sql, history, "_payment_test");
+        assertQualifiedHistory(sql, changelog, changelogSuffix);
+        assertQualifiedHistory(sql, lock, changelogSuffix);
+        assertTrue(sql.contains("UPDATE " + changelog + changelogSuffix + "\" SET "), sql);
+    }
+
+    private static void assertQualifiedHistory(String sql, String table, String suffix) {
+        assertTrue(sql.contains("CREATE TABLE " + table + suffix + "\""), sql);
+        assertTrue(sql.contains("FROM " + table + "\";"), sql);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "flyway, default-schema, billing, default-schema, other",
+        "flyway, schemas, billing, schemas[0], other",
+        "flyway, schemas, , schemas[1], billing",
+        "liquibase, liquibase-schema, , liquibase-schema, ${CHANGELOG_SCHEMA:ledger}"
+    })
+    void ac_adopt_18_reports_an_ambiguous_history_schema(String tool, String key, String value,
+            String profileKey, String profileValue) throws IOException {
+        var fixture = fixture("history-moved");
+        if (value != null) {
+            Files.writeString(fixture.library.resolve("application.properties"),
+                    "spring." + tool + "." + key + "=" + value + "\n");
+        }
+        Files.writeString(fixture.library.resolve("application-prod.properties"),
+                "spring." + tool + "." + profileKey + "=" + profileValue + "\n");
+        var report = fixture.analyze("postgresql");
+        var finding = evidence(step(report, 5, Status.TODO), "tool", tool, "property", "spring." + tool + "." + key);
+        assertEquals("migration-history-schema", finding.kind());
+        assertNull(report.historySql());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"handlers-empty", "history-moved"})
+    void ac_adopt_10_reports_an_unresolved_location_with_no_legacy_scripts(String fixtureName) throws IOException {
+        var fixture = fixture(fixtureName);
+        String location = "${CHANGELOG:classpath:db/changelog/db.changelog-master.yaml}";
+        String key = "spring.liquibase.change-log";
+        Files.writeString(fixture.library.resolve("application.properties"), key + "=" + location + "\n");
+        var report = fixture.analyze("h2");
+        var finding = evidence(step(report, 5, Status.TODO), "tool", "liquibase", "property", key,
+                "location", location);
+        assertEquals("migration-location", finding.kind());
+        assertTrue(finding.message().contains(location));
+        assertNull(report.historySql());
     }
 
     @Test

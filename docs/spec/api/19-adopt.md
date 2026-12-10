@@ -73,8 +73,16 @@ is `DONE`; a step that has nothing to inspect is `NOT_APPLICABLE`, as the table'
 | 6 Path prefix | Every handler mapping, with its path today and after adoption (`/<id>` plus the relative path); a class-level mapping that already starts with `/<id>` (it would become `/<id>/<id>`); a mapping on a controller that implements no contract. | the application has no handler mapping | `class`, `member`, `path`, `adopted-path` |
 | 7 Boot version | The Spring Boot major differs from `topolith-bom`'s, or a managed dependency resolves to a version the BOM overrides. Each is listed. | the reactor has no Boot parent and imports no Boot BOM | `boot`, `bom-boot`, `artifact`, `resolved`, `managed` |
 
-**Step 5 history SQL.** The history the existing database needs is the one RFC 0006's spike 3 proved. The goal writes
-`target/topolith/adopt/<id>-history.sql` on every run in which the module has scripts under `db/modules/<id>` (D-275).
+**Step 5 location placeholders.** A value of `spring.flyway.locations` or `spring.liquibase.change-log` containing
+a placeholder is unresolved as a whole, even with a placeholder default or a comma-separated literal location.
+Step 5 is `TODO` even when there are no scripts. A `migration-location` finding names the tool, property and
+configured value. Apply skips step 5 and can still write the descriptor. `fail-on=todo` names step 5 in TL0099
+(D-280).
+
+**Step 5 history SQL.** The history the existing database needs is the one RFC 0006's spike 3 proved. When the
+module has scripts under `db/modules/<id>` and the goal can generate history SQL, it writes
+`target/topolith/adopt/<id>-history.sql`. When it writes the reports without a history script to publish, it deletes
+any previous copy. Both rules include runs that report TL0097 (D-275, D-280).
 The dialect comes from the one JDBC driver in the effective POM (H2, PostgreSQL, MySQL or MariaDB, SQL Server, Oracle) or
 from `-Dtopolith.adopt.dialect`; with no driver, an unknown one or several, step 5 is `TODO` and names the override
 (D-274). For Flyway the script creates the module's table, `flyway_schema_history_<id>` (hyphens in the id become
@@ -86,6 +94,13 @@ rewrites `FILENAME` in the copy from `classpath:db/changelog/<file>` and from th
 Liquibase 4.x stores to the path of the moved changelog. The script assumes the module's table does not exist: a rerun
 fails on it, and the report says so. The tables holding the module's data are not touched; only history is copied. The
 report says to run the script once per existing database before the first deploy that carries the move.
+
+The script qualifies the old and module history tables with the configured runner schema. For Flyway,
+`spring.flyway.default-schema` takes precedence over the first `spring.flyway.schemas` entry. For Liquibase,
+`spring.liquibase.liquibase-schema` takes precedence over `spring.liquibase.default-schema` and qualifies both
+the changelog and lock tables, including the `FILENAME` update. An ambiguous effective schema leaves step 5
+`TODO` with a `migration-history-schema` finding identifying the property. An unresolved location or ambiguous
+schema prevents history SQL generation (D-280).
 
 - AC-ADOPT-06 (M17.2): Step 1 reports `TODO` with the target layout for a single-artifact Boot application and
   `DONE` for a reactor with `<id>-module` and `<id>-service`; it is `NOT_APPLICABLE` when the reactor has no Boot
@@ -99,10 +114,12 @@ report says to run the script once per existing database before the first deploy
   module's packages as `TODO`, is `DONE` when every bean has `defaultCandidate = false` and every entity is inside,
   and `NOT_APPLICABLE` when the library has no persistence type.
 - AC-ADOPT-10 (M17.2): Step 5 names the Flyway or Liquibase history for scripts at the default path, is `DONE` once
-  they sit under `db/modules/<id>`, and `NOT_APPLICABLE` when there are no migrations.
+  they sit under `db/modules/<id>`, and is `NOT_APPLICABLE` with no migrations and no unresolved locations.
+  An unresolved location leaves step 5 `TODO` and is named in a finding (D-280).
 - AC-ADOPT-18 (M17.2): Step 5 reads `spring.flyway.locations`, `spring.flyway.table`, `spring.liquibase.change-log` and
   the Liquibase table-name properties from the application's own `application.*` files; scripts under a custom location
-  and a custom history table are named in the finding.
+  and a custom history table are named in the finding. It qualifies history tables with the configured schema
+  in PostgreSQL and H2 SQL. An ambiguous schema leaves step 5 `TODO` with a finding and no history SQL (D-280).
 - AC-ADOPT-19 (M17.2): The dialect is detected from the one JDBC driver in the effective POM and overridden by
   `-Dtopolith.adopt.dialect`; no driver, an unknown driver or several leave step 5 `TODO` with a finding naming the
   override.
@@ -131,8 +148,8 @@ With zero or multiple alternatives it skips step 5 and names the destination (D-
 
 `apply` checks targets only for the steps it acts on and refuses with TL0098, naming the file, when such a target
 already exists (the `package-info.java` or a file under `db/modules/<id>`), making no change. A `DONE` step is skipped,
-so a second `apply` is a no-op. The history script is not an apply target: it lives under `target/` and every run
-rewrites it (R-ADOPT-02, D-275). The goal never edits a POM, moves a class or rewrites configuration, and adds nothing
+so a second `apply` is a no-op. The history script is a report output under `target/` (R-ADOPT-02, D-275, D-280).
+The goal never edits a POM, moves a class or rewrites configuration, and adds nothing
 else to the source tree; those steps carry decisions (which classes are contracts, which keys belong to the runner) and
 stay in the report. In particular step 2 stays `TODO` until the processor option `-Atopolith.apiVersion` is set in the
 POM, which `apply` does not do. The goal reads one service; it does not check the host that service will join, which
@@ -145,9 +162,11 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
 - AC-ADOPT-14 (M17.3): A second `apply=true` run on an applied tree changes nothing. An existing `package-info.java`
   with step 2 `TODO`, and an existing file under `db/modules/<id>` with step 5 `TODO`, each refuse with TL0098 naming
   that file and leave the tree unchanged. A `DONE` step's targets are never checked.
-- AC-ADOPT-20 (M17.3): Every run writes `target/topolith/adopt/<id>-history.sql` when `db/modules/<id>` has scripts,
-  identical for identical inputs, in the detected or overridden dialect, with the module table created with Flyway's
-  column shape and filled by `INSERT ... SELECT`; a rerun of the script fails on the existing table.
+- AC-ADOPT-20 (M17.3): Every run that can generate history SQL writes `target/topolith/adopt/<id>-history.sql` when
+  `db/modules/<id>` has scripts, identical for identical inputs, in the detected or overridden dialect, with the
+  module table created with Flyway's column shape and filled by `INSERT ... SELECT`; a rerun of the script fails on
+  the existing table. A report-writing run with no script to publish deletes the previous copy, including TL0097
+  (D-280).
 - AC-ADOPT-15 (M17.3): The Flyway history script, applied to a database built by the old layout, makes Flyway
   validate the moved scripts and apply none of them, and a later script applies alone.
 - AC-ADOPT-16 (M17.3): The Liquibase history script, applied to a database built by the old layout, makes Liquibase
@@ -160,3 +179,5 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   a unique alternative destination root, or a descriptor write when no selected project's compile source roots
   contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies the other
   step's change and leaves the rest of the source tree unchanged (D-278, D-279).
+  An unresolved migration location skips the move and leaves descriptor apply eligible, including when
+  `fail-on=todo` subsequently reports TL0099 (D-280).

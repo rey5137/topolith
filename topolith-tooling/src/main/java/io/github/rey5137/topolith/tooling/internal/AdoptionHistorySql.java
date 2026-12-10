@@ -94,8 +94,9 @@ enum AdoptionHistorySql {
                         .contains(artifact));
     }
 
-    String flyway(String source, String suffix) {
-        String target = quote("flyway_schema_history" + suffix);
+    String flyway(String source, String suffix, String schema) {
+        String qualifier = schema == null ? "" : quote(schema) + ".";
+        String target = qualifier + quote("flyway_schema_history" + suffix);
         return createTable(target, List.of(
                 quote("installed_rank") + " " + integer + " NOT NULL PRIMARY KEY",
                 quote("version") + " " + text(50),
@@ -107,12 +108,13 @@ enum AdoptionHistorySql {
                 quote("installed_on") + " " + timestamp + " DEFAULT " + now + " NOT NULL",
                 quote("execution_time") + " " + integer + " NOT NULL",
                 quote("success") + " " + bool + " NOT NULL"))
-                + "INSERT INTO " + target + " SELECT * FROM " + quote(source) + ";\n";
+                + "INSERT INTO " + target + " SELECT * FROM " + qualifier + quote(source) + ";\n";
     }
 
-    String liquibase(String source, String lockSource, String suffix, Map<String, String> movedPaths) {
-        String target = liquibaseName("databasechangelog" + suffix);
-        String lockTarget = liquibaseName("databasechangeloglock" + suffix);
+    String liquibase(String source, String lockSource, String suffix, String schema, Map<String, String> movedPaths) {
+        String qualifier = schema == null ? "" : liquibaseSource(schema) + ".";
+        String target = qualifier + liquibaseName("databasechangelog" + suffix);
+        String lockTarget = qualifier + liquibaseName("databasechangeloglock" + suffix);
         String date = switch (this) {
             case SQLSERVER -> "DATETIME2(3)";
             case MYSQL, MARIADB -> "DATETIME";
@@ -125,8 +127,8 @@ enum AdoptionHistorySql {
         StringBuilder sql = new StringBuilder()
                 .append(createTable(target, definitions(CHANGELOG_COLUMNS, changeTypes)))
                 .append(createTable(lockTarget, definitions(LOCK_COLUMNS, lockTypes)))
-                .append(copy(target, liquibaseSource(source), CHANGELOG_COLUMNS))
-                .append(copy(lockTarget, liquibaseSource(lockSource), LOCK_COLUMNS));
+                .append(copy(target, qualifier + liquibaseSource(source), CHANGELOG_COLUMNS))
+                .append(copy(lockTarget, qualifier + liquibaseSource(lockSource), LOCK_COLUMNS));
         String file = liquibaseName("FILENAME");
         movedPaths.forEach((oldPath, newPath) -> {
             for (String prefix : List.of("", "classpath:")) {

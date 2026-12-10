@@ -23,13 +23,13 @@ public final class AdoptionChecks {
     @Incubating
     public record Result(List<Step> steps, String historySql, int extraMigrations,
                          boolean descriptorMissing, List<MigrationMove> migrationMoves,
-                         List<String> includesNeedingEdits) { }
+                         List<String> referencesNeedingEdits) { }
 
     @Incubating
     public record MigrationMove(Path output, String source, String target, MoveKind kind) { }
 
     @Incubating
-    public enum MoveKind { FILE, FLYWAY_SCRIPT, LIQUIBASE_MASTER }
+    public enum MoveKind { FILE, FLYWAY_SCRIPT }
 
     public static String movedMigrationHistory(ClassPathModel model, AdoptionPom pom, String id, String dialect,
                                                Set<String> unreadable) throws IOException {
@@ -79,7 +79,7 @@ public final class AdoptionChecks {
                 AdoptionPersistence.check(index, classes, root), migrations.step(),
                 index.adoptionPaths(applicationClasses, id, api), AdoptionBoot.check(pom));
         return new Result(steps, migrations.sql(), migrations.extraInputs(), !declared,
-                migrations.moves(), migrations.includesNeedingEdits());
+                migrations.moves(), migrations.referencesNeedingEdits());
     }
 
     private static boolean applicationEntry(Path entry, Path libraryOutput, Path runnerOutput) {

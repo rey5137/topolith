@@ -32,7 +32,7 @@ final class AdoptionMigrations {
             + "with the move and before starting the module runner. A rerun fails if the new tables already exist.";
 
     record Result(Step step, String sql, boolean hasMovedScripts, int extraInputs,
-                  List<AdoptionChecks.MigrationMove> moves, List<String> includesNeedingEdits) { }
+                  List<AdoptionChecks.MigrationMove> moves, List<String> referencesNeedingEdits) { }
 
     private AdoptionMigrations() { }
 
@@ -112,29 +112,17 @@ final class AdoptionMigrations {
             addMoves(moves, resources, path, target, AdoptionChecks.MoveKind.FLYWAY_SCRIPT);
             addMoves(moves, resources, path + ".conf", target + ".conf", AdoptionChecks.MoveKind.FILE);
         }
-        var liquibaseMoves = new TreeMap<>(movedPaths);
-        for (String master : liquibaseOld) {
-            if (!movedPaths.containsKey(master)) continue;
-            String parent = directory(master);
-            for (String path : paths) {
-                if (!path.equals(master) && !inDirectory(path, destination)
-                        && (parent.isEmpty() || path.startsWith(parent + "/"))) {
-                    liquibaseMoves.putIfAbsent(path, under(destination, path.substring(
-                            parent.isEmpty() ? 0 : parent.length() + 1)));
-                }
-            }
-        }
-        liquibaseMoves.forEach((old, moved) -> addMoves(moves, resources, old, moved, liquibaseOld.contains(old)
-                ? AdoptionChecks.MoveKind.LIQUIBASE_MASTER : AdoptionChecks.MoveKind.FILE));
+        scan.plannedMoves.forEach((old, moved) -> addMoves(moves, resources, old, moved, AdoptionChecks.MoveKind.FILE));
         for (String moved : liquibaseMoved) {
             var former = changeLogs.stream().filter(path -> !inDirectory(path, destination)).toList();
             if (former.isEmpty()) former = List.of("db/changelog/" + fileName(moved));
             for (String old : former) scan.walk(moved, old, moved, destination, true, movedPaths);
         }
-        var includesNeedingEdits = List.copyOf(scan.includesNeedingEdits);
+        var referencesNeedingEdits = List.copyOf(scan.referencesNeedingEdits);
         boolean hasMovedScripts = !flywayMoved.isEmpty() || !liquibaseMoved.isEmpty();
         if (dialect == null || !tablesKnown) {
-            return new Result(step, null, hasMovedScripts, scan.extraInputs, List.copyOf(moves), includesNeedingEdits);
+            return new Result(step, null, hasMovedScripts, scan.extraInputs, List.copyOf(moves),
+                    referencesNeedingEdits);
         }
 
         String suffix = "_" + id.replace('-', '_');
@@ -145,7 +133,7 @@ final class AdoptionMigrations {
                     movedPaths));
         }
         return new Result(step, sql.toString(), hasMovedScripts, scan.extraInputs, List.copyOf(moves),
-                includesNeedingEdits);
+                referencesNeedingEdits);
     }
 
     private static void addMoves(List<AdoptionChecks.MigrationMove> moves,
@@ -171,8 +159,9 @@ final class AdoptionMigrations {
     private static final class MigrationScan {
         private final Map<String, List<ClassPathModel.Resource>> resources;
         private final Set<String> unreadable;
-        private final Map<String, List<MigrationTables.Include>> includes = new TreeMap<>();
-        private final Set<String> includesNeedingEdits = new TreeSet<>();
+        private final Map<String, List<MigrationTables.Reference>> references = new TreeMap<>();
+        private final Map<String, String> plannedMoves = new TreeMap<>();
+        private final Set<String> referencesNeedingEdits = new TreeSet<>();
         private int extraInputs;
 
         private MigrationScan(Map<String, List<ClassPathModel.Resource>> resources, Set<String> unreadable) {
@@ -180,15 +169,15 @@ final class AdoptionMigrations {
             this.unreadable = unreadable;
         }
 
-        private List<MigrationTables.Include> read(String path) {
-            return includes.computeIfAbsent(path, key -> {
-                List<MigrationTables.Include> found = new ArrayList<>();
+        private List<MigrationTables.Reference> read(String path) {
+            return references.computeIfAbsent(path, key -> {
+                List<MigrationTables.Reference> found = new ArrayList<>();
                 for (var resource : resources.getOrDefault(key, List.of())) {
                     if (!ClassPathModel.migration(key)) extraInputs++;
                     try {
                         var migration = new ClassPathModel.Migration(resource.source(), key, null,
                                 new String(resource.bytes(), StandardCharsets.UTF_8));
-                        List<MigrationTables.Include> parsed = new ArrayList<>();
+                        List<MigrationTables.Reference> parsed = new ArrayList<>();
                         if (MigrationTables.read(migration, parsed).isPresent()) found.addAll(parsed);
                         else unreadable.add(key);
                     } catch (IOException unavailable) {
@@ -204,46 +193,62 @@ final class AdoptionMigrations {
             var pending = new ArrayDeque<Changelog>();
             var visited = new HashSet<String>();
             String oldDirectory = directory(old);
+            if (!alreadyMoved && !planMove(old, moved)) {
+                referencesNeedingEdits.add(old + " → conflicting changelog destinations");
+            }
             pending.add(new Changelog(path, old, moved));
             while (!pending.isEmpty()) {
                 var entry = pending.removeFirst();
                 if (!visited.add(entry.path())) continue;
                 if (!entry.old().equals(entry.moved())) rewrites.putIfAbsent(entry.old(), entry.moved());
-                for (var include : read(entry.path())) {
-                    String target = resolveInclude(entry.path(), include);
+                for (var reference : read(entry.path())) {
+                    String target = resolveReference(entry.path(), reference);
                     if (target.isEmpty()) continue;
-                    var matches = include.directory()
+                    var matches = reference.directory()
                             ? resources.keySet().stream().filter(candidate -> inDirectory(candidate, target))
                                     .filter(ClassPathModel::migrationFormat).toList()
                             : resources.containsKey(target) ? List.of(target) : List.<String>of();
                     for (String child : matches) {
-                        if (alreadyMoved && inDirectory(child, destination)) {
-                            String relative = child.substring(destination.length() + 1);
-                            pending.add(new Changelog(child, under(oldDirectory, relative), child));
-                        } else if (!alreadyMoved) {
+                        if (alreadyMoved) {
+                            if (!plannedMoves.getOrDefault(child, child).equals(child)) {
+                                needsEdit(entry, reference, target);
+                            }
+                            if (reference.changelog() && inDirectory(child, destination)) {
+                                String relative = child.substring(destination.length() + 1);
+                                pending.add(new Changelog(child, under(oldDirectory, relative), child));
+                            }
+                        } else {
                             String relative = inDirectory(child, oldDirectory)
                                     ? child.substring(oldDirectory.length() + 1) : child;
                             String relocated = under(destination, relative);
-                            String movedTarget = resolveInclude(entry.moved(), include);
-                            String referenced = include.directory() && child.startsWith(target + "/")
+                            String movedTarget = resolveReference(entry.moved(), reference);
+                            String referenced = reference.directory() && child.startsWith(target + "/")
                                     ? under(movedTarget, child.substring(target.length() + 1)) : movedTarget;
-                            if (!relocated.equals(referenced)) {
-                                String kind = include.directory() ? "includeAll" : "include";
-                                includesNeedingEdits.add(entry.old() + " → " + kind + " " + target);
+                            if (!planMove(child, relocated) || !relocated.equals(referenced)) {
+                                needsEdit(entry, reference, target);
                             }
-                            pending.add(new Changelog(child, child, relocated));
+                            if (reference.changelog()) pending.add(new Changelog(child, child, relocated));
                         }
                     }
                 }
             }
         }
 
+        private boolean planMove(String source, String target) {
+            String previous = plannedMoves.putIfAbsent(source, target);
+            return previous == null || previous.equals(target);
+        }
+
+        private void needsEdit(Changelog entry, MigrationTables.Reference reference, String target) {
+            referencesNeedingEdits.add(entry.path() + " → " + reference.kind() + " " + target);
+        }
+
         private record Changelog(String path, String old, String moved) { }
     }
 
-    private static String resolveInclude(String parent, MigrationTables.Include include) {
-        String value = include.path();
-        if (!include.relative() || value.startsWith("classpath:")) return classPath(value);
+    private static String resolveReference(String parent, MigrationTables.Reference reference) {
+        String value = reference.path();
+        if (!reference.relative() || value.startsWith("classpath:")) return classPath(value);
         if (value.startsWith("/") || value.contains(":") || value.contains("\\")) return "";
         try {
             return classPath(Path.of(under(directory(parent), value)).normalize().toString());

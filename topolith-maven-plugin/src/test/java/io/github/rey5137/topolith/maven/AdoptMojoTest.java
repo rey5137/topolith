@@ -367,6 +367,36 @@ class AdoptMojoTest {
     }
 
     @Test
+    void ac_adopt_13_classpath_root_changelog_moves_only_its_references() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.dialect = "h2";
+        String config = "spring.liquibase.change-log=classpath:payment.yaml\n";
+        String master = """
+                databaseChangeLog:
+                  - include:
+                      file: db/changelog/changes.sql
+                      relativeToChangelogFile: true
+                """;
+        String changes = "--liquibase formatted sql\n--changeset acct:1\ncreate table acct(id int);\n";
+        writeResource("application.properties", config);
+        writeResource("static/index.html", "<p>Payments</p>\n");
+        writeResource("payment.yaml", master);
+        writeResource("db/changelog/changes.sql", changes);
+
+        mojo.execute();
+
+        assertEquals(config, Files.readString(resource("application.properties", false)));
+        assertEquals("<p>Payments</p>\n", Files.readString(resource("static/index.html", false)));
+        assertEquals(master, Files.readString(resource("db/modules/acct/db.changelog-master.yaml", false)));
+        assertEquals(changes, Files.readString(resource("db/modules/acct/db/changelog/changes.sql", false)));
+        assertFalse(Files.exists(resource("payment.yaml", false)));
+        assertFalse(Files.exists(resource("db/changelog/changes.sql", false)));
+        assertFalse(Files.exists(resource("db/modules/acct/application.properties", false)));
+        assertFalse(Files.exists(resource("db/modules/acct/static", false)));
+    }
+
+    @Test
     void ac_adopt_13_ac_adopt_14_liquibase_moves_tree_and_runs_relative_sql_file() throws Exception {
         AdoptMojo mojo = fixture(true, true);
         mojo.apply = true;
@@ -397,13 +427,97 @@ class AdoptMojoTest {
         applyAndCompileResources(mojo);
         assertEquals(sql, Files.readString(target));
         assertFalse(Files.exists(resource("db/changelog/" + payload, false)));
-        assertEquals("source-only file\n", Files.readString(resource("db/modules/acct/payload/notes.txt", false)));
-        assertFalse(Files.exists(resource("db/changelog/payload/notes.txt", false)));
+        assertEquals("source-only file\n", Files.readString(resource("db/changelog/payload/notes.txt", false)));
+        assertFalse(Files.exists(resource("db/modules/acct/payload/notes.txt", false)));
         var source = database("liquibase-payload");
         try (var connection = source.getConnection(); var loader = resourceLoader()) {
             liquibase(source, loader, "classpath:db/modules/acct/" + master, "databasechangelog_acct",
                     "databasechangeloglock_acct").afterPropertiesSet();
             assertEquals(List.of("7"), query(connection, "select id from acct"));
+        }
+    }
+
+    @Test
+    void ac_adopt_21_apply_skips_sql_file_with_a_classpath_reference() throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.failOn = "none";
+        mojo.dialect = "h2";
+        String master = "db/changelog/db.changelog-master.yaml";
+        String payload = "db/changelog/init.sql";
+        writeResource(master, """
+                databaseChangeLog:
+                  - changeSet:
+                      id: 1
+                      author: acct
+                      changes:
+                        - sqlFile:
+                            path: db/changelog/init.sql
+                            relativeToChangelogFile: false
+                """);
+        writeResource(payload, "create table acct(id int);\n");
+        var before = outsideTarget();
+
+        mojo.execute();
+
+        assertSkippedStep(5, "references", master, "sqlFile " + payload);
+        assertTrue(Files.readString(descriptor()).contains("@TopolithModule(id = \"acct\""));
+        String added = temp.relativize(descriptor()) + "\n" + Files.readString(descriptor());
+        assertEquals(before, outsideTarget().stream().filter(entry -> !entry.equals(added)).toList());
+        assertFalse(Files.exists(resource("db/modules/acct", false)));
+        assertFalse(Files.exists(output("acct-history.sql")));
+
+        var after = outsideTarget();
+        mojo.execute();
+        assertEquals(after, outsideTarget());
+        assertSkippedStep(5, "references", master, "sqlFile " + payload);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void ac_adopt_21_apply_resolves_a_prefixed_migration_source(int destinationRoots) throws Exception {
+        AdoptMojo mojo = fixture(true, true);
+        mojo.apply = true;
+        mojo.failOn = "none";
+        mojo.dialect = "h2";
+        var resources = mojo.project.getBuild().getResources();
+        String config = "spring.flyway.locations=classpath:legacy/db/migration\n";
+        var configResource = resources.getFirst();
+        configResource.setTargetPath("config");
+        write(resource("application.properties", false), config);
+        write(resource("config/application.properties", true), config);
+        var legacy = new Resource();
+        Path legacyRoot = temp.resolve("src/legacy/resources");
+        legacy.setDirectory(legacyRoot.toString());
+        legacy.setTargetPath("legacy");
+        resources.add(legacy);
+        for (int i = 0; i < destinationRoots; i++) {
+            var root = new Resource();
+            root.setDirectory(temp.resolve("src/resources-" + i).toString());
+            resources.add(root);
+        }
+        String script = "V1__init.sql";
+        String sql = "create table acct(id int);\n";
+        Path source = legacyRoot.resolve("db/migration/" + script);
+        String target = "db/modules/acct/" + script;
+        write(source, sql);
+        write(resource("legacy/db/migration/" + script, true), sql);
+        var before = outsideTarget();
+
+        mojo.execute();
+
+        assertTrue(Files.readString(descriptor()).contains("@TopolithModule(id = \"acct\""));
+        assertTrue(Files.isRegularFile(output("acct.md")));
+        assertTrue(Files.readString(output("acct.json")).contains("\"diagnostics\": []"));
+        if (destinationRoots == 1) {
+            assertEquals(sql, Files.readString(temp.resolve("src/resources-0").resolve(target)));
+            assertFalse(Files.exists(source));
+            assertTrue(Files.isRegularFile(output("acct-history.sql")));
+        } else {
+            assertSkippedStep(5, "targets", target);
+            String added = temp.relativize(descriptor()) + "\n" + Files.readString(descriptor());
+            assertEquals(before, outsideTarget().stream().filter(entry -> !entry.equals(added)).toList());
+            assertFalse(Files.exists(output("acct-history.sql")));
         }
     }
 

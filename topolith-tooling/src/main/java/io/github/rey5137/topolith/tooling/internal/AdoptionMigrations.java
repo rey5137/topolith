@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -32,6 +33,7 @@ final class AdoptionMigrations {
     private static final String FLYWAY_SCHEMAS = "spring.flyway.schemas";
     private static final String LIQUIBASE_SCHEMA = "spring.liquibase.liquibase-schema";
     private static final String LIQUIBASE_DEFAULT_SCHEMA = "spring.liquibase.default-schema";
+    private static final Pattern PROFILE_FILE = Pattern.compile("(?:config/)?application-([^/]+)\\.(properties|ya?ml)");
     private static final Pattern SCRIPT = Pattern.compile("([VU]\\d.*__.+|R__.+)\\.sql");
     private static final Pattern MASTER = Pattern.compile("db\\.changelog-master\\.(yaml|yml|xml|json|sql)");
     private static final String COPY = "Run the history SQL once per existing database before the first deploy "
@@ -42,15 +44,24 @@ final class AdoptionMigrations {
 
     private record Locations(List<String> paths, List<String> unresolved) { }
 
+    private record HistorySchema(String key, Set<String> values) { }
+
     private AdoptionMigrations() { }
 
     static Result check(List<ClassPathModel.Resource> application, AdoptionPom pom, String id, String override,
                         Set<String> unreadable) throws IOException {
         Map<String, Set<String>> properties = new TreeMap<>();
+        Map<String, Set<String>> base = new TreeMap<>();
+        Map<String, Map<String, Set<String>>> profiles = new TreeMap<>();
         for (var resource : application) {
             if (!AdoptionConfiguration.applicationFile(resource.path())) continue;
-            AdoptionConfiguration.read(resource, unreadable).forEach((key, values) ->
-                    properties.computeIfAbsent(key, ignored -> new TreeSet<>()).addAll(values));
+            var profile = PROFILE_FILE.matcher(resource.path());
+            var configuration = profile.matches()
+                    ? profiles.computeIfAbsent(profile.group(1), ignored -> new TreeMap<>()) : base;
+            AdoptionConfiguration.read(resource, unreadable).forEach((key, values) -> {
+                properties.computeIfAbsent(key, ignored -> new TreeSet<>()).addAll(values);
+                configuration.computeIfAbsent(key, ignored -> new TreeSet<>()).addAll(values);
+            });
         }
         String destination = "db/modules/" + id;
         var resources = new TreeMap<String, List<ClassPathModel.Resource>>();
@@ -102,16 +113,10 @@ final class AdoptionMigrations {
         if (!oneTable(changeTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, false);
         if (!oneTable(lockTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, false);
         boolean tablesKnown = (!flyway || flywayTableKnown) && (!liquibase || liquibaseTablesKnown);
-        String flywaySchemaKey = properties.containsKey(FLYWAY_DEFAULT_SCHEMA) ? FLYWAY_DEFAULT_SCHEMA : FLYWAY_SCHEMAS;
-        String liquibaseSchemaKey = properties.containsKey(LIQUIBASE_SCHEMA) ? LIQUIBASE_SCHEMA
-                : LIQUIBASE_DEFAULT_SCHEMA;
-        Set<String> flywaySchemas = flywaySchemaKey.equals(FLYWAY_SCHEMAS) ? firstFlywaySchemas(properties)
-                : properties.get(FLYWAY_DEFAULT_SCHEMA);
-        Set<String> liquibaseSchemas = properties.get(liquibaseSchemaKey);
-        boolean flywaySchemaKnown = !flyway || checkSchema(findings, FLYWAY, flywaySchemaKey, flywaySchemas);
-        boolean liquibaseSchemaKnown = !liquibase
-                || checkSchema(findings, LIQUIBASE, liquibaseSchemaKey, liquibaseSchemas);
-        boolean pending = !locationsKnown || !flywaySchemaKnown || !liquibaseSchemaKnown || dialect == null
+        HistorySchema flywaySchema = flyway ? resolveSchema(findings, FLYWAY, base, profiles) : null;
+        HistorySchema liquibaseSchema = liquibase ? resolveSchema(findings, LIQUIBASE, base, profiles) : null;
+        boolean schemasKnown = (!flyway || flywaySchema != null) && (!liquibase || liquibaseSchema != null);
+        boolean pending = !locationsKnown || !schemasKnown || dialect == null
                 || !tablesKnown || !flywayOld.isEmpty() || !liquibaseOld.isEmpty();
         var step = new Step(5, "Migrations", pending ? Status.TODO : Status.DONE, findings);
 
@@ -145,20 +150,20 @@ final class AdoptionMigrations {
         var referencesNeedingEdits = List.copyOf(scan.referencesNeedingEdits);
         boolean hasMovedScripts = !flywayMoved.isEmpty() || !liquibaseMoved.isEmpty();
         if (!locationsKnown) moves.clear();
-        if (!locationsKnown || !flywaySchemaKnown || !liquibaseSchemaKnown || dialect == null || !tablesKnown) {
+        if (!locationsKnown || !schemasKnown || dialect == null || !tablesKnown) {
             return new Result(step, new AdoptionChecks.MigrationHistory(null, hasMovedScripts, null, null),
                     scan.extraInputs, List.copyOf(moves), referencesNeedingEdits);
         }
 
         String suffix = "_" + id.replace('-', '_');
         String flywaySql = flyway
-                ? dialect.flyway(flywayTables.iterator().next(), suffix, schemaName(flywaySchemas)) : "";
+                ? dialect.flyway(flywayTables.iterator().next(), suffix, schemaName(flywaySchema.values())) : "";
         String liquibaseSql = "";
         String existingLiquibaseSql = "";
         if (liquibase) {
             String changeTable = changeTables.iterator().next();
             String lockTable = lockTables.iterator().next();
-            String schema = schemaName(liquibaseSchemas);
+            String schema = schemaName(liquibaseSchema.values());
             liquibaseSql = dialect.liquibase(changeTable, lockTable, suffix, schema, movedPaths);
             if (!liquibaseMoved.isEmpty()) {
                 existingLiquibaseSql = existingPaths.equals(movedPaths) ? liquibaseSql
@@ -344,22 +349,56 @@ final class AdoptionMigrations {
         }
     }
 
+    private static HistorySchema resolveSchema(List<Finding> findings, String tool, Map<String, Set<String>> base,
+                                               Map<String, Map<String, Set<String>>> profiles) {
+        var schema = historySchema(tool, base);
+        if (schema.values() != null && !oneTable(schema.values())) {
+            undeterminedSchema(findings, tool, schema.key());
+            return null;
+        }
+        for (var profile : profiles.values()) {
+            var effective = new TreeMap<>(base);
+            if (tool.equals(FLYWAY) && profile.keySet().stream().anyMatch(AdoptionMigrations::flywaySchemasKey)) {
+                effective.keySet().removeIf(AdoptionMigrations::flywaySchemasKey);
+            }
+            effective.putAll(profile);
+            var configured = historySchema(tool, effective);
+            if (!Objects.equals(schema.values(), configured.values())) {
+                undeterminedSchema(findings, tool, configured.key());
+                return null;
+            }
+        }
+        return schema;
+    }
+
+    private static HistorySchema historySchema(String tool, Map<String, Set<String>> properties) {
+        if (tool.equals(FLYWAY)) {
+            return properties.containsKey(FLYWAY_DEFAULT_SCHEMA)
+                    ? new HistorySchema(FLYWAY_DEFAULT_SCHEMA, properties.get(FLYWAY_DEFAULT_SCHEMA))
+                    : new HistorySchema(FLYWAY_SCHEMAS, firstFlywaySchemas(properties));
+        }
+        String key = properties.containsKey(LIQUIBASE_SCHEMA) ? LIQUIBASE_SCHEMA : LIQUIBASE_DEFAULT_SCHEMA;
+        return new HistorySchema(key, properties.get(key));
+    }
+
+    private static boolean flywaySchemasKey(String key) {
+        return key.equals(FLYWAY_SCHEMAS) || key.startsWith(FLYWAY_SCHEMAS + "[");
+    }
+
     private static Set<String> firstFlywaySchemas(Map<String, Set<String>> properties) {
         var first = new TreeSet<>(properties.getOrDefault(FLYWAY_SCHEMAS + "[0]", Set.of()));
         properties.getOrDefault(FLYWAY_SCHEMAS, Set.of()).stream()
                 .map(value -> value.split(",", 2)[0].strip()).forEach(first::add);
-        if (first.isEmpty() && properties.keySet().stream().noneMatch(key -> key.startsWith(FLYWAY_SCHEMAS + "["))) {
+        if (first.isEmpty() && properties.keySet().stream().noneMatch(AdoptionMigrations::flywaySchemasKey)) {
             return null;
         }
         return first;
     }
 
-    private static boolean checkSchema(List<Finding> findings, String tool, String key, Set<String> schemas) {
-        if (schemas == null || oneTable(schemas)) return true;
+    private static void undeterminedSchema(List<Finding> findings, String tool, String key) {
         findings.add(AdoptionChecks.finding("migration-history-schema", "The history schema from " + key
                 + " is undetermined.", "Resolve the history schema for the database before copying history.",
                 "tool", tool, "property", key));
-        return false;
     }
 
     private static String schemaName(Set<String> schemas) {

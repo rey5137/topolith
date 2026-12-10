@@ -91,6 +91,8 @@ configured value. Apply skips step 5 and can still write the descriptor. `fail-o
 module has scripts under `db/modules/<id>` and the goal can generate history SQL, it writes
 `target/topolith/adopt/<id>-history.sql`. When it writes the reports without a history script to publish, it deletes
 any previous copy. Both rules include runs that report TL0097 (D-275, D-280).
+If Flyway scripts are already under `db/modules/<id>` and apply skips the Liquibase move, the script contains
+only Flyway history SQL (D-280).
 The dialect comes from the one JDBC driver in the effective POM (H2, PostgreSQL, MySQL or MariaDB, SQL Server, Oracle) or
 from `-Dtopolith.adopt.dialect`; with no driver, an unknown one or several, step 5 is `TODO` and names the override
 (D-274). For Flyway the script creates the module's table, `flyway_schema_history_<id>` (hyphens in the id become
@@ -152,9 +154,11 @@ schema prevents history SQL generation (D-280).
 
 When a change needs judgment, `apply` skips that change, leaves its step `TODO` with a finding naming the reason,
 and still makes the other steps' changes and writes the reports (D-278).
-Step 5 skips the move when a Liquibase `sqlFile` would need a reference edit. If a Maven resource output prefix
-excludes the destination, apply uses a single alternative resource root that can supply the target classpath path.
-With zero or multiple alternatives it skips step 5 and names the destination (D-279).
+Step 5 skips the move when a Liquibase `sqlFile` would need a reference edit. A placeholder in a relative
+`sqlFile` path causes the same skip and is named in the finding. If a Maven resource output prefix excludes the
+destination, apply uses a single alternative resource root that can supply the target classpath path. With zero or
+multiple alternatives it skips step 5 and names the destination. When two alternative roots qualify, an existing
+target in one of them still leaves step 5 skipped with the finding (D-279).
 
 `apply` checks targets only for the steps it acts on and refuses with TL0098, naming the file, when such a target
 already exists (the `package-info.java` or a file under `db/modules/<id>`), making no change. A `DONE` step is skipped,
@@ -179,7 +183,7 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   `db/modules/<id>` has scripts, identical for identical inputs, in the detected or overridden dialect, with the
   module table created with Flyway's column shape and filled by `INSERT ... SELECT`; a rerun of the script fails on
   the existing table. A report-writing run with no script to publish deletes the previous copy, including TL0097
-  (D-280).
+  (D-280). With placed Flyway scripts and a skipped Liquibase move, the script contains Flyway history only.
 - AC-ADOPT-15 (M17.3): The Flyway history script, applied to a database built by the old layout, makes Flyway
   validate the moved scripts and apply none of them, and a later script applies alone.
 - AC-ADOPT-16 (M17.3): The Liquibase history script, applied to a database built by the old layout, makes Liquibase
@@ -192,6 +196,8 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   a unique alternative destination root, or a descriptor write when no selected project's compile source roots
   contain the root package. It leaves the skipped step `TODO` with a finding naming the reason, applies the other
   step's change and leaves the rest of the source tree unchanged (D-278, D-279).
+  This includes a relative `sqlFile` path with a placeholder and a prefixed source with two destination roots
+  when one already holds the target. Both cases write the descriptor and both reports.
   Descriptor apply also skips a selected library whose output has competing roots. A library available only as a
   dependency JAR is skipped even when the selected runner has classes and sources in the same package.
   An unresolved migration location skips the move and leaves descriptor apply eligible, including when

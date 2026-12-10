@@ -37,7 +37,7 @@ final class AdoptionMigrations {
     private static final String COPY = "Run the history SQL once per existing database before the first deploy "
             + "with the move and before starting the module runner. A rerun fails if the new tables already exist.";
 
-    record Result(Step step, String sql, boolean hasMovedScripts, int extraInputs,
+    record Result(Step step, AdoptionChecks.MigrationHistory history, int extraInputs,
                   List<AdoptionChecks.MigrationMove> moves, List<String> referencesNeedingEdits) { }
 
     private record Locations(List<String> paths, List<String> unresolved) { }
@@ -74,8 +74,8 @@ final class AdoptionMigrations {
         boolean liquibase = !liquibaseOld.isEmpty() || !liquibaseMoved.isEmpty();
         boolean locationsKnown = flywayLocations.unresolved().isEmpty() && changeLogs.unresolved().isEmpty();
         if (!flyway && !liquibase && locationsKnown) {
-            return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()), null, false, 0,
-                    List.of(), List.of());
+            return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()),
+                    new AdoptionChecks.MigrationHistory(null, false, null, null), 0, List.of(), List.of());
         }
 
         var flywayTables = properties.getOrDefault("spring.flyway.table", Set.of("flyway_schema_history"));
@@ -135,28 +135,42 @@ final class AdoptionMigrations {
             addMoves(moves, resources, path + ".conf", target + ".conf", AdoptionChecks.MoveKind.FILE);
         }
         scan.plannedMoves.forEach((old, moved) -> addMoves(moves, resources, old, moved, AdoptionChecks.MoveKind.FILE));
+        var existingPaths = new TreeMap<String, String>();
         for (String moved : liquibaseMoved) {
             var former = changeLogs.paths().stream().filter(path -> !inDirectory(path, destination)).toList();
             if (former.isEmpty()) former = List.of("db/changelog/" + fileName(moved));
-            for (String old : former) scan.walk(moved, old, moved, destination, true, movedPaths);
+            for (String old : former) scan.walk(moved, old, moved, destination, true, existingPaths);
         }
+        existingPaths.forEach(movedPaths::putIfAbsent);
         var referencesNeedingEdits = List.copyOf(scan.referencesNeedingEdits);
         boolean hasMovedScripts = !flywayMoved.isEmpty() || !liquibaseMoved.isEmpty();
         if (!locationsKnown) moves.clear();
         if (!locationsKnown || !flywaySchemaKnown || !liquibaseSchemaKnown || dialect == null || !tablesKnown) {
-            return new Result(step, null, hasMovedScripts, scan.extraInputs, List.copyOf(moves),
-                    referencesNeedingEdits);
+            return new Result(step, new AdoptionChecks.MigrationHistory(null, hasMovedScripts, null, null),
+                    scan.extraInputs, List.copyOf(moves), referencesNeedingEdits);
         }
 
         String suffix = "_" + id.replace('-', '_');
-        StringBuilder sql = new StringBuilder();
-        if (flyway) sql.append(dialect.flyway(flywayTables.iterator().next(), suffix, schemaName(flywaySchemas)));
+        String flywaySql = flyway
+                ? dialect.flyway(flywayTables.iterator().next(), suffix, schemaName(flywaySchemas)) : "";
+        String liquibaseSql = "";
+        String existingLiquibaseSql = "";
         if (liquibase) {
-            sql.append(dialect.liquibase(changeTables.iterator().next(), lockTables.iterator().next(), suffix,
-                    schemaName(liquibaseSchemas), movedPaths));
+            String changeTable = changeTables.iterator().next();
+            String lockTable = lockTables.iterator().next();
+            String schema = schemaName(liquibaseSchemas);
+            liquibaseSql = dialect.liquibase(changeTable, lockTable, suffix, schema, movedPaths);
+            if (!liquibaseMoved.isEmpty()) {
+                existingLiquibaseSql = existingPaths.equals(movedPaths) ? liquibaseSql
+                        : dialect.liquibase(changeTable, lockTable, suffix, schema, existingPaths);
+            }
         }
-        return new Result(step, sql.toString(), hasMovedScripts, scan.extraInputs, List.copyOf(moves),
-                referencesNeedingEdits);
+        boolean liquibaseMovePlanned = liquibaseOld.stream().anyMatch(scan.plannedMoves::containsKey);
+        String existingSql = (flywayMoved.isEmpty() ? "" : flywaySql) + existingLiquibaseSql;
+        String appliedSql = flywaySql + (liquibaseMovePlanned ? liquibaseSql : existingLiquibaseSql);
+        var history = new AdoptionChecks.MigrationHistory(flywaySql + liquibaseSql, hasMovedScripts,
+                existingSql.isEmpty() ? null : existingSql, appliedSql.isEmpty() ? null : appliedSql);
+        return new Result(step, history, scan.extraInputs, List.copyOf(moves), referencesNeedingEdits);
     }
 
     private static void addMoves(List<AdoptionChecks.MigrationMove> moves,
@@ -225,6 +239,10 @@ final class AdoptionMigrations {
                 if (!visited.add(entry.path())) continue;
                 if (!entry.old().equals(entry.moved())) rewrites.putIfAbsent(entry.old(), entry.moved());
                 for (var reference : read(entry.path())) {
+                    if (reference.path().contains("${")) {
+                        needsEdit(entry, reference, reference.path());
+                        continue;
+                    }
                     String target = resolveReference(entry.path(), reference);
                     if (target.isEmpty()) continue;
                     var matches = reference.directory()

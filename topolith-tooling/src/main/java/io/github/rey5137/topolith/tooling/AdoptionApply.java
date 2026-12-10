@@ -100,24 +100,38 @@ public final class AdoptionApply {
             var planned = moves.stream().collect(Collectors.groupingBy(MigrationMove::output,
                     Collectors.mapping(MigrationMove::source, Collectors.toSet())));
             var unmapped = new TreeSet<String>();
-            for (MigrationMove migration : moves) {
-                var layout = layout(layouts, migration.output(), migration.source());
-                Path source = prepareMove(layout.resources(), migration, targets, outputTargets, unmapped);
-                String name = migration.source() + ".conf";
-                if (migration.kind() == MoveKind.FLYWAY_SCRIPT && !planned.get(migration.output()).contains(name)
-                        && Files.exists(Path.of(source + ".conf"), NOFOLLOW_LINKS)) {
-                    var extra = new MigrationMove(migration.output(), name, migration.target() + ".conf",
-                            MoveKind.FILE);
-                    prepareMove(layout.resources(), extra, targets, outputTargets, unmapped);
+            var candidates = new ArrayList<PreparedMove>();
+            IOException sourceFailure = null;
+            try {
+                for (MigrationMove migration : moves) {
+                    var layout = layout(layouts, migration.output(), migration.source());
+                    Path source = prepareMove(layout.resources(), migration, candidates, unmapped);
+                    String name = migration.source() + ".conf";
+                    if (migration.kind() == MoveKind.FLYWAY_SCRIPT && !planned.get(migration.output()).contains(name)
+                            && Files.exists(Path.of(source + ".conf"), NOFOLLOW_LINKS)) {
+                        var extra = new MigrationMove(migration.output(), name, migration.target() + ".conf",
+                                MoveKind.FILE);
+                        prepareMove(layout.resources(), extra, candidates, unmapped);
+                    }
                 }
+            } catch (IOException failure) {
+                // Stale compiled resources can point to a source already moved to an occupied target.
+                sourceFailure = failure;
             }
             if (!unmapped.isEmpty()) {
                 report = report.withFinding(5, new Finding("apply-skipped",
                         Map.of("targets", String.join(", ", unmapped)),
                         "No unique resource root can supply the listed migration targets.",
                         "Move the migrations manually to a resource root that supplies those classpath paths."));
-                targets.clear();
+            } else {
+                for (PreparedMove candidate : candidates) {
+                    for (Path target : candidate.destinations()) requireVacant(target, candidate.name());
+                    if (candidate.move() != null) {
+                        addMove(targets, outputTargets, candidate.output(), candidate.move());
+                    }
+                }
             }
+            if (sourceFailure != null) throw sourceFailure;
             write(descriptor, targets.values());
         } catch (FileAlreadyExistsException existing) {
             if (existing.getSuppressed().length != 0) throw existing;
@@ -161,31 +175,42 @@ public final class AdoptionApply {
         return layout;
     }
 
-    private static Path prepareMove(List<Resources> resources, MigrationMove migration, Map<Path, Move> targets,
-                                    Set<Path> outputTargets, Set<String> unmapped) throws IOException {
+    private static Path prepareMove(List<Resources> resources, MigrationMove migration,
+                                    List<PreparedMove> candidates, Set<String> unmapped) throws IOException {
         var destinations = resources.stream().map(root -> root.path(migration.target()))
                 .filter(Objects::nonNull).distinct().toList();
-        for (Path target : destinations) requireVacant(target, migration.target());
-        var sources = resources.stream().filter(root -> root.path(migration.source()) != null).toList();
-        var present = sources.stream().filter(root -> Files.exists(root.path(migration.source()), NOFOLLOW_LINKS))
-                .toList();
-        if (present.size() > 1) throw new IOException("Multiple source files match " + migration.source());
-        if (present.isEmpty()) {
-            throw new IOException("Migration source is missing: " + migration.source());
+        Resources root;
+        try {
+            root = sourceRoot(resources, migration.source());
+        } catch (IOException failure) {
+            candidates.add(new PreparedMove(migration.output(), migration.target(), destinations, null));
+            throw failure;
         }
-        Resources root = present.getFirst();
         Path source = root.path(migration.source());
-        if (!Files.isRegularFile(source, NOFOLLOW_LINKS)) {
-            throw new IOException("Migration source is not a regular file: " + migration.source());
-        }
         Path target = root.path(migration.target());
         if (target == null && destinations.size() == 1) target = destinations.getFirst();
         if (target == null) {
             unmapped.add(migration.target());
         } else {
-            addMove(targets, outputTargets, migration.output(), new Move(source, target, migration.target()));
+            candidates.add(new PreparedMove(migration.output(), migration.target(), destinations,
+                    new Move(source, target, migration.target())));
         }
         return source;
+    }
+
+    private static Resources sourceRoot(List<Resources> resources, String name) throws IOException {
+        var sources = resources.stream().filter(root -> root.path(name) != null).toList();
+        var present = sources.stream().filter(root -> Files.exists(root.path(name), NOFOLLOW_LINKS))
+                .toList();
+        if (present.size() > 1) throw new IOException("Multiple source files match " + name);
+        if (present.isEmpty()) {
+            throw new IOException("Migration source is missing: " + name);
+        }
+        Resources root = present.getFirst();
+        if (!Files.isRegularFile(root.path(name), NOFOLLOW_LINKS)) {
+            throw new IOException("Migration source is not a regular file: " + name);
+        }
+        return root;
     }
 
     private static void requireVacant(Path target, String name) throws IOException {
@@ -252,4 +277,5 @@ public final class AdoptionApply {
 
     private record Descriptor(Path target, String name, String contents) { }
     private record Move(Path source, Path target, String name) { }
+    private record PreparedMove(Path output, String name, List<Path> destinations, Move move) { }
 }

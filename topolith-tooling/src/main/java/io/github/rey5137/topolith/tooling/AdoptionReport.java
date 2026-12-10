@@ -12,6 +12,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /** Build-time adoption analysis (R-ADOPT-01). */
 @Incubating
@@ -124,12 +126,31 @@ public final class AdoptionReport {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(effectivePom, "effectivePom");
         ClassPathModel model = ClassPathModel.readForAdoption(classPath);
-        AdoptionReport report = analyzePackages(model, effectivePom, moduleId, options);
+        AdoptionPom pom = withInferredOutput(effectivePom, classPath);
+        AdoptionReport report = analyzePackages(model, pom, moduleId, options);
         if (report.diagnostics.isEmpty() || looksLikePath(moduleId)) return report;
-        var history = AdoptionChecks.migrationHistory(model, effectivePom, moduleId, options.dialect(),
+        var history = AdoptionChecks.migrationHistory(model, pom, moduleId, options.dialect(),
                 new TreeSet<>(report.inputs.unreadable()));
         return new AdoptionReport(moduleId, report.apiPackage, report.inputs, report.diagnostics, report.steps,
                 history, null);
+    }
+
+    private static AdoptionPom withInferredOutput(AdoptionPom pom, List<Path> classPath) {
+        var missing = pom.projects().stream()
+                .filter(project -> !"pom".equals(project.packaging()) && project.output() == null).toList();
+        if (missing.size() != 1) return pom;
+        var owned = pom.projects().stream().map(AdoptionPom.Project::output)
+                .filter(Objects::nonNull).map(AdoptionReport::normalized).collect(Collectors.toSet());
+        var candidates = classPath.stream().filter(Files::isDirectory).map(AdoptionReport::normalized)
+                .filter(path -> !owned.contains(path)).distinct().toList();
+        if (candidates.size() != 1) return pom;
+
+        var project = missing.getFirst();
+        var projects = new ArrayList<>(pom.projects());
+        projects.set(projects.indexOf(project), new AdoptionPom.Project(project.artifactId(), project.packaging(),
+                project.bootRepackage(), project.bootMainClass(), project.bootVersion(), project.compilerArguments(),
+                project.resourceProperties(), project.dependencies(), candidates.getFirst()));
+        return new AdoptionPom(projects, pom.bomBootVersion(), pom.bomOverrides());
     }
 
     private static AdoptionReport analyzePackages(ClassPathModel model, AdoptionPom effectivePom, String moduleId,
@@ -170,9 +191,7 @@ public final class AdoptionReport {
         }
         List<String> packages = classes.values().stream().filter(type -> !packageInfo(type))
                 .map(AdoptionReport::packageName).distinct().sorted().toList();
-        var libraries = effectivePom.projects().stream().filter(project -> !"pom".equals(project.packaging()))
-                .filter(project -> !project.bootRepackage() && (moduleId + "-module").equals(project.artifactId()))
-                .toList();
+        var libraries = AdoptionChecks.moduleLibraries(effectivePom, moduleId);
         Path libraryOutput = libraries.size() == 1 && libraries.getFirst().output() != null
                 ? normalized(libraries.getFirst().output()) : null;
         List<String> libraryPackages = libraryOutput == null ? List.of()

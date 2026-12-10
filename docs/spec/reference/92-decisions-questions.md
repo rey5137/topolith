@@ -897,6 +897,9 @@ A placeholder anywhere in a configured Flyway location or Liquibase changelog va
 unresolved. Step 5 stays `TODO` even if there are no scripts, names the value and skips the move. Descriptor apply
 still runs when eligible. History SQL uses Flyway's default schema or first configured schema, and Liquibase's
 Liquibase schema or default schema, in that order for each tool. It qualifies the old and module history tables.
+Flyway schema precedence applies to the base configuration and to the base with each profile file applied.
+A profile that changes the effective schema makes it ambiguous. The same effective schema across those
+configurations can be used to generate history SQL.
 An ambiguous schema leaves step 5 `TODO` with a finding. Unresolved locations and ambiguous history schemas
 prevent history SQL generation. When a run writes the reports with no script to publish, it deletes the previous
 history script, including on TL0097.

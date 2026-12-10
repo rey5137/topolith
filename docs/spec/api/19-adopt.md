@@ -51,7 +51,8 @@ diagnostic in `diagnostics` and an empty `steps` list.
 can hold a service at "adopted" (R-ADOPT-02). It never fails on `NOT_APPLICABLE`.
 
 - AC-ADOPT-01 (M17.2): The incubating analysis API reads classes, resources and an effective POM model without
-  starting Spring or opening a database connection.
+  starting Spring or opening a database connection. A single non-POM project constructed without an output path
+  can resolve its configured Boot main class from its sole classpath directory.
 - AC-ADOPT-02 (M17.2): Markdown and JSON writers produce equivalent content, each with `adopt-version: 1`, keys in
   the specified order and findings in analysis order; no value names an absolute local path.
   Declaring the same project output as a directory or a JAR gives identical reports for identical contents.
@@ -108,9 +109,11 @@ report says to run the script once per existing database before the first deploy
 The script qualifies the old and module history tables with the configured runner schema. For Flyway,
 `spring.flyway.default-schema` takes precedence over the first `spring.flyway.schemas` entry. For Liquibase,
 `spring.liquibase.liquibase-schema` takes precedence over `spring.liquibase.default-schema` and qualifies both
-the changelog and lock tables, including the `FILENAME` update. An ambiguous effective schema leaves step 5
-`TODO` with a `migration-history-schema` finding identifying the property. An unresolved location or ambiguous
-schema prevents history SQL generation (D-280).
+the changelog and lock tables, including the `FILENAME` update. For Flyway, the effective schema is resolved for
+the base configuration alone and for the base configuration with each profile file applied. History SQL uses
+the shared schema when they agree. A profile that changes the effective schema makes it ambiguous. An ambiguous
+effective schema leaves step 5 `TODO` with a `migration-history-schema` finding identifying the property. An
+unresolved location or ambiguous schema prevents history SQL generation (D-280).
 
 - AC-ADOPT-06 (M17.2): Step 1 reports `TODO` with the target layout for a single-artifact Boot application and
   `DONE` for a reactor with `<id>-module` and `<id>-service`; it is `NOT_APPLICABLE` when the reactor has no Boot
@@ -136,8 +139,9 @@ schema prevents history SQL generation (D-280).
 - AC-ADOPT-11 (M17.2): Step 6 lists every handler mapping with its path today and after adoption, flags a class-level
   `/<id>` prefix and a mapping on a controller that implements no contract, is `DONE` when none, and
   `NOT_APPLICABLE` when the application has no handler.
-  A path supplied through two composed annotation aliases appears in both paths. A cyclic alias falls back to the
-  underlying mapping.
+  A path supplied through two composed annotation aliases appears in both paths. When two attributes alias the
+  same path through an intermediate annotation, an explicit path takes precedence over their shared default.
+  A cyclic alias falls back to the underlying mapping.
 - AC-ADOPT-12 (M17.2): Step 7 lists each Boot major mismatch and each BOM-overridden managed dependency, and is `DONE`
   when none; it is `NOT_APPLICABLE` when the reactor does not use a Boot parent or BOM.
 

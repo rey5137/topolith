@@ -40,12 +40,16 @@ public final class AdoptionChecks {
         return history.hasMovedScripts() ? history : new MigrationHistory(null, false, null, null);
     }
 
+    public static List<AdoptionPom.Project> moduleLibraries(AdoptionPom pom, String id) {
+        return pom.projects().stream().filter(project -> !"pom".equals(project.packaging()))
+                .filter(project -> (id + "-module").equals(project.artifactId()) && !project.bootRepackage()).toList();
+    }
+
     public static Result analyze(ClassPathModel model, BytecodeIndex index, AdoptionPom pom, String id, String root,
                                  String api, List<String> mains, Set<String> unreadable, String dialect)
             throws IOException {
         var projects = pom.projects().stream().filter(project -> !"pom".equals(project.packaging())).toList();
-        var libraries = projects.stream()
-                .filter(project -> (id + "-module").equals(project.artifactId()) && !project.bootRepackage()).toList();
+        var libraries = moduleLibraries(pom, id);
         var runners = projects.stream()
                 .filter(project -> (id + "-service").equals(project.artifactId()) && project.bootRepackage()).toList();
         var library = selectedProject(projects, libraries);

@@ -551,45 +551,60 @@ public final class BytecodeIndex {
     }
 
     private Set<String> mappingAliases(AnnotationNode annotation, ClassNode type) throws IOException {
-        Set<String> paths = new TreeSet<>();
-        for (MethodNode method : type.methods) {
-            if (!aliasesMappingPath(type, method, new HashSet<>())) continue;
-            if (method.desc.equals("()[Ljava/lang/String;")) {
-                var values = values(annotation, method.name);
-                if (values.isEmpty() && method.annotationDefault instanceof List<?> defaults) {
-                    for (Object entry : defaults) values.add((String) entry);
-                }
-                paths.addAll(values);
-            } else if (method.desc.equals("()Ljava/lang/String;")) {
-                String path = value(annotation, method.name);
-                if (path.isEmpty() && method.annotationDefault instanceof String fallback) path = fallback;
-                if (!path.isEmpty()) paths.add(path);
+        Map<String, Object> attributes = new HashMap<>();
+        if (annotation.values != null) {
+            for (int i = 0; i < annotation.values.size(); i += 2) {
+                attributes.put((String) annotation.values.get(i), annotation.values.get(i + 1));
             }
         }
+        Map<String, Set<String>> explicit = new TreeMap<>();
+        Map<String, Set<String>> defaults = new TreeMap<>();
+        for (MethodNode method : type.methods) {
+            if (!method.desc.equals("()[Ljava/lang/String;") && !method.desc.equals("()Ljava/lang/String;")) continue;
+            String target = mappingAliasTarget(type, method, new HashSet<>());
+            if (target == null) continue;
+            Object supplied = attributes.get(method.name);
+            var group = supplied == null ? defaults : explicit;
+            var paths = group.computeIfAbsent(target, unused -> new TreeSet<>());
+            addMappingPaths(paths, supplied == null ? method.annotationDefault : supplied);
+        }
+        explicit.forEach(defaults::put);
+        Set<String> paths = new TreeSet<>();
+        defaults.values().forEach(paths::addAll);
         return paths;
     }
 
-    private boolean aliasesMappingPath(ClassNode type, MethodNode method, Set<Map.Entry<String, String>> seen)
+    private static void addMappingPaths(Set<String> paths, Object value) {
+        if (value instanceof List<?> list) {
+            for (Object entry : list) paths.add((String) entry);
+        } else if (value instanceof String path && !path.isEmpty()) {
+            paths.add(path);
+        }
+    }
+
+    private String mappingAliasTarget(ClassNode type, MethodNode method, Set<Map.Entry<String, String>> seen)
             throws IOException {
         var alias = annotation(method, ALIAS_FOR);
-        if (alias == null || !seen.add(Map.entry(type.name, method.name))) return false;
+        if (alias == null || !seen.add(Map.entry(type.name, method.name))) return null;
         String target = value(alias, "attribute");
         if (target.isEmpty()) target = value(alias, "value");
         if (target.isEmpty()) target = method.name;
         String owner = value(alias, "annotation");
         if (owner.contains("/web/bind/annotation/") || owner.contains("/web/service/annotation/")) {
-            return Set.of("value", "path", "url").contains(target);
+            return Set.of("value", "path", "url").contains(target) ? owner : null;
         }
         if (owner.length() < 3 || owner.charAt(0) != 'L' || !owner.endsWith(";")
                 || !annotated(annotationList(type), owner, new HashSet<>())) {
-            return false;
+            return null;
         }
         ClassNode parent = get(Type.getType(owner).getInternalName());
-        if (parent == null) return false;
+        if (parent == null) return null;
         for (MethodNode member : parent.methods) {
-            if (member.name.equals(target) && aliasesMappingPath(parent, member, seen)) return true;
+            if (!member.name.equals(target)) continue;
+            var mapping = mappingAliasTarget(parent, member, seen);
+            if (mapping != null) return mapping;
         }
-        return false;
+        return null;
     }
 
     private static String parameters(MethodNode method) {

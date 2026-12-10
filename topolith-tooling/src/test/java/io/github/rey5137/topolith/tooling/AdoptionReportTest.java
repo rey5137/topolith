@@ -42,6 +42,20 @@ class AdoptionReportTest {
     }
 
     @Test
+    void ac_adopt_01_resolves_configured_boot_main_when_the_project_omits_its_output() throws IOException {
+        classFile(temp, "example/payment/PaymentApplication", false);
+        classFile(temp, "example/payment/api/Payment", false);
+        var project = new AdoptionPom.Project("legacy-payment", "jar", true, "example.payment.PaymentApplication",
+                "4.0.0", List.of(), Map.of(), List.of());
+        var pom = new AdoptionPom(List.of(project), "4.0.0", List.of());
+
+        var report = AdoptionReport.analyze(List.of(temp), pom, "payment", AdoptionReport.Options.defaults());
+
+        assertEquals(List.of(), report.diagnostics());
+        assertEquals("example.payment.api", report.apiPackage());
+    }
+
+    @Test
     void ac_adopt_01_reports_a_missing_or_ambiguous_application_root() throws IOException {
         descriptor(temp, "example.payment");
         classFile(temp, "example/payment/api/Payment", false);

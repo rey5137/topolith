@@ -204,6 +204,40 @@ class AdoptionHistoryTest {
         assertNull(report.historySql());
     }
 
+    @Test
+    void ac_adopt_18_refuses_history_when_a_profile_overrides_the_base_schema() throws IOException {
+        var fixture = fixture("history-moved");
+        Files.writeString(fixture.library.resolve("application.properties"), "spring.flyway.schemas=billing\n");
+        Files.writeString(fixture.library.resolve("application-prod.properties"),
+                "spring.flyway.default-schema=ledger\n");
+
+        var report = fixture.analyze("postgresql");
+
+        var finding = evidence(step(report, 5, Status.TODO),
+                "tool", "flyway", "property", "spring.flyway.default-schema");
+        assertEquals("migration-history-schema", finding.kind());
+        assertTrue(report.hasMovedScripts());
+        assertNull(report.historySql());
+        assertNull(report.historySqlForReport(false));
+    }
+
+    @Test
+    void ac_adopt_18_publishes_history_when_the_base_and_profiles_resolve_the_same_schema() throws IOException {
+        var fixture = fixture("history-moved");
+        Files.writeString(fixture.library.resolve("application.properties"), "spring.flyway.schemas=billing\n");
+        Files.writeString(fixture.library.resolve("application-prod.properties"),
+                "spring.flyway.default-schema=billing\n");
+        Files.writeString(fixture.library.resolve("application-test.properties"),
+                "spring.flyway.schemas[0]=billing\n");
+
+        var report = fixture.analyze("postgresql");
+
+        step(report, 5, Status.DONE);
+        String sql = report.historySqlForReport(false);
+        assertNotNull(sql);
+        assertQualifiedHistory(sql, "\"billing\".\"flyway_schema_history", "_payment_test");
+    }
+
     @ParameterizedTest
     @CsvSource({"handlers-empty", "history-moved"})
     void ac_adopt_10_reports_an_unresolved_location_with_no_legacy_scripts(String fixtureName) throws IOException {
@@ -339,6 +373,30 @@ class AdoptionHistoryTest {
                 "path", "/fallback", "adopted-path", "/" + ID + "/fallback");
     }
 
+    @Test
+    void ac_adopt_11_prefers_an_explicit_path_to_the_shared_default_of_two_hop_aliases() throws IOException {
+        var fixture = fixture("handlers-empty");
+        String custom = "L" + ROOT + "CustomGet;";
+        String orders = "L" + ROOT + "OrdersGet;";
+        writeRoute(fixture.library, custom, MVC + "GetMapping;", "path", null, null);
+        write(fixture.library, Type.getType(orders).getInternalName(),
+                Opcodes.ACC_ANNOTATION | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                "java/lang/annotation/Annotation", writer -> {
+                    writer.visitAnnotation(custom, true).visitEnd();
+                    routeAlias(writer, "path", custom, "route", "/default");
+                    routeAlias(writer, "value", custom, "route", "/default");
+                });
+        write(fixture.library, ROOT + "OrderController", 0, null, writer -> {
+            writer.visitAnnotation(MVC + "RestController;", true).visitEnd();
+            mapping(writer, false, "orders", orders, "path", "/orders");
+        });
+
+        var paths = step(fixture.analyze(), 6, Status.TODO);
+        assertEquals(1, paths.findings().size());
+        evidence(paths, "class", "example.payment.OrderController", "member", "orders()",
+                "path", "/orders", "adopted-path", "/" + ID + "/orders");
+    }
+
     private static void writeRoute(Path output, String annotation, String owner, String attribute,
                                    String fallbackMapping, String fallbackPath) throws IOException {
         write(output, Type.getType(annotation).getInternalName(),
@@ -352,14 +410,25 @@ class AdoptionHistoryTest {
                         mapping.visitEnd();
                     }
                     writer.visitAnnotation(owner, true).visitEnd();
-                    var method = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
-                            "route", "()[Ljava/lang/String;", null, null);
-                    var alias = method.visitAnnotation("Lorg/springframework/core/annotation/AliasFor;", true);
-                    alias.visit("annotation", Type.getType(owner));
-                    alias.visit("attribute", attribute);
-                    alias.visitEnd();
-                    method.visitEnd();
+                    routeAlias(writer, "route", owner, attribute, null);
                 });
+    }
+
+    private static void routeAlias(ClassWriter writer, String name, String owner, String attribute, String fallback) {
+        var method = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+                name, "()[Ljava/lang/String;", null, null);
+        var alias = method.visitAnnotation("Lorg/springframework/core/annotation/AliasFor;", true);
+        alias.visit("annotation", Type.getType(owner));
+        alias.visit("attribute", attribute);
+        alias.visitEnd();
+        if (fallback != null) {
+            var defaultValue = method.visitAnnotationDefault();
+            var paths = defaultValue.visitArray(null);
+            paths.visit(null, fallback);
+            paths.visitEnd();
+            defaultValue.visitEnd();
+        }
+        method.visitEnd();
     }
 
     @Test

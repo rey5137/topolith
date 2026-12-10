@@ -124,8 +124,9 @@ class ModuleCallRecordingParityTest {
                 .map(Path::of)
                 .filter(path -> !excluded.contains("reactor.")
                         || !path.getFileName().toString().startsWith("reactor-"))
+                // These Boot auto-configurations require Spring JDBC and its transaction API.
                 .filter(path -> !excluded.contains("org.springframework.transaction.")
-                        || !path.getFileName().toString().startsWith("spring-tx-"))
+                        || !path.getFileName().toString().matches("spring-(tx|boot-jdbc|boot-flyway)-.*"))
                 .filter(path -> !excluded.contains("org.springframework.modulith.")
                         || !path.getFileName().toString().startsWith("spring-modulith-"))
                 .filter(path -> !excluded.contains("org.springframework.kafka.")

@@ -2,4 +2,5 @@ org.springframework.aot.hint.RuntimeHintsRegistrar=\
 io.github.rey5137.topolith.spring.test.SpringTestRuntimeHints
 
 org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor=\
-io.github.rey5137.topolith.spring.test.SpringTestRuntimeHints$RecordingHints
+io.github.rey5137.topolith.spring.test.SpringTestRuntimeHints$RecordingHints,\
+io.github.rey5137.topolith.spring.test.SpringTestRuntimeHints$DataOwnershipHints

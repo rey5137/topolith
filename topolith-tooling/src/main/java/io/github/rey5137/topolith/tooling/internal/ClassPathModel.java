@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.jar.JarFile;
 
@@ -20,6 +19,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.internal.MigrationTableNames;
 
 /** Host inputs read without loading or initializing application classes (R-REP-01). */
 @Incubating
@@ -142,13 +142,7 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
             } else {
                 resources.add(resource);
                 if (migration(name)) {
-                    String id = null;
-                    if (name.startsWith("db/modules/")) {
-                        String rest = name.substring("db/modules/".length());
-                        int slash = rest.indexOf('/');
-                        if (slash > 0) id = rest.substring(0, slash);
-                    }
-                    migrations.add(new Migration(source, name, id,
+                    migrations.add(new Migration(source, name, MigrationTableNames.moduleOf(name),
                             new String(resource.bytes(), StandardCharsets.UTF_8)));
                 }
             }
@@ -170,8 +164,6 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
     }
 
     static boolean migrationFormat(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return lower.endsWith(".sql") || lower.endsWith(".xml")
-                || lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".json");
+        return MigrationTableNames.supported(name);
     }
 }

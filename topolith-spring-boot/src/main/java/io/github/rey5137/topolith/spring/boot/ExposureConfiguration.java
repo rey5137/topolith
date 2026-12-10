@@ -9,6 +9,7 @@ import java.util.TreeMap;
 
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.contract.Audience;
+import io.github.rey5137.topolith.spring.boot.internal.ContractRouteOwner;
 import io.github.rey5137.topolith.spring.boot.internal.GatewayRoute;
 import org.springframework.aot.AotDetector;
 import org.springframework.beans.factory.BeanFactory;
@@ -47,7 +48,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @Order(Ordered.HIGHEST_PRECEDENCE)
-class ExposureConfiguration implements WebMvcConfigurer {
+class ExposureConfiguration implements WebMvcConfigurer, ContractRouteOwner {
     private final Topology topology;
     private final Set<String> exposed;
     private final Map<String, String> audiences;
@@ -73,6 +74,13 @@ class ExposureConfiguration implements WebMvcConfigurer {
         for (String id : exposed) {
             configurer.addPathPrefix("/" + id, type -> id.equals(ModuleHandlers.internalOwner(topology, type)));
         }
+    }
+
+    @Override
+    public String exposedModule(HandlerMethod handler) {
+        HandlerClassification classification = routes.classification(handler);
+        return classification != null && classification.kind() == HandlerClassification.Kind.CONTRACT
+                && exposed.contains(classification.owner()) ? classification.owner() : null;
     }
 
     /**

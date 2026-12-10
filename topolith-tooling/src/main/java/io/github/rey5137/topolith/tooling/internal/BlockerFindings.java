@@ -2,7 +2,6 @@ package io.github.rey5137.topolith.tooling.internal;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,10 +14,11 @@ import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.ProhibitedTypes;
+import io.github.rey5137.topolith.core.internal.MigrationTableNames.Table;
+import io.github.rey5137.topolith.core.internal.TableOwnership.Name;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
-import io.github.rey5137.topolith.tooling.internal.MigrationTables.Table;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
@@ -424,18 +424,16 @@ public final class BlockerFindings {
         var entity = BytecodeIndex.annotation(node, "Ljakarta/persistence/Entity;");
         if (entity == null) return null;
         var table = BytecodeIndex.annotation(node, "Ljakarta/persistence/Table;");
-        String catalog = BytecodeIndex.value(table, "catalog");
-        String schema = BytecodeIndex.value(table, "schema");
-        for (var annotation : Arrays.asList(table, entity)) {
-            String name = BytecodeIndex.value(annotation, "name");
-            if (!name.isEmpty()) return new Table(catalog, schema, name);
-        }
+        var name = Name.mapped(BytecodeIndex.value(table, "catalog"), BytecodeIndex.value(table, "schema"),
+                BytecodeIndex.value(table, "name"), BytecodeIndex.value(entity, "name"), () -> entitySimpleName(node));
+        return new Table(name.catalog(), name.schema(), name.table());
+    }
+
+    private static String entitySimpleName(ClassNode node) {
         for (var inner : node.innerClasses) {
-            if (node.name.equals(inner.name) && inner.innerName != null) {
-                return new Table(catalog, schema, inner.innerName);
-            }
+            if (node.name.equals(inner.name) && inner.innerName != null) return inner.innerName;
         }
-        return new Table(catalog, schema, node.name.substring(node.name.lastIndexOf('/') + 1));
+        return node.name.substring(node.name.lastIndexOf('/') + 1);
     }
 
     /**

@@ -153,6 +153,10 @@ DDL in its `db/modules/<id>` migrations. Two different modules claiming the same
 naming the table, both modules and each claim's source entity or migration. A module claim takes precedence over
 host DDL for the same identity. The host owns only tables no module claims (D-260, D-283).
 
+Discover migration tables using the selected runner's effective settings. For an included Liquibase changeset,
+use its originating resource to identify its module. Discovery never creates a runner. Count and name migration
+tables with unresolved placeholders, and runners it cannot read, in the summary (D-291).
+
 For entity mappings, migration DDL and parsed SQL, a table's identity is the `DataSource` bean name and
 `schema.table`, with a catalog prefix only when explicitly named in the SQL or mapping (D-288). Claims and hits
 on different `DataSource` beans are independent. Resolve a missing schema against the connection's default
@@ -172,6 +176,7 @@ Resolve every referenced table in `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE
 `WITH` blocks, including schema-qualified and quoted names. A `WITH` alias does not itself name a table. Count
 statements the parser cannot read and name them in the test summary. In `fail` mode an unparsed statement raises
 TL0101 only with `topolith.test.data-ownership.unparsed=fail` (D-261).
+Count and name statements intercepted before the claims are ready in the test summary as pre-activation SQL (D-290).
 
 Attribute a statement to the first available module in this order (D-282, D-284):
 

@@ -134,7 +134,7 @@ public final class AdoptMojo extends AbstractMojo {
         Path history = directory.resolve(module + "-history.sql");
         if ((moved || migrationsMoved || unresolved) && report.historySql() != null) {
             Files.writeString(history, report.historySql());
-        } else if (!unresolved) {
+        } else {
             Files.deleteIfExists(history);
         }
         getLog().info("Wrote adoption report to " + directory);

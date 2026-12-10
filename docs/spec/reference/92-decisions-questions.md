@@ -889,6 +889,18 @@ target. Both skips follow D-278, so the descriptor step and reports still run.
 
 Source: owner, 2026-12-10. R-ADOPT-03, AC-ADOPT-13, AC-ADOPT-21.
 
+### D-280 — Adopt migration location, history schema and report cleanup
+
+A placeholder anywhere in a configured Flyway location or Liquibase changelog value leaves the whole value
+unresolved. Step 5 stays `TODO` even if there are no scripts, names the value and skips the move. Descriptor apply
+still runs when eligible. History SQL uses Flyway's default schema or first configured schema, and Liquibase's
+Liquibase schema or default schema, in that order for each tool. It qualifies the old and module history tables.
+An ambiguous schema leaves step 5 `TODO` with a finding. Unresolved locations and ambiguous history schemas
+prevent history SQL generation. When a run writes the reports with no script to publish, it deletes the previous
+history script, including on TL0097.
+
+Source: owner, 2026-12-10. R-ADOPT-02, R-ADOPT-03, AC-ADOPT-10, AC-ADOPT-18, AC-ADOPT-20, AC-ADOPT-21.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

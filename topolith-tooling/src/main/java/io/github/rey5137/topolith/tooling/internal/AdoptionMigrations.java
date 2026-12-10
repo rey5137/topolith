@@ -26,6 +26,12 @@ import java.util.stream.Stream;
 final class AdoptionMigrations {
     private static final String FLYWAY = "flyway";
     private static final String LIQUIBASE = "liquibase";
+    private static final String FLYWAY_LOCATIONS = "spring.flyway.locations";
+    private static final String LIQUIBASE_CHANGE_LOG = "spring.liquibase.change-log";
+    private static final String FLYWAY_DEFAULT_SCHEMA = "spring.flyway.default-schema";
+    private static final String FLYWAY_SCHEMAS = "spring.flyway.schemas";
+    private static final String LIQUIBASE_SCHEMA = "spring.liquibase.liquibase-schema";
+    private static final String LIQUIBASE_DEFAULT_SCHEMA = "spring.liquibase.default-schema";
     private static final Pattern SCRIPT = Pattern.compile("([VU]\\d.*__.+|R__.+)\\.sql");
     private static final Pattern MASTER = Pattern.compile("db\\.changelog-master\\.(yaml|yml|xml|json|sql)");
     private static final String COPY = "Run the history SQL once per existing database before the first deploy "
@@ -33,6 +39,8 @@ final class AdoptionMigrations {
 
     record Result(Step step, String sql, boolean hasMovedScripts, int extraInputs,
                   List<AdoptionChecks.MigrationMove> moves, List<String> referencesNeedingEdits) { }
+
+    private record Locations(List<String> paths, List<String> unresolved) { }
 
     private AdoptionMigrations() { }
 
@@ -50,20 +58,22 @@ final class AdoptionMigrations {
             resources.computeIfAbsent(resource.path(), ignored -> new ArrayList<>()).add(resource);
         }
         var paths = resources.navigableKeySet();
-        var flywayLocations = locations(properties, "spring.flyway.locations", "db/migration");
-        var changeLogs = locations(properties, "spring.liquibase.change-log");
+        var flywayLocations = locations(properties, FLYWAY_LOCATIONS, "db/migration");
+        var changeLogs = locations(properties, LIQUIBASE_CHANGE_LOG);
         var flywayOld = paths.stream().filter(path -> !inDirectory(path, destination) && script(path))
-                .filter(path -> flywayLocations.stream().anyMatch(location -> inDirectory(path, location))).toList();
+                .filter(path -> flywayLocations.paths().stream().anyMatch(location -> inDirectory(path, location)))
+                .toList();
         var flywayMoved = paths.stream().filter(path -> inDirectory(path, destination) && script(path)).toList();
-        boolean defaultChangeLog = !properties.containsKey("spring.liquibase.change-log");
+        boolean defaultChangeLog = !properties.containsKey(LIQUIBASE_CHANGE_LOG) && changeLogs.unresolved().isEmpty();
         var liquibaseOld = paths.stream().filter(path -> !inDirectory(path, destination))
                 .filter(path -> defaultChangeLog ? directory(path).equals("db/changelog") && master(path)
-                        : changeLogs.contains(path)).toList();
+                        : changeLogs.paths().contains(path)).toList();
         var liquibaseMoved = paths.stream().filter(path -> directory(path).equals(destination) && master(path))
                 .toList();
         boolean flyway = !flywayOld.isEmpty() || !flywayMoved.isEmpty();
         boolean liquibase = !liquibaseOld.isEmpty() || !liquibaseMoved.isEmpty();
-        if (!flyway && !liquibase) {
+        boolean locationsKnown = flywayLocations.unresolved().isEmpty() && changeLogs.unresolved().isEmpty();
+        if (!flyway && !liquibase && locationsKnown) {
             return new Result(AdoptionChecks.step(5, "Migrations", false, List.of()), null, false, 0,
                     List.of(), List.of());
         }
@@ -74,6 +84,8 @@ final class AdoptionMigrations {
         var lockTables = properties.getOrDefault("spring.liquibase.database-change-log-lock-table",
                 Set.of("databasechangeloglock"));
         List<Finding> findings = new ArrayList<>();
+        describeUnresolvedLocations(findings, FLYWAY, FLYWAY_LOCATIONS, flywayLocations);
+        describeUnresolvedLocations(findings, LIQUIBASE, LIQUIBASE_CHANGE_LOG, changeLogs);
         describe(findings, FLYWAY, flywayOld, flywayMoved, flywayTables, destination);
         describe(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, destination);
         describe(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, destination);
@@ -90,7 +102,17 @@ final class AdoptionMigrations {
         if (!oneTable(changeTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, changeTables, false);
         if (!oneTable(lockTables)) diagnose(findings, LIQUIBASE, liquibaseOld, liquibaseMoved, lockTables, false);
         boolean tablesKnown = (!flyway || flywayTableKnown) && (!liquibase || liquibaseTablesKnown);
-        boolean pending = dialect == null || !tablesKnown || !flywayOld.isEmpty() || !liquibaseOld.isEmpty();
+        String flywaySchemaKey = properties.containsKey(FLYWAY_DEFAULT_SCHEMA) ? FLYWAY_DEFAULT_SCHEMA : FLYWAY_SCHEMAS;
+        String liquibaseSchemaKey = properties.containsKey(LIQUIBASE_SCHEMA) ? LIQUIBASE_SCHEMA
+                : LIQUIBASE_DEFAULT_SCHEMA;
+        Set<String> flywaySchemas = flywaySchemaKey.equals(FLYWAY_SCHEMAS) ? firstFlywaySchemas(properties)
+                : properties.get(FLYWAY_DEFAULT_SCHEMA);
+        Set<String> liquibaseSchemas = properties.get(liquibaseSchemaKey);
+        boolean flywaySchemaKnown = !flyway || checkSchema(findings, FLYWAY, flywaySchemaKey, flywaySchemas);
+        boolean liquibaseSchemaKnown = !liquibase
+                || checkSchema(findings, LIQUIBASE, liquibaseSchemaKey, liquibaseSchemas);
+        boolean pending = !locationsKnown || !flywaySchemaKnown || !liquibaseSchemaKnown || dialect == null
+                || !tablesKnown || !flywayOld.isEmpty() || !liquibaseOld.isEmpty();
         var step = new Step(5, "Migrations", pending ? Status.TODO : Status.DONE, findings);
 
         var scan = new MigrationScan(resources, unreadable);
@@ -114,23 +136,24 @@ final class AdoptionMigrations {
         }
         scan.plannedMoves.forEach((old, moved) -> addMoves(moves, resources, old, moved, AdoptionChecks.MoveKind.FILE));
         for (String moved : liquibaseMoved) {
-            var former = changeLogs.stream().filter(path -> !inDirectory(path, destination)).toList();
+            var former = changeLogs.paths().stream().filter(path -> !inDirectory(path, destination)).toList();
             if (former.isEmpty()) former = List.of("db/changelog/" + fileName(moved));
             for (String old : former) scan.walk(moved, old, moved, destination, true, movedPaths);
         }
         var referencesNeedingEdits = List.copyOf(scan.referencesNeedingEdits);
         boolean hasMovedScripts = !flywayMoved.isEmpty() || !liquibaseMoved.isEmpty();
-        if (dialect == null || !tablesKnown) {
+        if (!locationsKnown) moves.clear();
+        if (!locationsKnown || !flywaySchemaKnown || !liquibaseSchemaKnown || dialect == null || !tablesKnown) {
             return new Result(step, null, hasMovedScripts, scan.extraInputs, List.copyOf(moves),
                     referencesNeedingEdits);
         }
 
         String suffix = "_" + id.replace('-', '_');
         StringBuilder sql = new StringBuilder();
-        if (flyway) sql.append(dialect.flyway(flywayTables.iterator().next(), suffix));
+        if (flyway) sql.append(dialect.flyway(flywayTables.iterator().next(), suffix, schemaName(flywaySchemas)));
         if (liquibase) {
             sql.append(dialect.liquibase(changeTables.iterator().next(), lockTables.iterator().next(), suffix,
-                    movedPaths));
+                    schemaName(liquibaseSchemas), movedPaths));
         }
         return new Result(step, sql.toString(), hasMovedScripts, scan.extraInputs, List.copyOf(moves),
                 referencesNeedingEdits);
@@ -283,13 +306,46 @@ final class AdoptionMigrations {
                 && !table.contains("/") && !table.contains("\\") && !table.contains(":") && !table.contains("$");
     }
 
-    private static List<String> locations(Map<String, Set<String>> properties, String key, String... defaults) {
-        var values = properties.entrySet().stream()
-                .filter(entry -> entry.getKey().equals(key) || entry.getKey().startsWith(key + "["))
-                .flatMap(entry -> entry.getValue().stream()).toList();
-        if (values.isEmpty()) return List.of(defaults);
-        return values.stream().flatMap(value -> Arrays.stream(value.split(","))).map(String::strip)
+    private static Locations locations(Map<String, Set<String>> properties, String key, String... defaults) {
+        var values = properties.entrySet().stream().filter(entry -> entry.getKey().equals(key)
+                || entry.getKey().startsWith(key + "[")).flatMap(entry -> entry.getValue().stream()).toList();
+        if (values.isEmpty()) return new Locations(List.of(defaults), List.of());
+        var unresolved = values.stream().filter(value -> value.contains("${")).distinct().sorted().toList();
+        var paths = values.stream().filter(value -> !value.contains("${"))
+                .flatMap(value -> Arrays.stream(value.split(","))).map(String::strip)
                 .map(AdoptionMigrations::classPath).filter(path -> !path.isEmpty()).distinct().sorted().toList();
+        return new Locations(paths, unresolved);
+    }
+
+    private static void describeUnresolvedLocations(List<Finding> findings, String tool, String key,
+                                                    Locations locations) {
+        for (String location : locations.unresolved()) {
+            findings.add(AdoptionChecks.finding("migration-location", "Unresolved migration location " + location + ".",
+                    "Resolve the migration location before moving the migrations or copying history.",
+                    "tool", tool, "property", key, "location", location));
+        }
+    }
+
+    private static Set<String> firstFlywaySchemas(Map<String, Set<String>> properties) {
+        var first = new TreeSet<>(properties.getOrDefault(FLYWAY_SCHEMAS + "[0]", Set.of()));
+        properties.getOrDefault(FLYWAY_SCHEMAS, Set.of()).stream()
+                .map(value -> value.split(",", 2)[0].strip()).forEach(first::add);
+        if (first.isEmpty() && properties.keySet().stream().noneMatch(key -> key.startsWith(FLYWAY_SCHEMAS + "["))) {
+            return null;
+        }
+        return first;
+    }
+
+    private static boolean checkSchema(List<Finding> findings, String tool, String key, Set<String> schemas) {
+        if (schemas == null || oneTable(schemas)) return true;
+        findings.add(AdoptionChecks.finding("migration-history-schema", "The history schema from " + key
+                + " is undetermined.", "Resolve the history schema for the database before copying history.",
+                "tool", tool, "property", key));
+        return false;
+    }
+
+    private static String schemaName(Set<String> schemas) {
+        return schemas == null ? null : schemas.iterator().next();
     }
 
     private static String classPath(String value) {

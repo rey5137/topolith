@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.tooling.internal;
 
 import io.github.rey5137.topolith.core.Incubating;
+import io.github.rey5137.topolith.tooling.AdoptionReport;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,6 +13,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.TreeSet;
 import java.util.jar.JarFile;
 
@@ -30,6 +33,8 @@ public final class BytecodeIndex {
     static final String AUDIENCE = "Lio/github/rey5137/topolith/contract/Audience;";
     private static final String CONSUMER = "Lio/github/rey5137/topolith/contract/ConsumerImplemented;";
     private static final String CONTROLLER = "Lorg/springframework/stereotype/Controller;";
+    private static final String REST_CONTROLLER = "Lorg/springframework/web/bind/annotation/RestController;";
+    static final String ALIAS_FOR = "Lorg/springframework/core/annotation/AliasFor;";
     private static final String MAPPING = "Lorg/springframework/web/bind/annotation/RequestMapping;";
     final Map<String, ClassNode> local = new HashMap<>();
     private final Map<String, Set<String>> references = new HashMap<>();
@@ -39,17 +44,27 @@ public final class BytecodeIndex {
 
     private boolean modelInput;
     private CallSiteIndex unreadable;
+    private final Set<String> unreadableNames = new TreeSet<>();
     private final Map<String, ClassPathModel.CompiledClass> compiled = new HashMap<>();
 
     public BytecodeIndex(ClassPathModel model, CallSiteIndex calls) throws IOException {
-        classpath = List.of();
-        modelInput = true;
+        this(model);
         unreadable = calls;
-        for (var type : model.classes()) compiled.putIfAbsent(type.name(), type);
         for (var type : calls.classes()) {
             ClassNode node = get(type.name());
             if (node != null) local.put(node.name, node);
         }
+    }
+
+    /** Indexes class metadata on demand without parsing method bodies. */
+    public BytecodeIndex(ClassPathModel model) {
+        classpath = List.of();
+        modelInput = true;
+        for (var type : model.classes()) compiled.putIfAbsent(type.name(), type);
+    }
+
+    public List<String> unreadableClasses() {
+        return List.copyOf(unreadableNames);
     }
 
     /** Exact class references, including signatures and instruction operands, without loading application classes. */
@@ -104,6 +119,7 @@ public final class BytecodeIndex {
         try {
             return read(bytes);
         } catch (RuntimeException corrupt) {
+            unreadableNames.add(type.name().replace('/', '.'));
             if (this.unreadable != null) this.unreadable.markUnreadable(type.name());
             return null;
         }
@@ -387,7 +403,125 @@ public final class BytecodeIndex {
         return result;
     }
 
+    AdoptionReport.Step adoptionPaths(List<String> names, String id, String api) throws IOException {
+        List<AdoptionReport.Finding> findings = new ArrayList<>();
+        String modulePrefix = "/" + id;
+        boolean needsChange = false;
+        for (String name : names) {
+            ClassNode node = get(name);
+            if (node == null || !concrete(node)) continue;
+            var parents = hierarchy(node);
+            boolean controller = false;
+            boolean hasContract = false;
+            Set<String> prefixes = null;
+            for (ClassNode parent : parents) {
+                var annotations = annotationList(parent);
+                controller |= annotated(annotations, CONTROLLER, new HashSet<>())
+                        || annotated(annotations, REST_CONTROLLER, new HashSet<>());
+                hasContract |= contract(parent, Set.of(api));
+                if (prefixes == null) prefixes = mappingPaths(annotations, new HashSet<>(), true);
+            }
+            if (!controller) continue;
+            if (prefixes == null) prefixes = Set.of("");
+            Map<String, Set<String>> mappings = new TreeMap<>();
+            for (ClassNode parent : parents) {
+                for (MethodNode method : parent.methods) {
+                    if (method.name.startsWith("<") || (method.access & Opcodes.ACC_BRIDGE) != 0
+                            || parent != node && (method.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) != 0) {
+                        continue;
+                    }
+                    String member = method.name + parameters(method);
+                    if (mappings.containsKey(member)) continue;
+                    var paths = mappingPaths(annotations(method.visibleAnnotations, method.invisibleAnnotations),
+                            new HashSet<>(), true);
+                    if (paths != null) mappings.put(member, paths);
+                }
+            }
+            for (var mapping : mappings.entrySet()) {
+                for (String prefix : new TreeSet<>(prefixes)) {
+                    String classPath = joinMapping(prefix, "");
+                    boolean prefixed = classPath.equals(modulePrefix) || classPath.startsWith(modulePrefix + "/");
+                    for (String path : new TreeSet<>(mapping.getValue())) {
+                        String today = joinMapping(prefix, path);
+                        String fix = prefixed ? "Remove the module prefix from the class-level mapping." : "";
+                        if (!hasContract) {
+                            fix = (fix + " Implement a contract in " + api + ".").strip();
+                        }
+                        needsChange |= prefixed || !hasContract;
+                        findings.add(AdoptionChecks.finding("handler-mapping",
+                                "Handler mapping " + today + " becomes " + modulePrefix + today + ".", fix,
+                                "class", name.replace('/', '.'), "member", mapping.getKey(),
+                                "path", today, "adopted-path", modulePrefix + today));
+                    }
+                }
+            }
+        }
+        var status = findings.isEmpty() ? AdoptionReport.Status.NOT_APPLICABLE
+                : needsChange ? AdoptionReport.Status.TODO : AdoptionReport.Status.DONE;
+        return new AdoptionReport.Step(6, "Path prefix", status, findings);
+    }
+
+    private static String joinMapping(String prefix, String path) {
+        String base = mappingSegment(prefix);
+        String suffix = mappingSegment(path);
+        if (suffix.isEmpty()) return base.isEmpty() ? "/" : base;
+        if (base.isEmpty()) return suffix;
+        if (!base.equals(suffix) && wildcardMatch(base, suffix)) return suffix;
+        if (base.endsWith("/**")) return concatenateMapping(base.substring(0, base.length() - 3), suffix);
+        if (base.endsWith("/*")) return concatenateMapping(base.substring(0, base.length() - 2), suffix);
+
+        int starDot = base.lastIndexOf("*.");
+        if (starDot > base.lastIndexOf('/') && base.indexOf('{') < 0) {
+            int slash = suffix.lastIndexOf('/');
+            String baseDirectory = base.substring(0, base.lastIndexOf('/'));
+            if (wildcardMatch(baseDirectory, suffix.substring(0, slash))) {
+                int dot = suffix.indexOf('.', slash + 1);
+                String extension = base.substring(starDot + 1);
+                if (extension.equals(".*")) return suffix;
+                if (dot < 0) return suffix + extension;
+                if (suffix.substring(dot).equals(".*")) return suffix.substring(0, dot) + extension;
+            }
+        }
+        return concatenateMapping(base, suffix);
+    }
+
+    private static String mappingSegment(String segment) {
+        return segment.isEmpty() || segment.startsWith("/") ? segment : "/" + segment;
+    }
+
+    private static String concatenateMapping(String base, String suffix) {
+        return (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + suffix;
+    }
+
+    private static boolean wildcardMatch(String pattern, String path) {
+        if (pattern.indexOf('{') >= 0) return false;
+        if (pattern.endsWith("/**")) {
+            String directory = pattern.substring(0, pattern.length() - 3);
+            if (wildcardMatch(directory, path)) return true;
+            for (int slash = path.lastIndexOf('/'); slash >= 0; slash = path.lastIndexOf('/', slash - 1)) {
+                if (wildcardMatch(directory, path.substring(0, slash))) return true;
+            }
+            return false;
+        }
+        if (pattern.indexOf('*') < 0 && pattern.indexOf('?') < 0) return pattern.equals(path);
+        StringBuilder regex = new StringBuilder();
+        for (int i = 0; i < pattern.length(); i++) {
+            char character = pattern.charAt(i);
+            switch (character) {
+                case '*' -> regex.append("[^/]*");
+                case '?' -> regex.append("[^/]");
+                default -> regex.append(Pattern.quote(String.valueOf(character)));
+            }
+        }
+        return path.matches(regex.toString());
+    }
+
     private Set<String> mappingPaths(List<AnnotationNode> annotations, Set<String> seen) throws IOException {
+        return mappingPaths(annotations, seen, false);
+    }
+
+    private Set<String> mappingPaths(List<AnnotationNode> annotations, Set<String> seen, boolean adoption)
+            throws IOException {
         for (AnnotationNode annotation : annotations) {
             if (annotation.desc.equals(MAPPING) || annotation.desc.matches(
                     "Lorg/springframework/web/bind/annotation/(Get|Post|Put|Delete|Patch)Mapping;")) {
@@ -395,16 +529,52 @@ public final class BytecodeIndex {
                 if (paths.isEmpty()) paths = values(annotation, "value");
                 return paths.isEmpty() ? Set.of("") : paths;
             }
+            if (adoption && annotation.desc.matches(
+                    "Lorg/springframework/web/service/annotation/(Http|Get|Post|Put|Delete|Patch)Exchange;")) {
+                String path = value(annotation, "url");
+                return Set.of(path.isEmpty() ? value(annotation, "value") : path);
+            }
             if (seen.add(annotation.desc)) {
                 ClassNode type = get(annotation.desc.substring(1, annotation.desc.length() - 1));
                 if (type != null) {
-                    Set<String> paths = mappingPaths(annotationList(type), seen);
-                    // A composed annotation's aliases cannot be merged without Spring's runtime model.
-                    if (paths != null) return Set.of();
+                    Set<String> paths = mappingPaths(annotationList(type), seen, adoption);
+                    if (paths != null) {
+                        if (!adoption) return Set.of();
+                        var aliases = mappingAliases(annotation, type);
+                        return aliases.isEmpty() ? paths : aliases;
+                    }
                 }
             }
         }
         return null;
+    }
+
+    private static Set<String> mappingAliases(AnnotationNode annotation, ClassNode type) {
+        Set<String> paths = new TreeSet<>();
+        for (MethodNode method : type.methods) {
+            var alias = annotation(method, ALIAS_FOR);
+            if (alias == null) continue;
+            String target = value(alias, "attribute");
+            if (target.isEmpty()) target = value(alias, "value");
+            if (target.isEmpty()) target = method.name;
+            String owner = value(alias, "annotation");
+            if (!(owner.contains("/web/bind/annotation/") || owner.contains("/web/service/annotation/"))
+                    || !Set.of("value", "path", "url").contains(target)) {
+                continue;
+            }
+            if (method.desc.equals("()[Ljava/lang/String;")) {
+                var values = values(annotation, method.name);
+                if (values.isEmpty() && method.annotationDefault instanceof List<?> defaults) {
+                    for (Object entry : defaults) values.add((String) entry);
+                }
+                paths.addAll(values);
+            } else if (method.desc.equals("()Ljava/lang/String;")) {
+                String path = value(annotation, method.name);
+                if (path.isEmpty() && method.annotationDefault instanceof String fallback) path = fallback;
+                if (!path.isEmpty()) paths.add(path);
+            }
+        }
+        return paths;
     }
 
     private static String parameters(MethodNode method) {
@@ -430,11 +600,15 @@ public final class BytecodeIndex {
         return find(annotationList(node), descriptor);
     }
 
-    private static List<AnnotationNode> annotationList(ClassNode node) {
+    static AnnotationNode annotation(MethodNode method, String descriptor) {
+        return find(annotations(method.visibleAnnotations, method.invisibleAnnotations), descriptor);
+    }
+
+    static List<AnnotationNode> annotationList(ClassNode node) {
         return annotations(node.visibleAnnotations, node.invisibleAnnotations);
     }
 
-    private static List<AnnotationNode> annotations(List<AnnotationNode> visible, List<AnnotationNode> invisible) {
+    static List<AnnotationNode> annotations(List<AnnotationNode> visible, List<AnnotationNode> invisible) {
         List<AnnotationNode> result = new ArrayList<>();
         if (visible != null) {
             result.addAll(visible);

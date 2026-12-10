@@ -1,0 +1,10 @@
+spring:
+  flyway:
+    locations:
+      - classpath:legacy/payments
+      - classpath:/legacy/shared
+    table: payment_flyway
+  liquibase:
+    change-log: classpath:/legacy/liquibase/payment.yaml
+    database-change-log-table: payment_changelog
+    database-change-log-lock-table: payment_changelog_lock

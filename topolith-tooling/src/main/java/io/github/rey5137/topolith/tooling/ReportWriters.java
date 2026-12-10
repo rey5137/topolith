@@ -2,10 +2,82 @@ package io.github.rey5137.topolith.tooling;
 
 import io.github.rey5137.topolith.core.Incubating;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+
 /** Deterministic report-version 1 renderings (R-REP-01, D-223); the caller chooses where to write them. */
 @Incubating
 public final class ReportWriters {
     private ReportWriters() { }
+
+    public static String adoptionMarkdown(AdoptionReport report) {
+        var fields = adoptionFields(report);
+        StringBuilder out = new StringBuilder("# Adoption report\n\nadopt-version: 1\n\n");
+        out.append("| Input | Value |\n| --- | --- |\n");
+        flatten(out, "module-id", fields.get("module-id"));
+        flatten(out, "api-package", fields.get("api-package"));
+        flatten(out, "", fields.get("inputs"));
+        out.append("\n## Diagnostics\n\n| Field | Value |\n| --- | --- |\n");
+        flatten(out, "diagnostics", fields.get("diagnostics"));
+        out.append("\n## Steps\n\n");
+        if (report.steps().isEmpty()) out.append("No steps.\n");
+        for (var step : report.steps()) {
+            out.append("### ").append(step.step()).append(". ").append(markdownText(step.name())).append("\n\n");
+            out.append("| Field | Value |\n| --- | --- |\n");
+            row(out, "status", step.status().name());
+            if (step.findings().isEmpty()) row(out, "findings", "[]");
+            for (var finding : step.findings()) {
+                out.append("\n| Finding | Value |\n| --- | --- |\n");
+                flatten(out, "", adoptionFinding(finding));
+            }
+            out.append('\n');
+        }
+        return out.toString();
+    }
+
+    public static String adoptionJson(AdoptionReport report) {
+        return adoptionFields(report).entrySet().stream()
+                .map(entry -> "  " + jsonString(entry.getKey()) + ": " + jsonValue(entry.getValue()))
+                .collect(Collectors.joining(",\n", "{\n", "\n}\n"));
+    }
+
+    private static Map<String, Object> adoptionFields(AdoptionReport report) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("adopt-version", 1);
+        fields.put("module-id", report.moduleId());
+        fields.put("api-package", report.apiPackage());
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        inputs.put("classes", report.inputs().classes());
+        inputs.put("resources", report.inputs().resources());
+        inputs.put("migrations", report.inputs().migrations());
+        inputs.put("unreadable", report.inputs().unreadable());
+        fields.put("inputs", inputs);
+        fields.put("diagnostics", report.diagnostics().stream().map(diagnostic -> {
+            Map<String, String> data = new LinkedHashMap<>();
+            data.put("code", diagnostic.code().name());
+            data.put("message", diagnostic.description() + " " + diagnostic.action());
+            return data;
+        }).toList());
+        fields.put("steps", report.steps().stream().map(step -> {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("step", step.step());
+            data.put("name", step.name());
+            data.put("status", step.status().name());
+            data.put("findings", step.findings().stream().map(ReportWriters::adoptionFinding).toList());
+            return data;
+        }).toList());
+        return fields;
+    }
+
+    private static Map<String, Object> adoptionFinding(AdoptionReport.Finding finding) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("kind", finding.kind());
+        data.put("evidence", new LinkedHashMap<>(finding.evidence()));
+        data.put("message", finding.message());
+        data.put("fix", finding.fix());
+        return data;
+    }
 
     public static String markdown(ExtractionReport report) {
         var inputs = report.inputs();
@@ -118,6 +190,7 @@ public final class ReportWriters {
 
     private static void flatten(StringBuilder out, String prefix, Object value) {
         if (value instanceof java.util.Map<?, ?> map) {
+            if (map.isEmpty() && prefix.equals("evidence")) row(out, prefix, "{}");
             for (var entry : ordered(map)) {
                 flatten(out, prefix.isEmpty() ? entry.getKey().toString() : prefix + "." + entry.getKey(),
                         entry.getValue());

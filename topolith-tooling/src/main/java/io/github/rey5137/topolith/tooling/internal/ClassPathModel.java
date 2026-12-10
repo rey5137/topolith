@@ -69,7 +69,15 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
 
     /** Class-path order is retained; entries within each directory or jar are sorted by resource name. */
     public static ClassPathModel read(List<Path> classPath) throws IOException {
-        var reader = new Reader();
+        return read(classPath, new Reader(false));
+    }
+
+    /** Keeps competing module descriptors available for the adoption diagnostic (R-ADOPT-01). */
+    public static ClassPathModel readForAdoption(List<Path> classPath) throws IOException {
+        return read(classPath, new Reader(true));
+    }
+
+    private static ClassPathModel read(List<Path> classPath, Reader reader) throws IOException {
         for (Path entry : classPath) {
             if (Files.isDirectory(entry)) {
                 try (var paths = Files.walk(entry)) {
@@ -92,12 +100,17 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
     }
 
     private static final class Reader {
+        private final boolean adoption;
         private final List<ModuleDescriptor> modules = new ArrayList<>();
         private final List<ApiDescriptor> apis = new ArrayList<>();
         private final List<Baseline> baselines = new ArrayList<>();
         private final List<Migration> migrations = new ArrayList<>();
         private final List<CompiledClass> classes = new ArrayList<>();
         private final List<Resource> resources = new ArrayList<>();
+
+        private Reader(boolean adoption) {
+            this.adoption = adoption;
+        }
 
         private void add(Resource resource, boolean hostOutput) throws IOException {
             String name = resource.path();
@@ -107,13 +120,19 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
             if (name.startsWith("META-INF/topolith/modules/") && name.endsWith(".properties")) {
                 ModuleDescriptor descriptor = Descriptors.parseModule(source,
                         new ByteArrayInputStream(resource.bytes()));
-                unique(modules, descriptor, descriptor.id(), modules.stream()
-                        .filter(existing -> existing.id().equals(descriptor.id())).findFirst().orElse(null));
+                if (adoption) {
+                    if (!modules.contains(descriptor)) modules.add(descriptor);
+                } else {
+                    unique(modules, descriptor, descriptor.id(), modules.stream()
+                            .filter(existing -> existing.id().equals(descriptor.id())).findFirst().orElse(null));
+                }
             } else if (name.startsWith("META-INF/topolith/apis/") && name.endsWith(".properties")) {
+                if (adoption) return;
                 ApiDescriptor descriptor = Descriptors.parseApi(source, new ByteArrayInputStream(resource.bytes()));
                 unique(apis, descriptor, descriptor.id(), apis.stream()
                         .filter(existing -> existing.id().equals(descriptor.id())).findFirst().orElse(null));
             } else if (name.startsWith(BoundaryBaseline.DIRECTORY)) {
+                if (adoption) return;
                 String id = name.substring(BoundaryBaseline.DIRECTORY.length());
                 if (id.endsWith(".txt")) id = id.substring(0, id.length() - 4);
                 baselines.add(new Baseline(source, id,
@@ -144,10 +163,15 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
             }
         }
 
-        private static boolean migration(String name) {
-            String lower = name.toLowerCase(Locale.ROOT);
-            return name.startsWith("db/") && (lower.endsWith(".sql") || lower.endsWith(".xml")
-                    || lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".json"));
-        }
+    }
+
+    static boolean migration(String name) {
+        return name.startsWith("db/") && migrationFormat(name);
+    }
+
+    static boolean migrationFormat(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".sql") || lower.endsWith(".xml")
+                || lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".json");
     }
 }

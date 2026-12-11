@@ -68,8 +68,12 @@ public class PaymentServiceApplication {
 
 - **Report.** Checks for `@TopolithModule` on the root package and the processor option `-Atopolith.apiVersion`.
 - **Apply.** Writes the missing descriptor in `package-info.java` when it can identify a single source root.
-- **Manual.** Configure `topolith-processor` with `-Atopolith.apiVersion=${project.version}` in the POM and check
-  for the generated module and API descriptors under `META-INF/topolith/`.
+- **Manual.** Configure `topolith-processor` in the Maven compiler's `annotationProcessorPaths` and pass
+  `-Atopolith.apiVersion=${project.version}` in both the `<id>-api` and `<id>-module` POMs. Use the same
+  `@TopolithModule` annotation in both artifacts and check for the generated API descriptor in the API JAR
+  and the module descriptor in the module JAR under `META-INF/topolith/`.
+
+In `payment-module`, put the declaration in the module root's `package-info.java`.
 
 <!-- snippet: samples/payment/payment-module/src/main/java/io/github/rey5137/topolith/samples/payment/package-info.java#payment-module-descriptor -->
 ```java
@@ -78,6 +82,10 @@ package io.github.rey5137.topolith.samples.payment;
 
 import io.github.rey5137.topolith.annotation.TopolithModule;
 ```
+
+In `payment-api`, put `@TopolithModule(id = "payment", api = "io.github.rey5137.topolith.samples.payment.api")`
+directly above `package io.github.rey5137.topolith.samples.payment.api;` in the API package's `package-info.java`.
+Follow the package declaration with `import io.github.rey5137.topolith.annotation.TopolithModule;`.
 
 ## 3. Move `application.yml` defaults to `config/modules/<id>.yml`
 
@@ -115,7 +123,9 @@ public class PaymentProperties {
 - **Apply.** Leaves persistence wiring as it is.
 - **Manual.** Choose shared JPA or Spring Data JDBC with module-scoped entities and repositories, or own the
   persistence beans in the module. For module-owned beans, use `@Bean(defaultCandidate = false)` and inject
-  by qualifier.
+  by qualifier. Rename any module-owned bean whose name the composed host also registers through Boot
+  auto-configuration, even if the bean already has `defaultCandidate = false` and the report skips it. For
+  example, rename `dataSource` to `inventoryDataSource` and inject it with `@Qualifier("inventoryDataSource")`.
 
 ## 5. Flyway or Liquibase location `db/modules/<id>`
 

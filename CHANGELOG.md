@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-11
 
 - Added a legacy adoption pilot in `samples/legacy/inventory-service` and `samples/legacy/inventory`. CI checks the
   original service's adoption report against committed expectations. The adopted copy passes the same contract
@@ -207,7 +207,7 @@ All notable changes to this project are documented here. The format follows
 - **Deferred environment coverage (D-132).** See [Tested environments](docs/site/docs/roadmap.md#tested-environments)
   for integrations and environments still awaiting end-to-end coverage.
 
-[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0

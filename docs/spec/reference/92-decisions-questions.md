@@ -1090,6 +1090,14 @@ Unreleased section empty. The owner dates the release at tag time, as in D-254.
 
 Source: owner, M19.3. R-BUILD-05, R-BUILD-06.
 
+### D-299 — Tag and publish 0.3.0 (M16–M19) to Maven Central
+
+M19 is verified. The changelog dates 0.3.0 as 2026-12-11, the `[Unreleased]` comparison starts at `v0.3.0` and the
+roadmap lists 0.3.0 under "Released". The owner asked for the `v0.3.0` tag that publishes it. Supersedes the staging
+in D-298.
+
+Source: owner, 2026-12-11. R-BUILD-06, AC-BUILD-34, AC-BUILD-35.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -1,6 +1,6 @@
 # Roadmap
 
-## Next release: 0.3.0
+## Released: 0.3.0
 
 - [Module configuration files](guide/configuration.md) supply defaults and profile variants with each module.
 - The [`topolith:adopt` goal](guide/legacy-adoption.md) reports the seven adoption steps, applies mechanical changes

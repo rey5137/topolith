@@ -82,7 +82,7 @@ public final class AdoptionChecks {
         var steps = List.of(layout(projects, libraries, runners, id, api, mains),
                 descriptor(library, id, root, declared),
                 AdoptionConfiguration.check(resources, resourceProperties, id, unreadable),
-                AdoptionPersistence.check(index, classes, root), migrations.step(),
+                AdoptionPersistence.check(index, classes, root, id), migrations.step(),
                 index.adoptionPaths(applicationClasses, id, api), AdoptionBoot.check(pom));
         return new Result(steps, migrations.history(), migrations.extraInputs(), !declared,
                 migrations.moves(), migrations.referencesNeedingEdits());

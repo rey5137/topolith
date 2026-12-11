@@ -1,0 +1,12 @@
+inventory:
+  default-quantity: 0
+  maximum-quantity: 10000
+spring:
+  datasource:
+    url: jdbc:h2:mem:inventory
+    username: sa
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+server:
+  port: 8095

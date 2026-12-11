@@ -74,6 +74,36 @@ jobs:
           name: payment-extraction-report
           path: samples/hosts/monolith/target/topolith/report/
 
+  legacy-adopt:
+    name: Legacy inventory adoption report
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: ./mvnw -B -q install -DskipTests
+      - name: Generate inventory adoption report
+        run: |
+          version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          ./mvnw -B -f samples/legacy/inventory-service/pom.xml \
+            "io.github.rey5137:topolith-maven-plugin:${version}:adopt" -Dtopolith.module=inventory
+      - name: Compare inventory adoption reports
+        run: |
+          python3 .github/scripts/check_adopt_report.py \
+            samples/legacy/inventory-service/target/topolith/adopt \
+            samples/legacy/inventory-service/src/test/adopt-expected inventory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-inventory-adopt-report
+          path: samples/legacy/inventory-service/target/topolith/adopt/
+
   aot-jvm:
     name: Payment contracts (JVM AOT)
     runs-on: ubuntu-latest

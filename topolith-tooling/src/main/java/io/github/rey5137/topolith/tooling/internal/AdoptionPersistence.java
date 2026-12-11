@@ -32,10 +32,12 @@ final class AdoptionPersistence {
             "org/springframework/orm/jpa/JpaTransactionManager",
             "org/springframework/transaction/jta/JtaTransactionManager",
             "org/flywaydb/core/Flyway", "liquibase/integration/spring/SpringLiquibase");
+    private static final Set<String> BOOT_BEAN_NAMES = Set.of("dataSource", "entityManagerFactory",
+            "transactionManager", "flyway", "liquibase", "jdbcTemplate", "namedParameterJdbcTemplate", "jdbcClient");
 
     private AdoptionPersistence() { }
 
-    static Step check(BytecodeIndex index, List<String> classes, String root) throws IOException {
+    static Step check(BytecodeIndex index, List<String> classes, String root, String id) throws IOException {
         List<Finding> findings = new ArrayList<>();
         boolean applicable = false;
         for (String name : classes) {
@@ -54,7 +56,7 @@ final class AdoptionPersistence {
                 String beanName = beanName(bean, method.name);
                 findings.add(AdoptionChecks.finding("persistence-bean",
                         "Persistence bean '" + beanName + "' is a default candidate.",
-                        "Set @Bean(defaultCandidate = false) and inject the bean by qualifier.",
+                        beanFix(id, beanName),
                         "bean", beanName, "type", returnType.getClassName(), "class", dotted));
             }
 
@@ -67,6 +69,15 @@ final class AdoptionPersistence {
             if (repository) findings.add(outside("repository", dotted, root));
         }
         return AdoptionChecks.step(4, "Persistence", applicable, findings);
+    }
+
+    private static String beanFix(String id, String beanName) {
+        if (!BOOT_BEAN_NAMES.contains(beanName)) {
+            return "Set @Bean(defaultCandidate = false) and inject the bean by qualifier.";
+        }
+        String qualifiedName = id + Character.toUpperCase(beanName.charAt(0)) + beanName.substring(1);
+        return "Set @Bean(defaultCandidate = false), rename the bean to '" + qualifiedName
+                + "', and inject it by that qualifier.";
     }
 
     private static Finding outside(String type, String dotted, String root) {

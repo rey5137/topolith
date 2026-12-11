@@ -68,7 +68,7 @@ jobs:
             samples/hosts/monolith/target/topolith/report/payment.json
           grep -q '"recording":' samples/hosts/monolith/target/topolith/report/payment.json
           python3 .github/scripts/test_recording_run.py report
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: payment-extraction-report
@@ -114,7 +114,7 @@ jobs:
             -Dtopolith.module=inventory -Dtopolith.adopt.apply=true
           diff -u samples/legacy/inventory/inventory-history.sql \
             "$scratch/$legacy/target/topolith/adopt/inventory-history.sql"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: legacy-inventory-adopt-report

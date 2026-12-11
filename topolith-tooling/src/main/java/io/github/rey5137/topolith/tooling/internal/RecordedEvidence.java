@@ -20,6 +20,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Recording;
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Severity;
 import io.github.rey5137.topolith.tooling.internal.StrictJson.Node;
@@ -138,7 +139,8 @@ public final class RecordedEvidence {
             } catch (RuntimeException | IOException e) {
                 throw malformed(id, "claim.json");
             }
-            Node envelope = StrictJson.parse(Files.readString(manifest));
+            String manifestText = Files.readString(manifest);
+            Node envelope = StrictJson.parse(manifestText);
             if (number(envelope, "format-version", 2) != 2) {
                 throw new IllegalArgumentException();
             }
@@ -162,7 +164,6 @@ public final class RecordedEvidence {
                     if (!participantFiles.add(name)) throw new IllegalArgumentException();
                 }
             }
-            if (participantIds.isEmpty() || !names.equals(participantFiles)) throw incomplete(manifest.toString());
             if (scope.equals("launcher-session") && (envelope.get("expected-classes") == null
                     || !envelope.get("expected-classes").isNull())) throw new IllegalArgumentException();
             Set<String> expected = scope.equals("maven-executions")
@@ -171,19 +172,16 @@ public final class RecordedEvidence {
                 throw new IllegalArgumentException();
             }
             List<Path> files = new ArrayList<>();
-            for (String name : names) {
+            Path missing = null;
+            Set<String> classClaims = new TreeSet<>(names);
+            classClaims.addAll(participantFiles);
+            for (String name : classClaims) {
                 if (!name.endsWith(".jsonl") || name.contains("/") || name.contains("\\")) {
                     throw new IllegalArgumentException();
                 }
                 Path file = directory.resolve(name);
-                if (!Files.isRegularFile(file)) throw incomplete(file.toString());
-                files.add(file);
-            }
-            try (var paths = Files.list(directory)) {
-                Set<String> actual = new TreeSet<>();
-                paths.filter(path -> path.getFileName().toString().endsWith(".jsonl"))
-                        .forEach(path -> actual.add(path.getFileName().toString()));
-                if (!names.equals(actual)) throw incomplete(directory.toString());
+                if (Files.isRegularFile(file)) files.add(file);
+                else if (missing == null) missing = file;
             }
             Result result = readFiles(files, id, module, threshold, model, index, colocatedPeers);
             if (!result.unreadable().isEmpty()) {
@@ -191,6 +189,15 @@ public final class RecordedEvidence {
                         .map(name -> malformedDiagnostic(id, name.substring("calls/".length()))).toList());
             }
             Recording recording = V2Audit.read(id, scope, manifest, files);
+            var hits = SqlHitEvidence.read(directory, id, (Map<?, ?>) RecordingFiles.parse(manifestText));
+            if (participantIds.isEmpty() || !names.equals(participantFiles)) throw incomplete(manifest.toString());
+            if (missing != null) throw incomplete(missing.toString());
+            try (var paths = Files.list(directory)) {
+                Set<String> actual = new TreeSet<>();
+                paths.filter(path -> path.getFileName().toString().endsWith(".jsonl"))
+                        .forEach(path -> actual.add(path.getFileName().toString()));
+                if (!names.equals(actual)) throw incomplete(directory.toString());
+            }
             if (expected != null) {
                 Set<String> actual = new TreeSet<>();
                 for (String name : names) actual.add(name.substring(0, name.length() - 6));
@@ -199,7 +206,9 @@ public final class RecordedEvidence {
                             "Recording class inventory mismatch: calls/runs/" + id, "Rerun the recording."));
                 }
             }
-            return new Result(result.files(), result.tests(), result.unreadable(), result.findings(), recording);
+            var findings = new ArrayList<>(result.findings());
+            findings.addAll(BlockerFindings.recordedTables(model, module, colocatedPeers, hits));
+            return new Result(result.files(), result.tests(), result.unreadable(), findings, recording);
         } catch (TopolithException e) {
             throw e;
         } catch (RuntimeException | IOException e) {

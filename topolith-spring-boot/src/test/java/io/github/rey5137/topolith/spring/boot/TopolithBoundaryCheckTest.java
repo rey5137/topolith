@@ -11,6 +11,7 @@ import javax.tools.ToolProvider;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.fixture.host.Hosts.Host;
+import io.github.rey5137.topolith.spring.boot.internal.BaselineResources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -162,6 +163,12 @@ class TopolithBoundaryCheckTest {
         run(fixture("fixture.beta.Hidden", "not a pair\n", true), TopolithCode.TL0030, "alpha.txt", "not a pair");
     }
 
+    @Test
+    void ac_arch_53_malformed_table_line_fails_startup() throws Exception {
+        String malformed = "table alpha -> public..orders";
+        run(fixture("fixture.beta.Hidden", malformed + "\n", true), TopolithCode.TL0030, "alpha.txt", malformed);
+    }
+
     /** A second class-path root without a descriptor, holding {@code fixture.alpha.CallerTest}. */
     private Path extraRoot(Path classes, String baseline) throws Exception {
         Path extra = Files.createDirectories(root.resolve("extra"));
@@ -264,12 +271,12 @@ class TopolithBoundaryCheckTest {
     @Test
     void ac_arch_11_descriptor_roots_of_an_unknown_module_are_empty() throws Exception {
         try (var loader = new URLClassLoader(new java.net.URL[0], getClass().getClassLoader())) {
-            assertTrue(TopolithBoundaryCheck.descriptorRoots(loader, "missing").isEmpty());
+            assertTrue(BaselineResources.descriptorRoots(loader, "missing").isEmpty());
         }
     }
     @Test
     void ac_arch_36_nested_jar_roots_are_not_descriptorless_directories() throws Exception {
-        var directory = TopolithBoundaryCheck.class.getDeclaredMethod("descriptorlessDirectory", String.class);
+        var directory = BaselineResources.class.getDeclaredMethod("descriptorlessDirectory", String.class);
         directory.setAccessible(true);
         for (String root : java.util.List.of("jar:nested:/app.jar/!BOOT-INF/lib/a.jar!/",
                 "jar:file:/app.jar!/BOOT-INF/lib/a.jar!/")) {

@@ -12,6 +12,8 @@ import fixture.architecture.shop.ShopService;
 import fixture.architecture.shop.ShopSneak;
 import io.github.rey5137.topolith.core.BoundaryBaseline;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.test.TopolithArchitecture;
 import io.github.rey5137.topolith.spring.test.TopolithBaseline;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +25,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -153,7 +156,8 @@ class TopolithBaselineTest {
         String before = storeText();
         AssertionError error = assertThrows(AssertionError.class,
                 () -> verifyFrozen(declared(), ShopHack.class, BillingImpl.class));
-        assertTrue(error.getMessage().contains(TopolithArchitecture.Rule.NON_API_ACCESS.description()) && error.getMessage().contains("allowStoreCreation"),
+        assertTrue(error.getMessage().contains(TopolithArchitecture.Rule.NON_API_ACCESS.description())
+                        && error.getMessage().contains("allowStoreCreation"),
                 error.getMessage());
         assertEquals(before, storeText());
         allowCreation(true);
@@ -212,6 +216,55 @@ class TopolithBaselineTest {
         assertEquals(lines.stream().collect(Collectors.toSet()),
                 BoundaryBaseline.parse(Files.readString(file)).stream().map(Object::toString)
                         .collect(Collectors.toSet()));
+    }
+
+    @Test
+    void ac_arch_60_generation_updates_class_references_and_keeps_table_pairs_and_markers(@TempDir Path out)
+            throws IOException {
+        freeze(declared(), ShopHack.class, BillingImpl.class);
+        descriptors(out, "shop", "billing");
+        Path shop = out.resolve(BoundaryBaseline.resource("shop"));
+        Path billing = out.resolve(BoundaryBaseline.resource("billing"));
+        Files.createDirectories(shop.getParent());
+        Files.writeString(shop, "old.Source -> old.Target\ntable shop -> billingSource:public.orders\ntable-frozen\n");
+        Files.writeString(billing, "table-frozen\n");
+
+        assertEquals(List.of(billing, shop), TopolithBaseline.generate(declared(), List.of(), out));
+        var baseline = BoundaryBaseline.parseContents(Files.readString(shop));
+        assertEquals(Set.of(new BoundaryBaseline.Violation(ShopHack.class.getName(), BillingImpl.class.getName())),
+                baseline.violations());
+        assertEquals(Set.of(new BoundaryBaseline.TablePair("shop", "billingSource", "public.orders")),
+                baseline.tables());
+        assertTrue(baseline.tableFrozen());
+        assertEquals(BoundaryBaseline.parseContents("table-frozen"),
+                BoundaryBaseline.parseContents(Files.readString(billing)));
+    }
+
+    @Test
+    void ac_arch_60_generation_repairs_class_lines_but_rejects_malformed_table_lines(@TempDir Path out)
+            throws IOException {
+        freeze(declared(), ShopHack.class, BillingImpl.class);
+        descriptors(out, "shop", "billing");
+        Path file = out.resolve(BoundaryBaseline.resource("shop"));
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "a.A => b.B\ntable shop -> public.orders\ntable-frozen\n");
+
+        assertEquals(List.of(file), TopolithBaseline.generate(declared(), List.of(), out));
+        var contents = BoundaryBaseline.parseContents(Files.readString(file));
+        assertEquals(Set.of(new BoundaryBaseline.Violation(ShopHack.class.getName(), BillingImpl.class.getName())),
+                contents.violations());
+        assertEquals(Set.of(new BoundaryBaseline.TablePair("shop", null, "public.orders")), contents.tables());
+        assertTrue(contents.tableFrozen());
+
+        for (String malformed : List.of("table shop -> public..orders", "table BAD! -> public.orders")) {
+            Files.writeString(file, "table-frozen\n" + malformed + "\n");
+            var failure = assertThrows(TopolithException.class,
+                    () -> TopolithBaseline.generate(declared(), List.of(), out));
+            assertEquals(TopolithCode.TL0030, failure.code());
+            assertTrue(failure.getMessage().contains(file.toString()));
+            assertTrue(failure.getMessage().contains(malformed));
+            assertEquals("table-frozen\n" + malformed + "\n", Files.readString(file));
+        }
     }
 
     @Test

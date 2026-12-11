@@ -63,6 +63,7 @@ nav:
       - Gateway audiences: audiences.md
       - Events: events.md
       - Boundaries: boundaries.md
+      - Data ownership: data-ownership.md
   - Guides:
       - Extraction report: guide/extraction-report.md
       - Legacy adoption: guide/legacy-adoption.md

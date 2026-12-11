@@ -1,7 +1,9 @@
 package io.github.rey5137.topolith.maven;
 
+import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
 
+import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecution;
@@ -118,10 +121,10 @@ final class RecordingBuild {
                 if (executions.isEmpty()) throw unavailable("No recording execution results are available");
                 boolean interrupted = false;
                 if (executions.values().stream().allMatch(RecordingExecution::finished)) {
-                    try (var files = Files.list(directory)) {
-                        List<Path> abandoned = files.filter(path -> path.toString().endsWith(".tmp")).toList();
-                        for (Path path : abandoned) Files.delete(path);
-                        interrupted = !abandoned.isEmpty();
+                    interrupted = discardInterruptedFiles(directory);
+                    Path sql = directory.resolve("sql");
+                    if (Files.isDirectory(sql, LinkOption.NOFOLLOW_LINKS)) {
+                        interrupted |= discardInterruptedFiles(sql);
                     }
                 }
                 for (RecordingExecution execution : executions.values()) expected.addAll(execution.inventory());
@@ -139,6 +142,14 @@ final class RecordingBuild {
         if (result != null) throw result;
     }
 
+    private static boolean discardInterruptedFiles(Path directory) throws IOException {
+        try (var files = Files.list(directory)) {
+            List<Path> abandoned = files.filter(path -> path.toString().endsWith(".tmp")).toList();
+            for (Path path : abandoned) Files.delete(path);
+            return !abandoned.isEmpty();
+        }
+    }
+
     @SuppressWarnings("unchecked")
     static Map<String, Object> object(Object value) {
         if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("Expected recording object");
@@ -148,6 +159,9 @@ final class RecordingBuild {
     static IllegalStateException unavailable(String message) { return new IllegalStateException(message); }
 
     static MojoFailureException failure(Exception failure) {
+        if (failure instanceof TopolithException) {
+            return new MojoFailureException(failure.getMessage(), failure);
+        }
         String code = failure instanceof IllegalArgumentException ? "TL0083" : "TL0084";
         return new MojoFailureException(code + ": " + failure.getMessage(), failure);
     }

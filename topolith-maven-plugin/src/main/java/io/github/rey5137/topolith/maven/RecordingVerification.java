@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 
 /** Validates the writer's verified envelopes before the Maven coordinator seals its independent inventory. */
 final class RecordingVerification {
@@ -64,6 +65,7 @@ final class RecordingVerification {
             }
         }
         for (String name : expected) classFile(directory.resolve(name + ".jsonl"), id, name);
+        SqlHitEvidence.read(directory, id, manifest);
     }
 
     private static void classFile(Path path, String id, String name) throws Exception {

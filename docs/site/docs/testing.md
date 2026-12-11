@@ -112,6 +112,7 @@ StubEventTransport mockedPaymentEvents() {
 ## Boundary tests
 
 Add `TopolithArchitecture.verify()` to a test in each module. See [Boundaries](boundaries.md).
+For SQL checks in internal and loopback tests, see [Data ownership](data-ownership.md).
 
 ## The same tests across topologies
 

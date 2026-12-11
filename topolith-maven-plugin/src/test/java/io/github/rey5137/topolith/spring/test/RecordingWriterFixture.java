@@ -3,6 +3,7 @@ package io.github.rey5137.topolith.spring.test;
 import java.nio.file.Path;
 
 import io.github.rey5137.topolith.core.Mode;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.spring.boot.observation.ModuleCallContext;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
@@ -20,7 +21,11 @@ public final class RecordingWriterFixture {
         var registry = ObservationRegistry.create();
         registry.observationConfig().observationHandler(recorder);
         try (var session = RecordingSession.open()) {
+            var hit = new SqlHitEvidence.Key("alpha", "dataSource", "public.orders", "orders",
+                    "example.RoundTrip.query", true);
             var recording = recorder.recording(environment);
+            recorder.recordSql(environment, hit);
+            recorder.recordSql(environment, hit);
             var run = recording.testClass("example.RoundTrip");
             recorder.begin(run, "invocation");
             Observation.createNotStarted("topolith.module.call",

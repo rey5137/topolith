@@ -1,20 +1,25 @@
 package io.github.rey5137.topolith.tooling.internal;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
 import java.util.TreeMap;
 import java.util.TreeSet;
 
 import io.github.rey5137.topolith.core.ApiDescriptor;
+import io.github.rey5137.topolith.core.BoundaryBaseline.TablePair;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.ProhibitedTypes;
 import io.github.rey5137.topolith.core.internal.MigrationTableNames.Table;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.core.internal.TableOwnership.Name;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Finding;
 import io.github.rey5137.topolith.tooling.ExtractionReport.Kind;
@@ -56,6 +61,38 @@ public final class BlockerFindings {
         analysis.unroutable();
         analysis.tables();
         return List.copyOf(analysis.findings);
+    }
+
+    private record TableSite(String module, String dataSource, String table, String owner, String callSite) { }
+
+    private record TableHits(BigInteger count, boolean frozen) {
+        TableHits merge(TableHits other) {
+            return new TableHits(count.add(other.count()), frozen && other.frozen());
+        }
+    }
+
+    static List<Finding> recordedTables(ClassPathModel model, String module, Set<String> colocatedPeers,
+                                        Map<SqlHitEvidence.Key, BigInteger> hits) {
+        Map<String, Set<TablePair>> baselines = new HashMap<>();
+        Map<TableSite, TableHits> sites = new LinkedHashMap<>();
+        hits.forEach((hit, count) -> {
+            boolean boundary = module.equals(hit.module()) || module.equals(hit.owner());
+            if (!boundary || colocatedPeers.contains(hit.module()) || colocatedPeers.contains(hit.owner())) return;
+            var pair = new TablePair(hit.module(), hit.singleDataSource() ? null : hit.dataSource(), hit.table());
+            boolean frozen = baselines.computeIfAbsent(hit.module(), model::recordedBaseline).contains(pair);
+            var site = new TableSite(hit.module(), hit.dataSource(), hit.table(), hit.owner(), hit.callSite());
+            sites.merge(site, new TableHits(count, frozen), TableHits::merge);
+        });
+        return sites.entrySet().stream().map(entry -> {
+            TableSite site = entry.getKey();
+            TableHits measured = entry.getValue();
+            return new Finding(Kind.SHARED_TABLE, measured.frozen() ? Severity.COST : Severity.BLOCKER,
+                    evidence("source", "recorded", "module", site.module(), "data-source", site.dataSource(),
+                            "table", site.table(), "owner", site.owner(), "call-site", site.callSite(),
+                            "count", measured.count().toString()), List.of(), List.of(),
+                    "Recorded SQL crosses the extraction boundary to access another module's table.",
+                    "Access the table through its owner.");
+        }).toList();
     }
 
     private String owner(String name) {

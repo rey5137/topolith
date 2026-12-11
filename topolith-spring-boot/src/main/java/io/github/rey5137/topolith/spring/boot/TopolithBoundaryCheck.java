@@ -1,10 +1,6 @@
 package io.github.rey5137.topolith.spring.boot;
 
 import java.io.IOException;
-import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -18,6 +14,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.spring.boot.internal.BaselineResources;
 import org.springframework.asm.AnnotationVisitor;
 import org.springframework.asm.ClassReader;
 import org.springframework.asm.ClassVisitor;
@@ -55,12 +52,14 @@ final class TopolithBoundaryCheck implements BeanFactoryPostProcessor, Environme
                 if (root == null) {
                     continue;
                 }
-                Set<String> roots = descriptorRoots(loader, id);
+                Set<String> roots = BaselineResources.descriptorRoots(loader, id);
                 if (roots.isEmpty()) {
                     throw new IllegalStateException("Internal module '" + id + "' has no descriptor root on the class "
                             + "path (META-INF/topolith/modules/" + id + ".properties); its classes cannot be scanned.");
                 }
-                Set<Violation> frozen = baseline(loader, id, roots);
+                var baseline = BaselineResources.find(loader, id, roots);
+                Set<Violation> frozen = baseline == null ? Set.of()
+                        : BoundaryBaseline.readContents(baseline.openStream(), baseline.toString()).violations();
                 String pattern = "classpath*:" + root.replace('.', '/') + "/**/*.class";
                 for (Resource resource : resolver.getResources(pattern)) {
                     if (!inRoot(resource.getURL().toString(), roots)) {
@@ -87,79 +86,14 @@ final class TopolithBoundaryCheck implements BeanFactoryPostProcessor, Environme
         }
         if (!violations.isEmpty()) {
             throw new TopolithException(List.of(new Diagnostic(TopolithCode.TL0012,
-                    "Cross-module access to non-API classes: " + violations + ".", "Use the target module's API, or freeze it with TopolithArchitecture.verifyFrozen and "
+                    "Cross-module access to non-API classes: " + violations + ".",
+                    "Use the target module's API, or freeze it with TopolithArchitecture.verifyFrozen and "
                             + "TopolithBaseline.generate.")));
         }
     }
 
-    /** The class-path roots (URL prefixes) that hold the module's descriptor (D-63). */
-    static Set<String> descriptorRoots(ClassLoader loader, String id) throws IOException {
-        Set<String> roots = new HashSet<>();
-        var found = loader.getResources(DescriptorDiscovery.MODULES + id + ".properties");
-        for (URL url : Collections.list(found)) {
-            roots.add(DescriptorDiscovery.root(url.toString(), DescriptorDiscovery.MODULES));
-        }
-        return roots;
-    }
-
     static boolean inRoot(String url, Set<String> roots) {
         return roots.stream().anyMatch(url::startsWith);
-    }
-
-    /**
-     * The module's baseline: the copy in its descriptor root, or in a directory root that holds no module descriptor
-     * (a resource directory); a copy anywhere else, or a second accepted copy, is TL0030 (D-63).
-     */
-    private static Set<Violation> baseline(ClassLoader loader, String id, Set<String> roots) throws IOException {
-        String name = BoundaryBaseline.resource(id);
-        URL accepted = null;
-        for (URL url : Collections.list(loader.getResources(name))) {
-            String root = DescriptorDiscovery.root(url.toString(), name);
-            if (!inRoot(url.toString(), roots) && !descriptorlessDirectory(root)) {
-                throw new TopolithException(List.of(new Diagnostic(TopolithCode.TL0030,
-                        "Baseline '" + name + "' at " + url + " is not in the descriptor root of module '" + id
-                                + "' (" + String.join(", ", roots) + ") or in a directory root without a module "
-                                + "descriptor.",
-                        "Remove the copy, or regenerate it in the module's own build with "
-                                + "TopolithBaseline.generate(...).")));
-            }
-            if (accepted != null) {
-                throw new TopolithException(List.of(new Diagnostic(TopolithCode.TL0030,
-                        "Baseline '" + name + "' of module '" + id + "' exists twice: " + accepted
-                                + " and " + url + ".",
-                        "Keep one copy; startup never merges baselines.")));
-            }
-            accepted = url;
-        }
-        Set<Violation> frozen = new HashSet<>();
-        if (accepted != null) {
-            try (var in = accepted.openStream()) {
-                frozen.addAll(BoundaryBaseline.parse(in));
-            } catch (IllegalArgumentException e) {
-                throw new TopolithException(List.of(new Diagnostic(TopolithCode.TL0030,
-                        "Malformed baseline '" + name + "' at " + accepted + ": " + e.getMessage(),
-                        "Regenerate it with TopolithBaseline.generate(...).")));
-            }
-        }
-        return frozen;
-    }
-
-    /** A {@code file:} directory root with no {@code META-INF/topolith/modules/*.properties}; never a JAR. */
-    private static boolean descriptorlessDirectory(String root) {
-        if (!root.startsWith("file:")) {
-            return false;
-        }
-        try {
-            Path modules = Path.of(new java.net.URI(root)).resolve(DescriptorDiscovery.MODULES);
-            if (!Files.isDirectory(modules)) {
-                return true;
-            }
-            try (var files = Files.list(modules)) {
-                return files.noneMatch(file -> file.getFileName().toString().endsWith(".properties"));
-            }
-        } catch (java.net.URISyntaxException | IOException e) {
-            throw new IllegalStateException("Cannot inspect class-path root " + root, e);
-        }
     }
 
     private static Set<String> references(ClassReader reader) {

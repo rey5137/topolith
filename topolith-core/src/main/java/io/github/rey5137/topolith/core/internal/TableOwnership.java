@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import io.github.rey5137.topolith.core.BoundaryBaseline;
 import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.TopolithCode;
@@ -98,17 +99,11 @@ public final class TableOwnership {
     @Incubating
     public record Identity(String dataSource, String catalog, String schema, String table) {
         public String resolvedName() {
-            return prefix(catalog) + prefix(schema) + component(table);
+            return prefix(catalog) + prefix(schema) + BoundaryBaseline.formatTableIdentifier(table);
         }
 
         private static String prefix(String name) {
-            return name.isEmpty() ? "" : component(name) + ".";
-        }
-
-        private static String component(String name) {
-            // Quote delimiters inside an identifier so the displayed name keeps the same component boundaries.
-            return name.indexOf('.') >= 0 || name.indexOf('"') >= 0
-                    ? '"' + name.replace("\"", "\"\"") + '"' : name;
+            return name.isEmpty() ? "" : BoundaryBaseline.formatTableIdentifier(name) + ".";
         }
     }
 }

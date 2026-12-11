@@ -17,6 +17,7 @@ import io.github.rey5137.topolith.core.internal.TableOwnership;
 import io.github.rey5137.topolith.core.internal.TableOwnership.Claim;
 import io.github.rey5137.topolith.core.internal.TableOwnership.Name;
 import io.github.rey5137.topolith.core.internal.TableOwnership.Naming;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.spring.test.StatementAttribution.Attribution;
 import net.sf.jsqlparser.JSQLParserException;
 import org.slf4j.Logger;
@@ -45,6 +46,8 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
     private ConfigurableApplicationContext context;
     private Mode mode;
     private boolean strict;
+    private boolean freeze;
+    private boolean prune;
     private StatementAttribution attribution;
     private final Map<String, Integer> preActivation = new TreeMap<>();
     private final Map<String, Integer> unparsed = new TreeMap<>();
@@ -57,6 +60,8 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
         context = (ConfigurableApplicationContext) applicationContext;
         mode = mode(context);
         strict = "fail".equals(context.getEnvironment().getProperty(PROPERTY + ".unparsed"));
+        freeze = mode == Mode.WARN && context.getEnvironment().getProperty(PROPERTY + ".freeze", Boolean.class, false);
+        prune = mode == Mode.WARN && context.getEnvironment().getProperty(PROPERTY + ".prune", Boolean.class, false);
         attribution = new StatementAttribution(context.getBeanFactory());
     }
 
@@ -105,7 +110,11 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
                 throw new IllegalStateException("Cannot resolve table names for DataSource '" + bean + "'", ex);
             }
         }
-        active = new Active(topology, new TableOwnership(topology, claims, naming));
+        boolean singleSource = sources.size() == 1;
+        var recorder = context.getBeanProvider(ModuleCallRecorder.class).getIfAvailable();
+        active = new Active(topology, new TableOwnership(topology, claims, naming),
+                new TableBaselines(context.getClassLoader(), topology.internal(), singleSource, freeze, prune),
+                recorder, singleSource);
     }
 
     void check(String source, Connection connection, List<String> statements) throws SQLException {
@@ -138,6 +147,12 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
                 var identity = naming.identify(source, table);
                 String owner = ready.ownership().owner(identity).orElse(null);
                 if (owner == null || owner.equals(attribution.module())) continue;
+                boolean frozen = ready.baselines().observe(attribution.module(), identity);
+                if (ready.recorder() != null) {
+                    ready.recorder().recordSql(context.getEnvironment(), new SqlHitEvidence.Key(attribution.module(),
+                            source, identity.resolvedName(), owner, attribution.frame(), ready.singleSource()));
+                }
+                if (frozen) continue;
                 var diagnostic = new Diagnostic(TopolithCode.TL0100, "Module '" + attribution.module()
                         + "' touched table '" + identity.resolvedName() + "' on DataSource '" + source
                         + "', owned by '" + owner + "', at " + attribution.frame() + ". SQL: " + sql,
@@ -163,6 +178,11 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
         logSummary("Unattributed SQL statements", unattributed);
         logSummary("Unresolved migration table names", unresolvedMigrations);
         logSummary("Unreadable migration runners", unreadableMigrations);
+        Active ready = active;
+        if (ready != null) {
+            List<String> stale = ready.baselines().stale();
+            if (!stale.isEmpty()) LOG.info("Stale table baseline pairs ({}): {}", stale.size(), stale);
+        }
     }
 
     private static void logSummary(String label, Map<String, Integer> counts) {
@@ -172,5 +192,6 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
         counts.clear();
     }
 
-    private record Active(Topology topology, TableOwnership ownership) { }
+    private record Active(Topology topology, TableOwnership ownership, TableBaselines baselines,
+                          ModuleCallRecorder recorder, boolean singleSource) { }
 }

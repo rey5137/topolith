@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.Diagnostic;
@@ -20,7 +21,15 @@ import io.github.rey5137.topolith.core.TopolithException;
 /** Shared descriptor identity checks for Topolith internals. Not public API and may change in any release. */
 @Incubating
 public final class Identity {
+    public static final int MAX_ID_LENGTH = 63;
+    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
+
     private Identity() {
+    }
+
+    /** Validates a module or API descriptor id (D-27). */
+    public static boolean validId(String value) {
+        return value.length() <= MAX_ID_LENGTH && ID.matcher(value).matches();
     }
 
     public static void validate(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis) {

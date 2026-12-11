@@ -14,16 +14,19 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 
-import org.springframework.core.env.Environment;
+import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
+import org.springframework.core.env.Environment;
 
-/** One launcher boundary; no disk state is created until a recording context opts in (D-233/234). */
+/** One launcher boundary for evidence and table baseline maintenance (D-233, D-234, D-292). */
 final class RecordingSession implements AutoCloseable {
     private static RecordingSession active;
     private final RecordingSession previous;
     private boolean closed;
     String generatedId;
     private final Map<Path, Run> runs = new LinkedHashMap<>();
+    private final TableBaselineRun tableBaselines = new TableBaselineRun();
 
     private RecordingSession() { previous = active; active = this; }
 
@@ -32,6 +35,10 @@ final class RecordingSession implements AutoCloseable {
     static synchronized RecordingSession current() {
         if (active == null) { throw ModuleCallRecorder.unavailable("Recording requires a launcher session"); }
         return active;
+    }
+
+    static synchronized TableBaselineRun currentTableBaselines() {
+        return active == null ? null : active.tableBaselines;
     }
 
     synchronized boolean hasRecordingState() { return !runs.isEmpty(); }
@@ -65,6 +72,10 @@ final class RecordingSession implements AutoCloseable {
         return run;
     }
 
+    synchronized void recordSql(Environment environment, SqlHitEvidence.Key hit) {
+        if (!closed) attach(environment, null).recordSql(hit);
+    }
+
     void publishUnrecorded(String className) {
         List<Run> attached;
         synchronized (this) { attached = List.copyOf(runs.values()); }
@@ -72,21 +83,30 @@ final class RecordingSession implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        if (closed) { return; }
-        closed = true;
+    public void close() {
+        List<Run> attached;
+        synchronized (this) {
+            if (closed) { return; }
+            closed = true;
+            attached = List.copyOf(runs.values());
+            runs.clear();
+        }
         RuntimeException failure = null;
         try {
-            for (Run run : List.copyOf(runs.values())) {
+            for (Run run : attached) {
                 try { run.finish(); }
                 catch (RuntimeException failed) {
                     if (failure == null) { failure = failed; }
                     else { failure.addSuppressed(failed); }
                 }
             }
+            try { tableBaselines.finish(); }
+            catch (RuntimeException failed) {
+                if (failure == null) { failure = failed; }
+                else { failure.addSuppressed(failed); }
+            }
         } finally {
-            runs.values().forEach(Run::release);
-            runs.clear();
+            attached.forEach(Run::release);
             synchronized (RecordingSession.class) { active = previous; }
         }
         if (failure != null) { throw failure; }
@@ -99,6 +119,7 @@ final class RecordingSession implements AutoCloseable {
         private final String participant = UUID.randomUUID().toString();
         private final Map<String, ModuleCallRecorder.Run> classes = new TreeMap<>();
         private final Map<ModuleCallRecorder, String> contexts = new LinkedHashMap<>();
+        private final Map<SqlHitEvidence.Key, Long> sqlHits = new LinkedHashMap<>();
         private String status = "open";
         private String scope = "launcher-session";
 
@@ -136,6 +157,11 @@ final class RecordingSession implements AutoCloseable {
 
         synchronized void context(ModuleCallRecorder recorder) {
             contexts.computeIfAbsent(recorder, ignored -> UUID.randomUUID().toString());
+        }
+
+        synchronized void recordSql(SqlHitEvidence.Key hit) {
+            if (!"open".equals(status)) throw ModuleCallRecorder.unavailable("SQL after recording completion");
+            sqlHits.merge(hit, 1L, Math::addExact);
         }
 
         synchronized ModuleCallRecorder.Run testClass(String className) {
@@ -238,7 +264,7 @@ final class RecordingSession implements AutoCloseable {
                             infrastructure("run-mismatch");
                         }
                     }
-                    if (classes.isEmpty()) { infrastructure("participant-incomplete"); }
+                    if (classes.isEmpty() && sqlHits.isEmpty()) { infrastructure("participant-incomplete"); }
                 } catch (IOException failed) { infrastructure("publication-failed"); }
                 if (!status.equals("failed")) { status = "complete"; }
                 publish();
@@ -295,6 +321,18 @@ final class RecordingSession implements AutoCloseable {
                 own.put("id", participant);
                 own.put("status", status);
                 own.put("files", files());
+                TopolithException publicationFailure = null;
+                if ("complete".equals(status) && !sqlHits.isEmpty()) {
+                    String sqlFile = "sql/" + participant + ".jsonl";
+                    try {
+                        String rows = SqlHitEvidence.format(id, participant, sqlHits);
+                        RecordingFiles.atomic(directory.resolve(sqlFile), rows);
+                        own.put(SqlHitEvidence.FILES, List.of(sqlFile));
+                    } catch (IOException failure) {
+                        infrastructure("publication-failed");
+                        publicationFailure = ModuleCallRecorder.unavailable("Cannot publish SQL recording " + sqlFile);
+                    }
+                }
                 participants.add(own);
                 participants.sort(Comparator.comparing(value -> (String) value.get("id")));
                 TreeSet<String> allFiles = new TreeSet<>();
@@ -312,6 +350,19 @@ final class RecordingSession implements AutoCloseable {
                 if (aggregate.equals("failed")) { status = "failed"; }
                 List<Map<String, Object>> audits = new ArrayList<>((List<Map<String, Object>>)
                         old.getOrDefault("contexts", List.of()));
+                Map<String, Object> manifest = RecordingFiles.manifest(id, aggregate, scope,
+                        old.get("expected-classes"), new ArrayList<>(allFiles), participants, audits);
+                var sqlFiles = new TreeSet<String>();
+                participants.forEach(value -> sqlFiles.addAll((List<String>)
+                        value.getOrDefault(SqlHitEvidence.FILES, List.of())));
+                if (!sqlFiles.isEmpty()) manifest.put(SqlHitEvidence.FILES, List.copyOf(sqlFiles));
+                try {
+                    if ("complete".equals(aggregate)) SqlHitEvidence.read(directory, id, manifest);
+                } catch (TopolithException failure) {
+                    infrastructure("publication-failed");
+                    manifest.put("status", status);
+                    publicationFailure = failure;
+                }
                 audits.removeIf(value -> contexts.containsValue(value.get("id")));
                 contexts.forEach((recorder, contextId) -> {
                     Map<String, Object> value = new LinkedHashMap<>();
@@ -323,11 +374,10 @@ final class RecordingSession implements AutoCloseable {
                 });
                 audits.sort(Comparator.comparing(value -> (String) value.get("id")));
                 own.put("status", status);
-                Map<String, Object> manifest = io.github.rey5137.topolith.core.internal.RecordingFiles.manifest(
-                        id, aggregate, scope, old.get("expected-classes"), new ArrayList<>(allFiles),
-                        participants, audits);
                 ModuleCallEvidenceFile.atomic(file, RecordingJson.encode(manifest) + "\n");
+                if (publicationFailure != null) throw publicationFailure;
             } catch (IOException failure) {
+                infrastructure("publication-failed");
                 throw ModuleCallRecorder.unavailable("Cannot publish recording manifest " + directory);
             }
         }

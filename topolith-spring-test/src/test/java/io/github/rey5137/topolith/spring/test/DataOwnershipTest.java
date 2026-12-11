@@ -1,12 +1,22 @@
 package io.github.rey5137.topolith.spring.test;
 
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Proxy;
+import java.math.BigInteger;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
+import com.tngtech.archunit.ArchConfiguration;
 import com.zaxxer.hikari.HikariDataSource;
 import fixture.dataownership.orders.OrderMapping;
 import fixture.dataownership.orders.StartupUpdate;
@@ -14,17 +24,27 @@ import fixture.dataownership.orders.OrderQueries;
 import fixture.dataownership.payment.PaymentMigrations;
 import fixture.dataownership.payment.PaymentQueries;
 import fixture.dataownership.payment.api.PaymentQuery;
+import io.github.rey5137.topolith.core.BoundaryBaseline;
+import io.github.rey5137.topolith.core.BoundaryBaseline.TablePair;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
+import io.github.rey5137.topolith.core.internal.TableOwnership.Name;
+import io.github.rey5137.topolith.core.internal.TableOwnership.Naming;
 import io.github.rey5137.topolith.spring.boot.internal.ModuleMigrationDataSource;
+import io.micrometer.observation.ObservationRegistry;
 import liquibase.integration.spring.SpringLiquibase;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.launcher.core.LauncherFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer;
@@ -67,25 +87,457 @@ class DataOwnershipTest {
 
     private static void contract(String mode, boolean nativeQuery) throws Exception {
         try (var fixtures = FixtureLoader.create("ownership-contracts/")) {
-            new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
-                    .withClassLoader(fixtures).withUserConfiguration(WebHost.class)
-                    .withInitializer(DataOwnership::install)
-                    .withPropertyValues("server.port=0", "spring.flyway.enabled=false",
-                            "spring.liquibase.enabled=false",
-                            "topolith.modules.orders.mode=internal", "topolith.modules.payment.mode=" + mode,
-                            "spring.http.clients.connect-timeout=2s", "spring.http.clients.read-timeout=2s")
+            contractRunner(fixtures, mode).run(context -> {
+                assertThat(context).hasNotFailed();
+                var consumer = context.getBean(PaymentConsumer.class).query();
+                var provider = context.getBeansOfType(PaymentQueries.class).values().iterator().next();
+                assertThrows(RuntimeException.class, () -> {
+                    if (nativeQuery) consumer.nativeQuery();
+                    else consumer.jdbc();
+                });
+                assertViolation(provider.rejected(), "payment", "public.orders", "orders", "dataSource",
+                        PaymentQueries.SQL, "PaymentQueries." + (nativeQuery ? "nativeQuery" : "jdbc"));
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_arch_57_partial_run_reports_a_stale_pair_and_preserves_it(String mode, @TempDir Path root,
+            CapturedOutput output) throws Exception {
+        Path baseline = baseline(root, "payment", """
+                table payment -> public.orders
+                table payment -> public.unused
+                table-frozen
+                """);
+        String original = Files.readString(baseline);
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            contractRunner(loader, mode).run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(PaymentConsumer.class).query().jdbc()).isZero();
+                summary(context.getBean(DataOwnership.class));
+                assertThat(output).contains("Stale table baseline pairs (1): [table payment -> public.unused]");
+                assertThat(Files.readString(baseline)).isEqualTo(original);
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_arch_51_a_different_pair_does_not_pass(String mode, @TempDir Path root) throws Exception {
+        baseline(root, "payment", """
+                table payment -> public.unused
+                table payment -> dataSource:public.orders
+                table-frozen
+                """);
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            contractRunner(loader, mode).run(context -> {
+                assertThat(context).hasNotFailed();
+                var provider = context.getBeansOfType(PaymentQueries.class).values().iterator().next();
+                assertThrows(RuntimeException.class, () -> context.getBean(PaymentConsumer.class).query().jdbc());
+                assertViolation(provider.rejected(), "payment", "public.orders", "orders", "dataSource",
+                        PaymentQueries.SQL, "PaymentQueries.jdbc");
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "second:", "dataSource:"})
+    void ac_arch_58_a_multi_source_hit_matches_only_its_own_qualified_pair(String qualifier, @TempDir Path root)
+            throws Exception {
+        baseline(root, "payment", "table payment -> " + qualifier + "public.orders\ntable-frozen\n");
+        try (var fixtures = FixtureLoader.create("ownership-multi/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            runner().withUserConfiguration(Mappings.class, SeparatePayments.class).withClassLoader(loader)
                     .run(context -> {
                         assertThat(context).hasNotFailed();
-                        var consumer = context.getBean(PaymentConsumer.class).query();
-                        var provider = context.getBeansOfType(PaymentQueries.class).values().iterator().next();
-                        assertThrows(RuntimeException.class, () -> {
-                            if (nativeQuery) consumer.nativeQuery();
-                            else consumer.jdbc();
-                        });
-                        assertViolation(provider.rejected(), "payment", "public.orders", "orders", "dataSource",
-                                PaymentQueries.SQL, "PaymentQueries." + (nativeQuery ? "nativeQuery" : "jdbc"));
+                        var orders = context.getBean("dataSource", DataSource.class);
+                        if (qualifier.equals("dataSource:")) {
+                            assertThat(PaymentQueries.count(orders, "orders")).isZero();
+                        } else {
+                            assertViolation(assertThrows(TopolithException.class,
+                                            () -> PaymentQueries.count(orders, "orders")),
+                                    "payment", "public.orders", "orders", "dataSource",
+                                    "select count(*) from orders", "PaymentQueries.count");
+                        }
                     });
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_arch_51_ac_arch_58_ac_arch_60_freeze_unions_contexts_at_session_close(String mode, @TempDir Path root)
+            throws Exception {
+        String original = BoundaryBaseline.format(BoundaryBaseline.parse("a.A -> b.B\n"));
+        Path file = baseline(root, "payment", original);
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            var runner = contractRunner(loader, mode);
+            var warn = runner.withPropertyValues("topolith.test.data-ownership=warn");
+            try (var launcher = LauncherFactory.openSession()) {
+                warn.run(context -> assertThat(context.getBean(PaymentConsumer.class).query().jdbc()).isZero());
+                runner.withPropertyValues("topolith.test.data-ownership.freeze=true").run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThrows(RuntimeException.class, () -> context.getBean(PaymentConsumer.class).query().jdbc());
+                });
+            }
+            assertThat(Files.readString(file)).isEqualTo(original);
+            try (var launcher = LauncherFactory.openSession()) {
+                warn.run(context -> assertThat(context.getBean(PaymentConsumer.class).query().jdbc()).isZero());
+                warn.withPropertyValues("topolith.test.data-ownership.freeze=true").run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(PaymentQueries.count(context.getBean(DataSource.class), "orders")).isZero();
+                });
+                assertThat(Files.readString(file)).isEqualTo(original);
+            }
+            assertThat(Files.readString(file)).isEqualTo(original + "table payment -> public.orders\ntable-frozen\n");
+            try (var launcher = LauncherFactory.openSession()) {
+                warn.withPropertyValues("topolith.test.data-ownership.freeze=true").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertAlreadyFrozen(context.getStartupFailure(), file);
+                });
+            }
+            assertThat(Files.readString(file)).isEqualTo(original + "table payment -> public.orders\ntable-frozen\n");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
+    void ac_arch_52_ac_arch_61_prune_unions_contexts_and_keeps_the_marker(String mode, @TempDir Path root)
+            throws Exception {
+        String classes = BoundaryBaseline.format(BoundaryBaseline.parse("a.A -> b.B\n"));
+        String markerOnly = classes + "table-frozen\n";
+        String exercisedOnly = classes + "table payment -> public.orders\ntable-frozen\n";
+        String original = exercisedOnly.replace("table-frozen", "table payment -> public.unused\ntable-frozen");
+        Path file = baseline(root, "payment", original);
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            var runner = contractRunner(loader, mode);
+            var warn = runner.withPropertyValues("topolith.test.data-ownership=warn");
+            var prune = warn.withPropertyValues("topolith.test.data-ownership.prune=true");
+            try (var launcher = LauncherFactory.openSession()) {
+                prune.run(context -> assertThat(context).hasNotFailed());
+                runner.run(context -> assertThat(context.getBean(PaymentConsumer.class).query().jdbc()).isZero());
+                assertThat(Files.readString(file)).isEqualTo(original);
+            }
+            assertThat(Files.readString(file)).isEqualTo(exercisedOnly);
+            try (var launcher = LauncherFactory.openSession()) {
+                runner.withPropertyValues("topolith.test.data-ownership.prune=true")
+                        .run(context -> assertThat(context).hasNotFailed());
+            }
+            assertThat(Files.readString(file)).isEqualTo(exercisedOnly);
+            try (var launcher = LauncherFactory.openSession()) {
+                prune.run(context -> assertThat(context).hasNotFailed());
+            }
+            assertThat(Files.readString(file)).isEqualTo(markerOnly);
+            try (var launcher = LauncherFactory.openSession()) {
+                runner.run(context -> {
+                    var provider = context.getBeansOfType(PaymentQueries.class).values().iterator().next();
+                    assertThrows(RuntimeException.class, () -> context.getBean(PaymentConsumer.class).query().jdbc());
+                    assertViolation(provider.rejected(), "payment", "public.orders", "orders", "dataSource",
+                            PaymentQueries.SQL, "PaymentQueries.jdbc");
+                });
+                warn.run(context -> assertThat(context.getBean(PaymentConsumer.class).query().jdbc()).isZero());
+                warn.withPropertyValues("topolith.test.data-ownership.freeze=true").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertAlreadyFrozen(context.getStartupFailure(), file);
+                });
+            }
+            assertThat(Files.readString(file)).isEqualTo(markerOnly);
+        }
+    }
+
+    @Test
+    void ac_arch_58_freeze_writes_resolved_bean_schema_catalog_and_quoted_table(@TempDir Path root) throws Exception {
+        Path file = baseline(root, "payment", "");
+        try (var fixtures = FixtureLoader.create("ownership-multi/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            try (var launcher = LauncherFactory.openSession()) {
+                runner().withUserConfiguration(Mappings.class, SeparatePayments.class).withClassLoader(loader)
+                        .withPropertyValues("topolith.test.data-ownership=warn",
+                                "topolith.test.data-ownership.freeze=true")
+                        .run(context -> {
+                            var orders = context.getBean("dataSource", DataSource.class);
+                            assertThat(PaymentQueries.count(orders, "orders")).isZero();
+                            assertThat(PaymentQueries.count(orders, "public.orders")).isZero();
+                        });
+                var naming = new Naming("public", false, true);
+                var baselines = new TableBaselines(loader, Set.of("payment"), false, false, false);
+                baselines.observe("payment", naming.identify("ordersDataSource",
+                        new Name("inventory", null, "\"Order: Line\"")));
+            }
+            var contents = BoundaryBaseline.parseContents(Files.readString(file));
+            assertThat(contents.tables()).containsExactlyInAnyOrder(
+                    new TablePair("payment", "dataSource", "public.orders"),
+                    new TablePair("payment", "ordersDataSource", "inventory.public.\"Order: Line\""));
+            assertThat(contents.tableFrozen()).isTrue();
+        }
+    }
+
+    @Test
+    void ac_arch_51_creates_the_table_baseline_in_the_descriptor_root(@TempDir Path root) throws Exception {
+        Path descriptor = root.resolve("META-INF/topolith/modules/billing.properties");
+        Files.createDirectories(descriptor.getParent());
+        Files.writeString(descriptor, "");
+        Path file = root.resolve(BoundaryBaseline.resource("billing"));
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader());
+                var launcher = LauncherFactory.openSession()) {
+            var baselines = new TableBaselines(loader, Set.of("billing"), true, true, false);
+            baselines.observe("billing", new Naming("public", false, true)
+                    .identify("dataSource", new Name(null, null, "orders")));
+            assertThat(file).doesNotExist();
+        }
+        var contents = BoundaryBaseline.parseContents(Files.readString(file));
+        assertThat(contents.tables()).containsExactly(new TablePair("billing", null, "public.orders"));
+        assertThat(contents.tableFrozen()).isTrue();
+    }
+
+    @Test
+    void ac_arch_61_second_writer_detects_marker_published_since_loading(@TempDir Path root) throws Exception {
+        Path file = baseline(root, "payment", "a.A -> b.B\n");
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
+            var first = new TableBaselineRun();
+            var second = new TableBaselineRun();
+            var naming = new Naming("public", false, true);
+            new TableBaselines(loader, Set.of("payment"), true, true, false, () -> first)
+                    .observe("payment", naming.identify("dataSource", new Name(null, null, "orders")));
+            new TableBaselines(loader, Set.of("payment"), true, true, false, () -> second)
+                    .observe("payment", naming.identify("dataSource", new Name(null, null, "payments")));
+            first.finish();
+            String published = Files.readString(file);
+            assertAlreadyFrozen(assertThrows(TopolithException.class, second::finish), file);
+            assertThat(Files.readString(file)).isEqualTo(published);
+        }
+    }
+
+    @Test
+    void ac_arch_52_prune_permission_applies_only_to_resources_loaded_by_the_warn_context(@TempDir Path root)
+            throws Exception {
+        String original = "table payment -> public.orders\ntable-frozen\n";
+        Path warnFile = baseline(root.resolve("warn"), "payment", original);
+        Path failFile = baseline(root.resolve("fail"), "payment", original);
+        try (var warnLoader = new URLClassLoader(new URL[] {root.resolve("warn").toUri().toURL()});
+                var failLoader = new URLClassLoader(new URL[] {root.resolve("fail").toUri().toURL()})) {
+            var run = new TableBaselineRun();
+            new TableBaselines(warnLoader, Set.of("payment"), true, false, true, () -> run);
+            new TableBaselines(failLoader, Set.of("payment"), true, false, false, () -> run);
+            run.finish();
+        }
+
+        assertThat(BoundaryBaseline.parseContents(Files.readString(warnFile)).tables()).isEmpty();
+        assertThat(Files.readString(failFile)).isEqualTo(original);
+    }
+
+    @Test
+    void ac_arch_51_freeze_permission_does_not_extend_to_other_context_resources(@TempDir Path root)
+            throws Exception {
+        String original = "a.A -> b.B\n";
+        Path warnFile = baseline(root.resolve("warn"), "payment", original);
+        Path failFile = baseline(root.resolve("fail"), "payment", original);
+        try (var warnLoader = new URLClassLoader(new URL[] {root.resolve("warn").toUri().toURL()});
+                var failLoader = new URLClassLoader(new URL[] {root.resolve("fail").toUri().toURL()})) {
+            var run = new TableBaselineRun();
+            var table = new Naming("public", false, true).identify("dataSource", new Name(null, null, "orders"));
+            new TableBaselines(warnLoader, Set.of("payment"), true, true, false, () -> run).observe("payment", table);
+            new TableBaselines(failLoader, Set.of("payment"), true, false, false, () -> run).observe("payment", table);
+            run.finish();
+        }
+
+        assertThat(BoundaryBaseline.parseContents(Files.readString(warnFile)).tableFrozen()).isTrue();
+        assertThat(Files.readString(failFile)).isEqualTo(original);
+    }
+
+    @Test
+    void ac_arch_60_class_reference_writer_waits_for_the_table_writer(@TempDir Path root) throws Exception {
+        Path file = baseline(root, "payment", "a.A -> b.B\n");
+        var module = ModuleDescriptor.builder("payment").packageName("sample.payment")
+                .apiPackages(List.of("sample.payment.api")).apiVersion("1.0.0").build();
+        var pair = new TablePair("payment", null, "public.orders");
+        var run = new TableBaselineRun();
+        run.collect(new TableBaselineRun.Resource(file.toString(), file,
+                BoundaryBaseline.parseContents(Files.readString(file))), true, false, pair);
+        var generate = new FutureTask<>(() -> ArchConfiguration.withThreadLocalScope(config -> {
+            config.setProperty("freeze.store.default.path", root.resolve("store").toString());
+            config.setProperty("freeze.store.default.allowStoreCreation", "true");
+            return TopolithBaseline.generate(List.of(module), List.of(), root, "payment");
+        }));
+        Thread writer = Thread.ofPlatform().daemon().unstarted(generate);
+        var threads = ManagementFactory.getThreadMXBean();
+        synchronized (TableBaselineRun.class) {
+            writer.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            var waiting = threads.getThreadInfo(writer.threadId());
+            while (writer.isAlive() && System.nanoTime() < deadline && (waiting == null
+                    || waiting.getLockOwnerId() != Thread.currentThread().threadId()
+                    || waiting.getThreadState() != Thread.State.BLOCKED)) {
+                writer.join(10);
+                waiting = threads.getThreadInfo(writer.threadId());
+            }
+            assertThat(waiting).as("class-reference generator waiting for the table writer").isNotNull();
+            assertThat(waiting.getLockOwnerId()).isEqualTo(Thread.currentThread().threadId());
+            assertThat(waiting.getThreadState()).isEqualTo(Thread.State.BLOCKED);
+            run.finish();
+        }
+
+        assertThat(generate.get(10, TimeUnit.SECONDS)).containsExactly(file);
+        var contents = BoundaryBaseline.parseContents(Files.readString(file));
+        assertThat(contents.tables()).containsExactly(pair);
+        assertThat(contents.tableFrozen()).isTrue();
+        assertThat(contents.violations()).isEmpty();
+    }
+
+    @Test
+    void d_292_freeze_and_prune_without_launcher_log_and_write_nothing(@TempDir Path root, CapturedOutput output)
+            throws Exception {
+        String original = "table payment -> public.orders\n";
+        Path file = baseline(root, "payment", original);
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
+            var baselines = new TableBaselines(loader, Set.of("payment"), true, true, true, () -> null);
+            baselines.observe("payment", new Naming("public", false, true)
+                    .identify("dataSource", new Name(null, null, "payments")));
+        }
+        assertThat(output).contains("require a JUnit Platform launcher session. No changes written.");
+        assertThat(Files.readString(file)).isEqualTo(original);
+    }
+
+    @Test
+    void ac_arch_48_none_module_baseline_is_not_loaded_or_written(@TempDir Path root) throws Exception {
+        String original = "table payment -> malformed\n";
+        Path file = baseline(root, "payment", original);
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader());
+                var launcher = LauncherFactory.openSession()) {
+            runner().withClassLoader(loader).withPropertyValues("payment.mode=none",
+                    "topolith.test.data-ownership=warn",
+                    "topolith.test.data-ownership.freeze=true", "topolith.test.data-ownership.prune=true")
+                    .run(context -> assertThat(context).hasNotFailed());
+        }
+        assertThat(Files.readString(file)).isEqualTo(original);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"internal,true", "loopback,true", "internal,false", "loopback,false"})
+    void ac_rep_36_records_provider_sql_without_a_test_class(String mode, boolean frozen, @TempDir Path root)
+            throws Exception {
+        if (frozen) baseline(root, "payment", "table payment -> public.orders\ntable-frozen\n");
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures);
+                var launcher = LauncherFactory.openSession()) {
+            contractRunner(loader, mode).withInitializer(ModuleCallRecorder::install)
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create)
+                    .withPropertyValues(recordingProperties(root))
+                    .withPropertyValues("topolith.test.data-ownership=" + (frozen ? "fail" : "warn")).run(context -> {
+                        assertThat(context).hasNotFailed();
+                        PaymentQuery query = context.getBean(PaymentConsumer.class).query();
+                        assertThat(query.jdbc()).isZero();
+                        assertThat(query.jdbc()).isZero();
+                    });
+        }
+
+        Path run = root.resolve("calls/runs/sql");
+        var manifest = (Map<?, ?>) RecordingFiles.parse(Files.readString(run.resolve("manifest.json")));
+        assertThat(manifest.get("status")).isEqualTo("complete");
+        assertThat(manifest.get("files")).isEqualTo(List.of());
+        assertThat(manifest.get("contexts")).isEqualTo(List.of());
+        assertThat(SqlHitEvidence.read(run, "sql", manifest).entrySet()).singleElement().satisfies(hit -> {
+            var key = hit.getKey();
+            assertThat(key.module()).isEqualTo("payment");
+            assertThat(key.owner()).isEqualTo("orders");
+            assertThat(key.dataSource()).isEqualTo("dataSource");
+            assertThat(key.table()).isEqualTo("public.orders");
+            assertThat(key.callSite()).contains("PaymentQueries.jdbc");
+            assertThat(key.singleDataSource()).isTrue();
+            assertThat(hit.getValue()).isEqualTo(BigInteger.TWO);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void ac_rep_36_sql_after_launcher_close_still_checks_ownership(boolean frozen, @TempDir Path root)
+            throws Exception {
+        if (frozen) baseline(root, "payment", "table payment -> public.orders\ntable-frozen\n");
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures);
+                var launcher = LauncherFactory.openSession()) {
+            contractRunner(loader, "internal").withInitializer(ModuleCallRecorder::install)
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create)
+                    .withPropertyValues(recordingProperties(root)).run(context -> {
+                        assertThat(context).hasNotFailed();
+                        PaymentQuery query = context.getBean(PaymentConsumer.class).query();
+                        assertSqlOwnership(query, frozen);
+                        launcher.close();
+                        Path run = root.resolve("calls/runs/sql");
+                        String manifest = Files.readString(run.resolve("manifest.json"));
+                        try (var next = LauncherFactory.openSession()) {
+                            var late = new FutureTask<>(() -> {
+                                assertSqlOwnership(query, frozen);
+                                return null;
+                            });
+                            Thread.ofVirtual().start(late);
+                            late.get(5, TimeUnit.SECONDS);
+                        }
+                        assertThat(Files.readString(run.resolve("manifest.json"))).isEqualTo(manifest);
+                    });
+        }
+    }
+
+    private static void assertSqlOwnership(PaymentQuery query, boolean frozen) {
+        if (frozen) {
+            assertThat(query.jdbc()).isZero();
+        } else {
+            var failure = assertThrows(TopolithException.class, query::jdbc);
+            assertThat(failure.code()).isEqualTo(TopolithCode.TL0100);
+        }
+    }
+
+    @Test
+    void inv_2_none_module_leaves_no_sql_sidecar(@TempDir Path root) throws Exception {
+        try (var fixtures = FixtureLoader.create("ownership-migrations/");
+                var launcher = LauncherFactory.openSession()) {
+            runner().withClassLoader(fixtures).withUserConfiguration(Mappings.class)
+                    .withInitializer(ModuleCallRecorder::install)
+                    .withBean(ObservationRegistry.class, ObservationRegistry::create)
+                    .withPropertyValues(recordingProperties(root)).withPropertyValues("payment.mode=none")
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(PaymentQueries.count(context.getBean(DataSource.class), "orders")).isZero();
+                        var session = RecordingSession.current();
+                        session.attach(context.getEnvironment(), null);
+                        session.publishUnrecorded("Fixture");
+                    });
+        }
+        Path run = root.resolve("calls/runs/sql");
+        var manifest = (Map<?, ?>) RecordingFiles.parse(Files.readString(run.resolve("manifest.json")));
+        assertThat(manifest.get("status")).isEqualTo("complete");
+        assertThat(manifest.get("sql-files")).isNull();
+        assertThat(run.resolve("sql")).doesNotExist();
+    }
+
+    private static String[] recordingProperties(Path root) {
+        return new String[] {"topolith.test.record-calls=true", "topolith.test.record-calls.run-id=sql",
+                "topolith.test.record-calls.directory=" + root.resolve("calls")};
+    }
+
+    private static void assertAlreadyFrozen(Throwable failure, Path file) {
+        assertThat(failure).isInstanceOf(TopolithException.class).hasMessageContaining(file.getFileName().toString())
+                .hasMessageContaining("table-frozen");
+        assertThat(((TopolithException) failure).code()).isEqualTo(TopolithCode.TL0030);
+    }
+
+    private static WebApplicationContextRunner contractRunner(ClassLoader loader, String mode) {
+        return new WebApplicationContextRunner(AnnotationConfigServletWebServerApplicationContext::new)
+                .withClassLoader(loader).withUserConfiguration(WebHost.class)
+                .withInitializer(DataOwnership::install)
+                .withPropertyValues("server.port=0", "spring.flyway.enabled=false", "spring.liquibase.enabled=false",
+                        "topolith.modules.orders.mode=internal", "topolith.modules.payment.mode=" + mode,
+                        "spring.http.clients.connect-timeout=2s", "spring.http.clients.read-timeout=2s");
+    }
+
+    private static Path baseline(Path root, String module, String text) throws Exception {
+        Path file = root.resolve(BoundaryBaseline.resource(module));
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, text);
     }
 
     @Test

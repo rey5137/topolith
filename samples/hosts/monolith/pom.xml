@@ -46,6 +46,23 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>io.github.rey5137.samples.inventory</groupId>
+            <artifactId>inventory-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rey5137.samples.inventory</groupId>
+            <artifactId>inventory-module</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rey5137.samples.inventory</groupId>
+            <artifactId>inventory-module</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

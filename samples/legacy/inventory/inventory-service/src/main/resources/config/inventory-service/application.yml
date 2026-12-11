@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:inventory
+    username: sa
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+inventory:
+  datasource:
+    url: ${spring.datasource.url}
+    username: ${spring.datasource.username}
+    password: ${spring.datasource.password:}
+server:
+  port: 8095
+topolith:
+  standalone: inventory
+  modules:
+    inventory:
+      expose:
+        enabled: true

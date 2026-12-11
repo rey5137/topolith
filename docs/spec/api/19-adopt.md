@@ -82,6 +82,11 @@ is `DONE`; a step that has nothing to inspect is `NOT_APPLICABLE`, as the table'
 | 6 Path prefix | Every handler mapping, with its path today and after adoption (`/<id>` plus the relative path); a class-level mapping that already starts with `/<id>` (it would become `/<id>/<id>`); a mapping on a controller that implements no contract. | the application has no handler mapping | `class`, `member`, `path`, `adopted-path` |
 | 7 Boot version | The Spring Boot major differs from `topolith-bom`'s, or a managed dependency resolves to a version the BOM overrides. Each is listed. | the reactor has no Boot parent and imports no Boot BOM | `boot`, `bom-boot`, `artifact`, `resolved`, `managed` |
 
+**Step 4 bean names.** When a persistence bean finding names `dataSource`, `entityManagerFactory`,
+`transactionManager`, `flyway`, `liquibase`, `jdbcTemplate`, `namedParameterJdbcTemplate` or `jdbcClient`,
+the fix advises setting `defaultCandidate = false`, renaming the bean to the module id followed by the capitalised
+name, and injecting it by that qualifier (D-296). The evidence retains the current bean name.
+
 **Step 5 location placeholders.** A value of `spring.flyway.locations` or `spring.liquibase.change-log` containing
 a placeholder is unresolved as a whole, even with a placeholder default or a comma-separated literal location.
 Step 5 is `TODO` even when there are no scripts. A `migration-location` finding names the tool, property and
@@ -126,6 +131,9 @@ unresolved location or ambiguous schema prevents history SQL generation (D-280).
 - AC-ADOPT-09 (M17.2): Step 4 reports each unmarked persistence bean and each entity or repository outside the
   module's packages as `TODO`, is `DONE` when every bean has `defaultCandidate = false` and every entity is inside,
   and `NOT_APPLICABLE` when the library has no persistence type.
+- AC-ADOPT-25 (M19.1): A step 4 persistence bean finding preserves the current bean name in its evidence. When the
+  name matches a Boot auto-configuration name listed above, the fix advises renaming the bean to the module id
+  followed by the capitalised name and using that qualifier. Other names receive no rename advice.
 - AC-ADOPT-10 (M17.2): Step 5 names the Flyway or Liquibase history for scripts at the default path, is `DONE` once
   they sit under `db/modules/<id>`, and is `NOT_APPLICABLE` with no migrations and no unresolved locations.
   An unresolved location leaves step 5 `TODO` and is named in a finding (D-280).
@@ -206,3 +214,17 @@ the host's own startup and `topolith:generate` already do (RFC 0006 A-4).
   dependency JAR is skipped even when the selected runner has classes and sources in the same package.
   An unresolved migration location skips the move and leaves descriptor apply eligible, including when
   `fail-on=todo` subsequently reports TL0099 (D-280).
+
+### R-ADOPT-04 — Pilot
+
+The pilot uses the standalone Boot service in `samples/legacy/inventory-service` to check the adoption report in CI.
+Its adopted copy runs standalone and in the monolith and upgrades the database built by the legacy service (RFC 0006
+P-1, D-264, D-295).
+
+- AC-ADOPT-22 (M19.1): Running `topolith:adopt -Dtopolith.module=inventory` on `samples/legacy/inventory-service`
+  with the default fail-on setting writes JSON and Markdown reports equal to the committed expected files after
+  any normalization specified by D-295. CI fails if either report is missing or differs.
+- AC-ADOPT-23 (M19.2): The adopted `samples/legacy/inventory` passes the same contract tests standalone and in the
+  monolith.
+- AC-ADOPT-24 (M19.2): The adopted inventory's history SQL, applied to a database built by `inventory-service`,
+  brings it up to date and Flyway runs no migration twice.

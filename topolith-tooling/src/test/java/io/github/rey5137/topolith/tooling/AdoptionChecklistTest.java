@@ -228,6 +228,18 @@ class AdoptionChecklistTest {
         assertNoFindings(fixture("empty").analyze(), 4, Status.NOT_APPLICABLE);
     }
 
+    @Test
+    void ac_adopt_25_recommends_renaming_only_the_clashing_persistence_bean() throws IOException {
+        var findings = step(fixture("legacy").analyze(), 4, Status.TODO).findings();
+        var clashing = findings.stream().filter(finding -> "transactionManager".equals(finding.evidence().get("bean")))
+                .findFirst().orElseThrow();
+        assertEquals("Set @Bean(defaultCandidate = false), rename the bean to 'paymentTransactionManager', "
+                + "and inject it by that qualifier.", clashing.fix());
+        var distinct = findings.stream().filter(finding -> "legacyDataSource".equals(finding.evidence().get("bean")))
+                .findFirst().orElseThrow();
+        assertEquals("Set @Bean(defaultCandidate = false) and inject the bean by qualifier.", distinct.fix());
+    }
+
     private Fixture fixture(String name) throws IOException {
         Path source = Path.of("src/test/resources/adopt-" + name);
         Path assembly = temp.resolve(name);

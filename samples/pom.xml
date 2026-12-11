@@ -21,6 +21,7 @@
         <module>payment</module>
         <module>payment-tests</module>
         <module>hosts</module>
+        <module>legacy</module>
     </modules>
     <dependencyManagement>
         <dependencies>

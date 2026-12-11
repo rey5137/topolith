@@ -1053,6 +1053,23 @@ baseline. Keep the `table-frozen` marker when correcting the line by hand.
 
 Source: owner, 2026-12-11. R-ARCH-03, R-REP-03, AC-ARCH-53, AC-ARCH-58. Amends D-288, D-293 and AC-REP-38.
 
+### D-295 — Pilot acceptance criteria and expected reports
+
+R-ADOPT-04 owns the pilot criteria AC-ADOPT-22 through AC-ADOPT-24. In both reports, normalize only the input counts
+`classes` and `resources` to `${count}` because they include dependency JARs. The committed fixtures carry the same
+placeholders. Compare everything else byte for byte, including `module-id`, `api-package`, `migrations` and `unreadable`.
+
+Source: owner, M19.1. R-ADOPT-04, AC-ADOPT-22 through AC-ADOPT-24. Extends D-264.
+
+### D-296 — Adoption advice for Boot persistence bean names
+
+When a step 4 persistence bean finding uses a name registered by Boot auto-configuration (R-ADOPT-02), setting
+`defaultCandidate = false` still leaves a bean name collision in a host. Advise renaming the bean to the module id
+followed by the capitalised name, for example `inventoryDataSource`, and injecting it by that qualifier. Keep the
+current bean name in the evidence. A finding for another name retains the existing fix.
+
+Source: owner, M19.1 review. R-ADOPT-02, AC-ADOPT-25.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -290,6 +290,11 @@
                                 <excludeArtifact>sample-hybrid</excludeArtifact>
                                 <excludeArtifact>sample-payment-host</excludeArtifact>
                                 <excludeArtifact>sample-gateway</excludeArtifact>
+                                <excludeArtifact>topolith-legacy-samples</excludeArtifact>
+                                <excludeArtifact>inventory-service</excludeArtifact>
+                                <excludeArtifact>topolith-sample-inventory</excludeArtifact>
+                                <excludeArtifact>inventory-api</excludeArtifact>
+                                <excludeArtifact>inventory-module</excludeArtifact>
                             </excludeArtifacts>
                         </configuration>
                     </plugin>

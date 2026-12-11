@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -101,6 +102,44 @@ class RecordedReportTest {
         assertEquals(2, findings.size());
         assertSqlFinding(findings, quoted.dataSource(), ExtractionReport.Severity.COST, "2");
         assertSqlFinding(findings, "main", ExtractionReport.Severity.COST, "3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"classes/foreign", "classes-foreign"})
+    void ac_rep_38_rejects_table_pairs_from_another_modules_descriptor_root(String foreignRoot) throws Exception {
+        Path classes = directory.resolve("classes");
+        Path foreign = directory.resolve(foreignRoot);
+        writeModuleDescriptor(classes, "alpha");
+        Path foreignDescriptor = writeModuleDescriptor(foreign, "beta");
+        var hit = new Key("alpha", "main", "public.orders", "beta", "Caller.run", true);
+        writeSqlRun("launcher-session", null, Map.of(hit, 1L));
+
+        var classPath = List.of(classes, foreign);
+        String resource = BoundaryBaseline.resource("alpha");
+        Path baseline = foreign.resolve(resource);
+        assertSqlFinding(sqlFindings(directory, classPath, "beta", Set.of()), "main",
+                ExtractionReport.Severity.BLOCKER, "1", hit.callSite());
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "fixture.alpha.Caller -> fixture.beta.Hidden\ntable alpha -> public.orders\n");
+        var failure = assertThrows(TopolithException.class, () -> sqlFindings(directory, classPath, "beta", Set.of()));
+        assertEquals(TopolithCode.TL0030, failure.code());
+        assertTrue(failure.getMessage().contains(foreign + "!/" + resource), failure.getMessage());
+
+        Files.delete(foreignDescriptor);
+        assertSqlFinding(sqlFindings(directory, classPath, "beta", Set.of()), "main",
+                ExtractionReport.Severity.COST, "1", hit.callSite());
+    }
+
+    private static Path writeModuleDescriptor(Path root, String id) throws Exception {
+        Path descriptor = root.resolve("META-INF/topolith/modules/" + id + ".properties");
+        Files.createDirectories(descriptor.getParent());
+        return Files.writeString(descriptor, """
+                format-version=1
+                id=%s
+                package=fixture.%s
+                api-packages=fixture.%s.api
+                api-version=1
+                """.formatted(id, id, id));
     }
 
     @Test
@@ -237,19 +276,29 @@ class RecordedReportTest {
 
     private static List<ExtractionReport.Finding> sqlFindings(Path root, String module, Set<String> peers)
             throws Exception {
-        var model = ClassPathModel.read(List.of(root));
+        return sqlFindings(root, List.of(root), module, peers);
+    }
+
+    private static List<ExtractionReport.Finding> sqlFindings(Path root, List<Path> classPath, String module,
+            Set<String> peers) throws Exception {
+        var model = ClassPathModel.read(classPath);
         return RecordedEvidence.readRun(root, "run-1", module, 10, model, new CallSiteIndex(model), peers).findings();
     }
 
     private static void assertSqlFinding(List<ExtractionReport.Finding> findings, String bean,
             ExtractionReport.Severity severity, String count) {
+        assertSqlFinding(findings, bean, severity, count, "PaymentQuery.run");
+    }
+
+    private static void assertSqlFinding(List<ExtractionReport.Finding> findings, String bean,
+            ExtractionReport.Severity severity, String count, String callSite) {
         var finding = findings.stream().filter(row -> bean.equals(row.evidence().get("data-source")))
                 .findFirst().orElseThrow();
         assertEquals(ExtractionReport.Kind.SHARED_TABLE, finding.kind());
         assertEquals(severity, finding.severity());
         assertEquals(count, finding.evidence().get("count"));
         assertEquals("recorded", finding.evidence().get("source"));
-        assertEquals("PaymentQuery.run", finding.evidence().get("call-site"));
+        assertEquals(callSite, finding.evidence().get("call-site"));
     }
 
     @Test

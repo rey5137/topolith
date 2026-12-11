@@ -1,19 +1,29 @@
 package io.github.rey5137.topolith.spring.boot;
 
+import java.net.URI;
+import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import javax.tools.ToolProvider;
 
+import io.github.rey5137.topolith.core.BoundaryBaseline;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.spring.boot.fixture.host.Hosts.Host;
 import io.github.rey5137.topolith.spring.boot.internal.BaselineResources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -200,10 +210,12 @@ class TopolithBoundaryCheckTest {
 
     private static final String PAIR = "fixture.alpha.Caller -> fixture.beta.Hidden\n";
 
-    @Test
-    void ac_arch_15_a_baseline_in_a_directory_root_without_a_descriptor_waives_the_pair() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"resources", "classes/resources"})
+    void ac_arch_15_a_baseline_in_a_directory_root_without_a_descriptor_waives_the_pair(String resourceRoot)
+            throws Exception {
         Path classes = fixture("fixture.beta.Hidden", null, false);
-        Path resources = Files.createDirectories(root.resolve("resources"));
+        Path resources = Files.createDirectories(root.resolve(resourceRoot));
         Fixtures.resource(resources, "META-INF/topolith/baseline/alpha.txt", PAIR);
         run(new Path[] {classes, resources}, null);
     }
@@ -230,14 +242,15 @@ class TopolithBoundaryCheckTest {
                 resources.toUri().toURL().toString());
     }
 
-    @Test
-    void ac_arch_15_a_baseline_in_another_modules_descriptor_root_fails_tl0030() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"classes/foreign", "classes-foreign"})
+    void ac_arch_15_a_baseline_in_another_modules_descriptor_root_fails_tl0030(String foreignRoot) throws Exception {
         Path classes = fixture("fixture.beta.Hidden", null, false);
-        Path other = Files.createDirectories(root.resolve("other"));
+        Path other = Files.createDirectories(root.resolve(foreignRoot));
         Files.delete(classes.resolve("META-INF/topolith/modules/beta.properties"));
         Fixtures.module(other, "beta", "fixture.beta", List.of("fixture.beta.api"));
-        Fixtures.resource(other, "META-INF/topolith/baseline/alpha.txt", PAIR);
-        run(new Path[] {classes, other}, TopolithCode.TL0030, "alpha.txt", "descriptor root");
+        Fixtures.resource(other, BoundaryBaseline.resource("alpha"), PAIR + "table alpha -> public.orders\n");
+        run(new Path[] {classes, other}, TopolithCode.TL0030, other.toUri().toURL().toString(), "descriptor root");
     }
 
     @Test
@@ -274,18 +287,47 @@ class TopolithBoundaryCheckTest {
             assertTrue(BaselineResources.descriptorRoots(loader, "missing").isEmpty());
         }
     }
-    @Test
-    void ac_arch_36_nested_jar_roots_are_not_descriptorless_directories() throws Exception {
-        var directory = BaselineResources.class.getDeclaredMethod("descriptorlessDirectory", String.class);
-        directory.setAccessible(true);
-        for (String root : java.util.List.of("jar:nested:/app.jar/!BOOT-INF/lib/a.jar!/",
-                "jar:file:/app.jar!/BOOT-INF/lib/a.jar!/")) {
-            var roots = java.util.Set.of(root);
-            assertTrue(TopolithBoundaryCheck.inRoot(root + "META-INF/topolith/baseline/a.txt", roots));
-            assertFalse(TopolithBoundaryCheck.inRoot(root.replace("a.jar", "b.jar")
-                    + "META-INF/topolith/baseline/a.txt", roots));
-            assertFalse((boolean) directory.invoke(null, root));
-        }
+    @ParameterizedTest
+    @CsvSource({
+            "jar:nested:/app.jar/!BOOT-INF/lib/a.jar!/, jar:nested:/app.jar/!BOOT-INF/lib/b.jar!/",
+            "jar:file:/app.jar!/, jar:file:/app.jar!/BOOT-INF/lib/b.jar!/"
+    })
+    void ac_arch_36_jar_baselines_are_accepted_only_from_their_descriptor_root(String ownerRoot, String foreignRoot)
+            throws Exception {
+        String resource = BoundaryBaseline.resource("alpha");
+        URL descriptor = jarResource(ownerRoot + "META-INF/topolith/modules/alpha.properties");
+        URL ownerBaseline = jarResource(ownerRoot + resource);
+        URL foreignBaseline = jarResource(foreignRoot + resource);
+        var owner = jarResources(descriptor, ownerBaseline);
+        var foreign = jarResources(descriptor, foreignBaseline);
+        var roots = BaselineResources.descriptorRoots(owner, "alpha");
+        assertEquals(java.util.Set.of(ownerRoot), roots);
+        assertSame(ownerBaseline, BaselineResources.find(owner, "alpha", roots));
+        var failure = assertThrows(TopolithException.class, () -> BaselineResources.find(foreign, "alpha", roots));
+        assertEquals(TopolithCode.TL0030, failure.code());
+        assertTrue(failure.getMessage().contains(foreignBaseline.toExternalForm()), failure.getMessage());
+    }
+
+    private static ClassLoader jarResources(URL descriptor, URL baseline) {
+        return new ClassLoader() {
+            @Override
+            public Enumeration<URL> getResources(String name) {
+                return switch (name) {
+                    case "META-INF/topolith/modules/alpha.properties" -> Collections.enumeration(List.of(descriptor));
+                    case "META-INF/topolith/baseline/alpha.txt" -> Collections.enumeration(List.of(baseline));
+                    default -> Collections.emptyEnumeration();
+                };
+            }
+        };
+    }
+
+    private static URL jarResource(String source) throws Exception {
+        return URL.of(URI.create(source), new URLStreamHandler() {
+            @Override
+            protected URLConnection openConnection(URL url) {
+                throw new AssertionError("Ownership must be checked before reading " + url);
+            }
+        });
     }
 
     @Test

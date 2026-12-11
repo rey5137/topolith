@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -31,9 +32,11 @@ public final class BoundaryBaseline {
     private static final String BEAN_SPECIAL = "[.:\"\\s\\p{javaWhitespace}\\p{Cntrl}]|->";
     private static final Pattern QUOTE_BEAN = Pattern.compile(BEAN_SPECIAL, Pattern.UNICODE_CHARACTER_CLASS);
     private static final String BEAN = "(?:" + QUOTED + "|(?:(?!" + BEAN_SPECIAL + ").)++)";
+    private static final String TABLE = IDENTIFIER + "(?:\\." + IDENTIFIER + "){0,2}|"
+            + IDENTIFIER + "\\.\\." + IDENTIFIER;
     // Consume a complete table entry before splitting at line breaks, which a quoted bean name can contain.
     private static final Pattern LINE = Pattern.compile("\\G(?:\\h*table (?<module>\\S+) -> "
-            + "(?:(?<bean>" + BEAN + "):)?(?<table>" + IDENTIFIER + "(?:\\." + IDENTIFIER + "){0,2})\\h*"
+            + "(?<bean>" + BEAN + "):(?<table>" + TABLE + ")\\h*"
             + "|(?<other>.*?))(?:\\R|\\z)", Pattern.DOTALL | Pattern.UNICODE_CHARACTER_CLASS);
 
     private BoundaryBaseline() {
@@ -53,12 +56,15 @@ public final class BoundaryBaseline {
         }
     }
 
-    /** A frozen cross-owner pair. The DataSource is {@code null} for an unqualified pair. */
+    /** A frozen cross-owner pair for one DataSource bean and resolved table name. */
     @Incubating
     public record TablePair(String module, String dataSource, String table) {
+        public TablePair {
+            Objects.requireNonNull(dataSource);
+        }
+
         @Override
         public String toString() {
-            if (dataSource == null) return "table " + module + SEPARATOR + table;
             String bean = QUOTE_BEAN.matcher(dataSource).find()
                     ? '"' + dataSource.replace("\"", "\"\"") + '"' : dataSource;
             return "table " + module + SEPARATOR + bean + ":" + table;
@@ -124,7 +130,7 @@ public final class BoundaryBaseline {
                     throw malformedTableLine(lines.group().strip());
                 }
                 String bean = lines.group("bean");
-                if (bean != null && bean.startsWith("\"")) {
+                if (bean.startsWith("\"")) {
                     bean = bean.substring(1, bean.length() - 1).replace("\"\"", "\"");
                 }
                 tables.add(new TablePair(module, bean, lines.group("table")));
@@ -155,7 +161,8 @@ public final class BoundaryBaseline {
 
     private static IllegalArgumentException malformedTableLine(String line) {
         return new IllegalArgumentException("Malformed baseline line '" + line + "': expected "
-                + "'table <module> -> [<DataSource>:][<catalog>.][<schema>.]<table>' with a valid module id");
+                + "'table <module> -> <DataSource>:<table name>' with a valid module id "
+                + "and a table name of the form table, schema.table, catalog.schema.table or catalog..table");
     }
 
     /** Parses a baseline resource as UTF-8 and closes the stream. */

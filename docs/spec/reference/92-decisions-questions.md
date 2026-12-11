@@ -985,16 +985,16 @@ Amends D-262 and D-285.
 
 ### D-288 — DataSource-scoped table identity
 
-Identify a table by its `DataSource` bean name and resolved `schema.table`. Fold unquoted identifiers per
+Identify a table by its `DataSource` bean name and resolved catalog, schema and table. Fold unquoted identifiers per
 `DatabaseMetaData` and keep quoted identifiers literal. Include a catalog only when named in SQL or the mapping.
 Claims and hits on different beans are independent. The listener resolves the default schema for each hit and
-always records the bean name. Baseline writers use the resolved name, prefixed with `<bean>:` when the context
-has several `DataSource` beans, so the offline report can match baseline text.
+always records the bean name. D-294 specifies the required bean prefix and lossless resolved table name for
+baseline entries.
 
 Connection defaults can include a generated catalog name, and two beans can serve identically named tables.
 
 Source: owner, 2026-12-10. R-ARCH-03, R-ARCH-08, R-REP-03, R-TEST-07, AC-ARCH-49, AC-ARCH-54, AC-ARCH-58,
-AC-REP-38. Amends D-262, D-283 and D-286.
+AC-REP-38. Amends D-262, D-283 and D-286. Amended by D-294.
 
 ### D-289 — Data-ownership model placement
 
@@ -1035,10 +1035,23 @@ Source: owner, M18.3 continuation. R-ARCH-03, AC-ARCH-51, AC-ARCH-52, AC-ARCH-61
 
 Double-quote a DataSource bean name containing `:`, `.`, `"`, whitespace or `->`. Escape a quote inside the name
 with `""`. Leave ordinary bean names unquoted. For example, `table orders -> "read:replica":public.orders`.
-When the SQL specifies no schema and the connection supplies no default, use the bare table name, as in
-`table orders -> orders`. The writer, parser and offline report use the same identity.
+When neither catalog nor schema resolves, use the bare table name after the required bean prefix, as in
+`table orders -> ordersDb:orders`. For an explicit catalog with no resolved schema, see D-294.
 
-Source: owner, M18.3 review. R-ARCH-03, AC-ARCH-53, AC-REP-38. Amends D-288.
+Source: owner, M18.3 review. R-ARCH-03, AC-ARCH-53, AC-REP-38. Amends D-288. Amended by D-294.
+
+### D-294 — Exact identity for a frozen table pair
+
+Freeze always writes `table <module> -> <bean>:<resolved table name>` with bean quoting per D-293.
+A frozen pair names one DataSource bean and one resolved catalog, schema and table. With an explicit catalog
+and no resolved schema, write `catalog..table`. The other forms are `catalog.schema.table`, `schema.table`
+and `table`. Keep literal dots within quoted identifiers.
+
+The test listener and the offline matcher require the same bean and resolved table identity in every context.
+Spring and the offline reader reject a bean-less `table` line with TL0030 before applying any pair from that
+baseline. Keep the `table-frozen` marker when correcting the line by hand.
+
+Source: owner, 2026-12-11. R-ARCH-03, R-REP-03, AC-ARCH-53, AC-ARCH-58. Amends D-288, D-293 and AC-REP-38.
 
 ### D-225 — Unreadable inputs
 

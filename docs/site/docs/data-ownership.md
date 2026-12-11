@@ -34,19 +34,28 @@ migration tables with unresolved placeholders and runners whose configuration co
 A migration can claim an unquoted table such as `café`. If discovery cannot read the whole table name,
 it skips that claim and counts the unreadable name in the summary with its data source and migration.
 
-A table's identity combines the `DataSource` bean name and the resolved `schema.table`. The listener uses
+A table's identity combines the `DataSource` bean name and the resolved catalog, schema and table. The listener uses
 the connection's default schema for unqualified SQL and keeps an explicitly named catalog. Database
 metadata determines the case of unquoted identifiers. Quoted identifiers keep their spelling.
 
 ## Freeze and prune a baseline
 
-Use the module's writable classpath baseline at `META-INF/topolith/baseline/<id>.txt`. A context with one
-data source uses `table payment -> public.orders`. A context with several data sources uses
-`table payment -> ordersDataSource:public.orders`. Include the catalog before the schema when the
-resolved name includes one. When the SQL has no schema and the connection has no default schema, use
-a bare table name such as `table payment -> orders`. Double-quote a bean name containing `:`, `.`, `"`,
-whitespace or `->`, as in `table payment -> "read:replica":public.orders`. Escape a quote inside a
-bean name with `""`.
+Use the module's writable classpath baseline at `META-INF/topolith/baseline/<id>.txt`. Every pair includes
+the bean name, as in `table payment -> ordersDb:public.orders`. The same entry applies to `ordersDb` whether
+it is the only data source or one of several. The resolved components determine how to write the table name.
+
+| Resolved components | Baseline line |
+| --- | --- |
+| Schema and table | `table payment -> ordersDb:public.orders` |
+| Catalog, schema and table | `table payment -> ordersDb:cat.sch.orders` |
+| Catalog and table | `table payment -> ordersDb:archive..orders` |
+| Table only | `table payment -> ordersDb:orders` |
+
+Quote a table or schema identifier containing a literal dot, as in `ordersDb:public."Order.Item"` or
+`ordersDb:".schema".orders`. Double-quote a bean name containing `:`, `.`, `"`, whitespace or `->`,
+as in `table payment -> "read:replica":public.orders`. Escape a quote inside a quoted name with `""`.
+Spring and the offline report reject a baseline containing a bean-less table line with TL0030.
+Keep `table-frozen` when correcting the line by hand.
 
 1. Run the tests once in `warn` mode with `freeze=true`. For Maven, use
    `./mvnw test -DforkCount=1 -Dtopolith.test.data-ownership=warn -Dtopolith.test.data-ownership.freeze=true`

@@ -247,16 +247,17 @@ class TopolithBaselineTest {
         descriptors(out, "shop", "billing");
         Path file = out.resolve(BoundaryBaseline.resource("shop"));
         Files.createDirectories(file.getParent());
-        Files.writeString(file, "a.A => b.B\ntable shop -> public.orders\ntable-frozen\n");
+        Files.writeString(file, "a.A => b.B\ntable shop -> main:public.orders\ntable-frozen\n");
 
         assertEquals(List.of(file), TopolithBaseline.generate(declared(), List.of(), out));
         var contents = BoundaryBaseline.parseContents(Files.readString(file));
         assertEquals(Set.of(new BoundaryBaseline.Violation(ShopHack.class.getName(), BillingImpl.class.getName())),
                 contents.violations());
-        assertEquals(Set.of(new BoundaryBaseline.TablePair("shop", null, "public.orders")), contents.tables());
+        assertEquals(Set.of(new BoundaryBaseline.TablePair("shop", "main", "public.orders")), contents.tables());
         assertTrue(contents.tableFrozen());
 
-        for (String malformed : List.of("table shop -> public..orders", "table BAD! -> public.orders")) {
+        for (String malformed : List.of("table shop -> main:public...orders", "table shop -> public.orders",
+                "table BAD! -> main:public.orders")) {
             Files.writeString(file, "table-frozen\n" + malformed + "\n");
             var failure = assertThrows(TopolithException.class,
                     () -> TopolithBaseline.generate(declared(), List.of(), out));

@@ -195,14 +195,15 @@ cross-owner hits to the R-TEST-07 SQL hit sidecars. From the selected finalized 
 calling site with hits across the extraction boundary. Include the bean name and calling site and sum the hit
 counts across that run's sidecars.
 
-For each hit, compare the recorded, resolved table text with the attributed module's R-ARCH-03 baseline. Use
-`<schema>.<table>` for a hit from a one-`DataSource` context and `<bean>:<schema>.<table>` otherwise, keeping
-any explicit catalog before the schema and using R-ARCH-03's bean quoting and bare-table encoding (D-293).
+For each hit, compare the recorded `DataSource` bean name and resolved table name with the attributed module's
+R-ARCH-03 baseline entry. Use the same exact match for one or several beans, including the resolved catalog,
+schema and table components encoded by R-ARCH-03 (D-294).
 Reject baselines outside the descriptor root or an allowed resource directory, and reject duplicate copies
-with TL0030 (D-63). The hit supplies the bean name and context's line form for matching without a database. Only a matching `table` pair freezes the hit. A
-`table-frozen` marker alone supplies no pair. A finding is a `BLOCKER` if any hit in it is unfrozen and a
-`COST` if all are frozen. Under `fail-on=blocker`, an unfrozen hit fails the goal with TL0082. A frozen hit alone
-passes. Keep the static `SHARED_TABLE` findings and `report-version: 1`. A malformed sidecar fails with TL0083.
+with TL0030 (D-63). A bean-less `table` line also fails TL0030 before any pair from that baseline can apply.
+Only a matching `table` pair freezes the hit. A `table-frozen` marker alone supplies no pair. A finding is a
+`BLOCKER` if any hit in it is unfrozen and a `COST` if all are frozen. Under `fail-on=blocker`, an unfrozen hit
+fails the goal with TL0082. A frozen hit alone passes. Keep the static `SHARED_TABLE` findings and `report-version: 1`.
+A malformed sidecar fails with TL0083.
 A v2 run with no SQL hits remains valid and contributes no recorded `SHARED_TABLE` finding.
 
 **Coverage output (D-231, D-232, D-239).** Both outputs always carry an additive top-level `recording` object, including
@@ -362,11 +363,12 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
   Both codes can name `manifest.json` or `sql/<file>.jsonl` under `calls/runs/<id>/`. TL0084 can also name
   the `sql` directory when it is unavailable.
   The diagnostic text is identical when the same invalid or incomplete run is read from different recording roots.
-- AC-REP-38 (M18.3): Compare the baseline and recorded resolved names without Spring or a database. In a
-  one-`DataSource` context a schema-qualified pair freezes the hit even though the sidecar carries a bean name.
-  In a multi-`DataSource` context, a bean-qualified pair freezes only hits for that bean. Identical table names
-  on different beans yield separate findings and counts. An unfrozen hit contributes a blocker when its baseline
-  contains only `table-frozen`.
+- AC-REP-38 (M18.3): Compare the baseline and recorded bean and resolved table names without Spring or a
+  database. In single- and multi-`DataSource` contexts, a pair freezes only hits on its exact bean and table.
+  Identical table names on different beans yield separate findings and counts. `archive..orders` and
+  `archive.orders` match independently on the same bean. A bean-less baseline line fails TL0030 before any
+  pair from that file applies. An unfrozen hit contributes a blocker when its baseline contains only
+  `table-frozen` (D-294).
 
 ### R-REP-04 — Precision
 

@@ -113,7 +113,7 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
         boolean singleSource = sources.size() == 1;
         var recorder = context.getBeanProvider(ModuleCallRecorder.class).getIfAvailable();
         active = new Active(topology, new TableOwnership(topology, claims, naming),
-                new TableBaselines(context.getClassLoader(), topology.internal(), singleSource, freeze, prune),
+                new TableBaselines(context.getClassLoader(), topology.internal(), freeze, prune),
                 recorder, singleSource);
     }
 

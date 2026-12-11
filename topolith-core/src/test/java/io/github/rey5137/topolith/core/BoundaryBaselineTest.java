@@ -47,12 +47,12 @@ class BoundaryBaselineTest {
         assertEquals(marker, BoundaryBaseline.parseContents(BoundaryBaseline.format(marker)));
         String text = """
                 old.Type -> new.Type
-                table shop -> public.orders
+                table shop -> main:public.orders
                 table shop -> ordersDataSource:inventory.public."Order -> Item"
                 table-frozen
                 """;
         var baseline = BoundaryBaseline.parseContents(text);
-        assertEquals(Set.of(new TablePair("shop", null, "public.orders"),
+        assertEquals(Set.of(new TablePair("shop", "main", "public.orders"),
                 new TablePair("shop", "ordersDataSource", "inventory.public.\"Order -> Item\"")), baseline.tables());
         assertTrue(baseline.tableFrozen());
         assertEquals(Set.of(new Violation("old.Type", "new.Type")), BoundaryBaseline.parse(text));
@@ -61,14 +61,14 @@ class BoundaryBaselineTest {
 
     @Test
     void ac_arch_53_round_trips_quoted_data_sources_and_tables_without_a_schema() {
-        var unqualified = new TablePair("shop", null, "orders");
+        var schemaLess = new TablePair("shop", "main", "orders");
         for (String bean : List.of("read:replica", "read.replica", "read\"replica", "read replica",
                 "read->replica", "read\treplica", "read\nreplica")) {
             var qualified = new TablePair("shop", bean, "public.orders");
-            var contents = new BoundaryBaseline.Contents(Set.of(), Set.of(unqualified, qualified), true);
+            var contents = new BoundaryBaseline.Contents(Set.of(), Set.of(schemaLess, qualified), true);
             String text = BoundaryBaseline.format(contents);
             assertTrue(text.contains("table shop -> \"" + bean.replace("\"", "\"\"") + "\":public.orders\n"), text);
-            assertTrue(text.contains("table shop -> orders\n"), text);
+            assertTrue(text.contains("table shop -> main:orders\n"), text);
             assertEquals(contents, BoundaryBaseline.parseContents(text));
         }
     }
@@ -77,7 +77,7 @@ class BoundaryBaselineTest {
     void ac_arch_53_round_trips_resolved_names_with_nonbreaking_spaces() {
         var identity = new TableOwnership.Identity("main", "", "public", "Order\u00a0Line");
         var contents = new BoundaryBaseline.Contents(Set.of(),
-                Set.of(new TablePair("shop", null, identity.resolvedName())), true);
+                Set.of(new TablePair("shop", "main", identity.resolvedName())), true);
         String text = BoundaryBaseline.format(contents);
         assertEquals(contents, BoundaryBaseline.parseContents(text));
         assertTrue(text.contains("public.\"Order\u00a0Line\""), text);
@@ -86,7 +86,7 @@ class BoundaryBaselineTest {
     @Test
     void ac_arch_53_names_invalid_table_module_id_and_resource() {
         String source = BoundaryBaseline.resource("shop");
-        String line = "table BAD! -> public.orders";
+        String line = "table BAD! -> main:public.orders";
         var failure = assertThrows(TopolithException.class, () -> BoundaryBaseline.readContents(
                 new ByteArrayInputStream(("# comment\n" + line + "\n").getBytes(StandardCharsets.UTF_8)), source));
         assertEquals(TopolithCode.TL0030, failure.code());
@@ -97,8 +97,11 @@ class BoundaryBaselineTest {
     @Test
     void ac_arch_53_rejects_malformed_table_lines_with_source_and_line() {
         String source = BoundaryBaseline.resource("shop");
-        for (String line : List.of("table shop -> \"read:replica:public.orders", "table shop -> public..orders",
-                "table shop -> :public.orders", "table shop -> public.\"orders", "table shop -> public.a -> b.c")) {
+        for (String line : List.of("table shop -> \"read:replica:public.orders", "table shop -> main:public...orders",
+                "table shop -> :public.orders", "table shop -> main:public.\"orders",
+                "table shop -> main:public.a -> b.c", "table shop -> orders", "table shop -> public.orders",
+                "table shop -> catalog.public.orders", "table shop -> \"Order.Item\"",
+                "table shop -> \"Catalog\"..orders")) {
             var input = new ByteArrayInputStream(line.getBytes(StandardCharsets.UTF_8));
             var failure = assertThrows(TopolithException.class, () -> BoundaryBaseline.readContents(input, source));
             assertTrue(failure.getMessage().contains("TL0030"), failure.getMessage());

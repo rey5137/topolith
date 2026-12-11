@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   SQL when enabled, and TL0102 identifies competing module claims.
 - A one-time `warn` freeze captures table baseline pairs. Pruning can only shrink the baseline after it is
   frozen. Both writes use one JUnit Platform launcher session in a single test JVM (D-292).
+- Each frozen pair names an exact DataSource bean and table, as in `table payment -> ordersDb:public.orders`.
+  A catalog with no schema uses `table payment -> ordersDb:archive..orders`. Both readers reject bean-less
+  table pairs with TL0030 (D-294).
 - Recording runs now retain cross-owner SQL in manifest-listed sidecars. Extraction reports show recorded
   `SHARED_TABLE` findings as blockers for unfrozen hits and costs for findings with only frozen hits.
 

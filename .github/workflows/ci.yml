@@ -75,7 +75,7 @@ jobs:
           path: samples/hosts/monolith/target/topolith/report/
 
   legacy-adopt:
-    name: Legacy inventory adoption report
+    name: Legacy inventory adoption report and history SQL
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -98,6 +98,22 @@ jobs:
           python3 .github/scripts/check_adopt_report.py \
             samples/legacy/inventory-service/target/topolith/adopt \
             samples/legacy/inventory-service/src/test/adopt-expected inventory
+      - name: Compare generated inventory history SQL
+        run: |
+          version="$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          legacy=samples/legacy/inventory-service
+          mkdir -p "$scratch/$legacy"
+          cp pom.xml "$scratch/pom.xml"
+          cp samples/pom.xml "$scratch/samples/pom.xml"
+          cp samples/legacy/pom.xml "$scratch/samples/legacy/pom.xml"
+          cp -R "$legacy/pom.xml" "$legacy/src" "$scratch/$legacy/"
+          ./mvnw -B -f "$scratch/$legacy/pom.xml" compile \
+            "io.github.rey5137:topolith-maven-plugin:${version}:adopt" \
+            -Dtopolith.module=inventory -Dtopolith.adopt.apply=true
+          diff -u samples/legacy/inventory/inventory-history.sql \
+            "$scratch/$legacy/target/topolith/adopt/inventory-history.sql"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

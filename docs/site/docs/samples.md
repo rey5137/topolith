@@ -97,6 +97,8 @@ it recovers, while `charge` makes one attempt; with the circuit breaker on, `Pay
 - [`samples/legacy/inventory`](https://github.com/rey5137/topolith/tree/main/samples/legacy/inventory) splits the
   service into API, module and runner. The same contract tests run in its standalone runner and the monolith.
   The sample's history SQL upgrades a database created by the original service without running migrations twice.
+  CI regenerates it by running `topolith:adopt` in apply mode on a temporary copy of the original service and
+  compares it with the committed script.
 
 See the [legacy adoption checklist](guide/legacy-adoption.md) for the workflow the pilot exercises.
 

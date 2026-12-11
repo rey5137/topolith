@@ -24,7 +24,7 @@ topolith:
   the module's metadata. Spring Modulith is an optional add-on.
 - **Non-opinionated:** no base classes, no custom protocol, no broker. Business code needs no Topolith type.
 
-> **Status:** pre-1.0. 0.3.0 is on Maven Central as `io.github.rey5137:topolith-bom`; see
+> **Status:** pre-1.0. 0.3.1 is on Maven Central as `io.github.rey5137:topolith-bom`; see
 > [API stability](https://rey5137.github.io/topolith/stability/) for what may still change. The design is
 > [RFC 0001](rfc/0001-architecture.md); the spec is in [`docs/spec/`](docs/spec/SPEC.md) and the plan in
 > [`docs/plan/mvp-plan.md`](docs/plan/mvp-plan.md).

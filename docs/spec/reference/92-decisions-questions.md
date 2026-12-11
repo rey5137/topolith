@@ -1120,6 +1120,14 @@ against the installed BOM failed.
 Alternatives: document an explicit Modulith version for adopters (contradicts D-68's "import only the BOM").
 Source: owner, 2026-12-12. AC-BUILD-02, D-68, D-197.
 
+### D-302 — Tag and publish 0.3.1 to Maven Central
+
+0.3.1 carries only D-301's BOM fix. The changelog dates it 2026-12-12, the `[Unreleased]` comparison starts at
+`v0.3.1`, and the docs site's install snippets and released-version statements name 0.3.1 (AC-BUILD-36). The owner
+asked for the `v0.3.1` tag that publishes it.
+
+Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, D-301.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -1,7 +1,7 @@
 # Getting Started
 
 Topolith lets a Spring Boot business module run in-process (`internal`), remote (`external`) or not at all (`none`),
-chosen per host in configuration, without changing the module's code. Version 0.3.0 is on Maven Central under the group
+chosen per host in configuration, without changing the module's code. Version 0.3.1 is on Maven Central under the group
 `io.github.rey5137`.
 
 ## Prerequisites
@@ -34,7 +34,7 @@ versions:
 
 ```text
 <properties>
-    <topolith.version>0.3.0</topolith.version>
+    <topolith.version>0.3.1</topolith.version>
 </properties>
 ```
 

@@ -2,6 +2,8 @@
 
 ## Released: 0.3.0
 
+0.3.1 (2026-12-12) is a fix release: the BOM now manages Spring Modulith versions.
+
 - [Module configuration files](guide/configuration.md) supply defaults and profile variants with each module.
 - The [`topolith:adopt` goal](guide/legacy-adoption.md) reports the seven adoption steps, applies mechanical changes
   and generates migration history SQL for existing databases.

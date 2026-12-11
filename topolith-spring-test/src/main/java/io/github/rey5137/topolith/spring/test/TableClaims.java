@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.test;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.core.internal.MigrationTableNames;
@@ -24,8 +25,10 @@ final class TableClaims {
         });
     }
 
-    static List<Claim> fromSql(String bean, String module, String source, String text, String defaultSchema) {
-        return MigrationTableNames.createdInSql(text).stream()
+    static List<Claim> fromSql(String bean, String module, String source, String text, String defaultSchema,
+            BiConsumer<String, String> unresolved) {
+        return MigrationTableNames.createdInSql(text, () -> unresolved.accept(bean, source + ": unreadable table name"))
+                .stream()
                 .map(table -> create(bean, module, source, table.catalog(), table.schema(), table.name(),
                         defaultSchema))
                 .toList();

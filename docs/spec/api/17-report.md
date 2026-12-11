@@ -359,6 +359,9 @@ under `blocker` also report TL0082. Class and migration input behavior under `no
 - AC-REP-37 (M18.3): Accept a valid `sql-header`/`sql-hit` sidecar and aggregate the same SQL tuple from two
   participants. Reject a malformed listed sidecar, including a nonpositive count, with TL0083 under both
   `fail-on` settings. A well-formed sidecar from another run or outside the selected manifest fails TL0084.
+  Both codes can name `manifest.json` or `sql/<file>.jsonl` under `calls/runs/<id>/`. TL0084 can also name
+  the `sql` directory when it is unavailable.
+  The diagnostic text is identical when the same invalid or incomplete run is read from different recording roots.
 - AC-REP-38 (M18.3): Compare the baseline and recorded resolved names without Spring or a database. In a
   one-`DataSource` context a schema-qualified pair freezes the hit even though the sidecar carries a bean name.
   In a multi-`DataSource` context, a bean-qualified pair freezes only hits for that bean. Identical table names

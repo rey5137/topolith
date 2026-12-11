@@ -10,6 +10,7 @@ deployables:
     modules:
       user: {mode: internal, expose: true}
       payment: internal
+      inventory: {mode: internal, expose: true}
   hybrid:
     modules:
       user: {mode: internal, expose: true}

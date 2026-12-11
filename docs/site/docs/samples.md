@@ -13,7 +13,7 @@ flowchart TB
         P["payment: payment-api, payment-module, payment-service"]
     end
     subgraph hosts["Hosts"]
-        M["monolith<br/>user internal, payment internal"]
+        M["monolith<br/>user, payment and inventory internal"]
         Hy["hybrid<br/>user internal, payment external"]
         N["payment-host<br/>payment internal, user none"]
         G["gateway<br/>user loopback, payment internal"]
@@ -44,7 +44,7 @@ flowchart TB
 | Host | Modes | Purpose |
 |---|---|---|
 | `samples/hosts/gateway` | `user` loopback, `payment` internal | Two audience gateways with token pass-through. |
-| `samples/hosts/monolith` | `user` internal, `payment` internal | One process with both modules. |
+| `samples/hosts/monolith` | `user`, `payment` and `inventory` internal | One process with all three modules. |
 | `samples/hosts/hybrid` | `user` internal, `payment` external | `user` calls a separate `payment-service` over HTTP, by fixed URL or Consul. |
 | `samples/hosts/payment-host` | `payment` internal, `user` none | A deployable payment host; `user` leaves no beans, routes, tables or auto-configurations. |
 
@@ -89,6 +89,16 @@ the monolith and its native job exercise the same event in process. See [events]
 `PaymentApi.find` is `@Idempotent`. The monolith's resilience tests use it: with retry on and a seeded loopback fault
 it recovers, while `charge` makes one attempt; with the circuit breaker on, `PaymentDeclinedException` and
 `PaymentNotFoundException` keep their types over loopback and external HTTP and the circuit stays closed.
+
+## Legacy adoption pilot
+
+- [`samples/legacy/inventory-service`](https://github.com/rey5137/topolith/tree/main/samples/legacy/inventory-service)
+  is the original Boot service. CI checks its adoption reports against committed expectations.
+- [`samples/legacy/inventory`](https://github.com/rey5137/topolith/tree/main/samples/legacy/inventory) splits the
+  service into API, module and runner. The same contract tests run in its standalone runner and the monolith.
+  The sample's history SQL upgrades a database created by the original service without running migrations twice.
+
+See the [legacy adoption checklist](guide/legacy-adoption.md) for the workflow the pilot exercises.
 
 ## Running
 

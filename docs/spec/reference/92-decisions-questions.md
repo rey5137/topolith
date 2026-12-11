@@ -1081,6 +1081,14 @@ The library and runner JARs do not contain the upgrade script.
 
 Source: M19.2. R-ADOPT-04, AC-ADOPT-23, AC-ADOPT-24.
 
+### D-298 — Stage the 0.3.0 release documentation
+
+Use `Next release: 0.3.0` on the roadmap until the owner tags the release. That section takes the place of the
+0.3 row in "What comes after". Use `[0.3.0] - Unreleased` as the changelog heading and leave the top-level
+Unreleased section empty. The owner dates the release at tag time, as in D-254.
+
+Source: owner, M19.3. R-BUILD-05, R-BUILD-06.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -1,5 +1,14 @@
 # Roadmap
 
+## Next release: 0.3.0
+
+- [Module configuration files](guide/configuration.md) supply defaults and profile variants with each module.
+- The [`topolith:adopt` goal](guide/legacy-adoption.md) reports the seven adoption steps, applies mechanical changes
+  and generates migration history SQL for existing databases.
+- [Data-ownership checks](data-ownership.md) attribute SQL to a module and detect cross-owner table access in tests.
+- The [Legacy pilot](samples.md#legacy-adoption-pilot) shows the original service and how its adopted counterpart
+  runs standalone and in the monolith and upgrades the original database while preserving migration history.
+
 ## Released: 0.2.0
 
 - The [extraction report](guide/extraction-report.md) uses bytecode to identify extraction blockers and costs.
@@ -31,11 +40,7 @@ Plans are ordered, not dated.
 
 | Release | Scope |
 |---|---|
-| 0.3 | Legacy adoption tooling (D-210), described below. |
 | Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups, a Backstage catalog export and a Consul registrar SPI. |
-
-Legacy adoption includes an `adopt` goal for the [checklist](guide/legacy-adoption.md), per-module
-configuration files and data-ownership checks.
 
 ## Native exceptions and restrictions
 

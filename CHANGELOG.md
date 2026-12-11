@@ -6,7 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### 0.3.0
+## [0.3.0] - Unreleased
+
+- Added a legacy adoption pilot in `samples/legacy/inventory-service` and `samples/legacy/inventory`. CI checks the
+  original service's adoption report against committed expectations. The adopted copy passes the same contract
+  tests standalone and in the monolith, and upgrades a database built by the original without rerunning migrations.
 
 - Spring tests check table ownership in internal and loopback mode, using entity mappings and module migrations
   for claims and attributing SQL to the executing module. TL0100 reports cross-owner SQL, TL0101 reports unparsed
@@ -18,6 +22,11 @@ All notable changes to this project are documented here. The format follows
   table pairs with TL0030 (D-294).
 - Recording runs now retain cross-owner SQL in manifest-listed sidecars. Extraction reports show recorded
   `SHARED_TABLE` findings as blockers for unfrozen hits and costs for findings with only frozen hits.
+
+- Added `topolith:adopt` to report the seven adoption steps in JSON and Markdown. Its optional apply mode writes the
+  missing descriptor and moves eligible migrations. It generates history SQL for existing Flyway and Liquibase
+  databases when it can determine the dialect and locate the moved migrations. TL0097 reports a missing or ambiguous
+  module or contract package, TL0098 reports an existing apply target, and TL0099 gates CI on unfinished steps.
 
 - Added per-module defaults and profile variants under `config/modules/` (R-CONF-01). Internal and loopback modules
   load these defaults below host configuration. TL0093 reports disallowed keys, TL0094 reports Boot application
@@ -32,6 +41,22 @@ All notable changes to this project are documented here. The format follows
   JAR shipping `application.yml` in its descriptor root now fails startup with TL0094 (D-257).
 - The public `@Incubating` `RecordedTopology` record gains a `moduleConfig` component and a nested public
   `ModuleConfig` record. The seven-argument `RecordedTopology` constructor remains available.
+
+### Known limitations
+
+- Adopt apply ignores Maven resource include/exclude filters. After apply, refresh the report with a clean compile
+  followed by the adopt goal, repeating the module option and any dialect override. Configuration values can show
+  absolute paths in reports. A Liquibase payload already in `db/modules/<id>` leaves step 5 as `TODO`. Filtered
+  `includeAll`, other Liquibase payload types, report owner selection under parallel Maven (`-T`), and nested or
+  defaulted placeholders remain unverified.
+- Save the history SQL before moving legacy migration settings into the runner's configuration or running `clean`.
+- Raw JDBC `unwrap` and `SET SCHEMA` inside a batch bypass data-ownership checks. Pools with a final
+  `getConnection()` are left unwrapped. Hikari's `evictConnection` receives the wrapped connection.
+- A data-ownership baseline freeze runs in one test JVM. Two JVM forks (D-292) and concurrent baseline generation
+  during a freeze remain untested. Coverage is also pending for migration names ending at `;`, unreadable-name
+  counts through live Flyway and Liquibase runners, and I/O errors reading SQL sidecars.
+- Native images with split class and resource roots are unsupported (D-270). TL0094 matches only
+  `application.*` configuration, so it misses a custom `spring.config.name` (Q-36).
 
 ## [0.2.0] - 2026-12-07
 
@@ -181,6 +206,7 @@ All notable changes to this project are documented here. The format follows
 - **Deferred environment coverage (D-132).** See [Tested environments](docs/site/docs/roadmap.md#tested-environments)
   for integrations and environments still awaiting end-to-end coverage.
 
-[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0

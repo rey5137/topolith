@@ -286,8 +286,50 @@ class ReleaseTest(unittest.TestCase):
         release = changelog.partition('## [0.2.0]')[2].split('\n## ', 1)[0]
         for entry in ('topolith:report', 'test call recording', 'topology.yml', 'Kubernetes', 'Helm'):
             self.assertIn(entry, release)
-        self.assertIn('[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD', changelog)
         self.assertIn('[0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0', changelog)
+
+    def test_ac_build_34_changelog_covers_0_3_0_scope_and_limitations(self):
+        changelog = CHANGELOG.read_text()
+        unreleased, release_heading, release = changelog.partition('\n## [0.3.0]')
+        self.assertTrue(release_heading)
+        date, _, body = release.partition('\n')
+        self.assertRegex(date, r'^ - (?:Unreleased|\d{4}-\d{2}-\d{2})$')
+        if date == ' - Unreleased':
+            _, heading, pending = unreleased.partition('\n## [Unreleased]\n')
+            self.assertTrue(heading)
+            self.assertEqual('', pending.strip())
+        scope, heading, limitations = body.split('\n## ', 1)[0].partition('\n### Known limitations\n')
+        self.assertTrue(heading)
+        for entry in ('config/modules/', 'topolith:adopt', 'JSON and Markdown', 'apply', 'history SQL',
+                      'TL0097', 'TL0098', 'TL0099', 'table ownership',
+                      '`samples/legacy/inventory-service`', '`samples/legacy/inventory`'):
+            self.assertIn(entry, scope)
+        limitations = ' '.join(limitations.split())
+        for entry in ('include/exclude filters', 'a clean compile followed by the adopt goal', 'absolute paths',
+                      'Save the history SQL before moving legacy migration settings',
+                      "into the runner's configuration or running `clean`",
+                      'Liquibase payload', 'Filtered `includeAll`', 'other Liquibase payload types',
+                      'parallel Maven', 'nested or defaulted placeholders',
+                      'unwrap', 'SET SCHEMA', 'final `getConnection()`', 'evictConnection', 'D-292',
+                      'concurrent baseline generation', 'ending at `;`', 'unreadable-name counts',
+                      'I/O errors reading SQL sidecars', 'split class and resource roots', 'D-270',
+                      'TL0094', 'spring.config.name', 'Q-36'):
+            self.assertIn(entry, limitations)
+        self.assertIn('[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD', changelog)
+        self.assertIn('[0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0', changelog)
+
+    def test_ac_build_34_bundle_check_defaults_to_0_3_0(self):
+        checker = load_check_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            pom = Path(tmp) / 'pom.xml'
+            pom.write_text(
+                '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                '<properties><revision>0.3.0-SNAPSHOT</revision></properties></project>'
+            )
+            staging = Path(tmp) / 'staging'
+            populate_valid_bundle(staging, '0.3.0')
+            with patch.object(checker, 'ROOT_POM', pom):
+                checker.check_bundle(staging)
 
 
 if __name__ == '__main__':

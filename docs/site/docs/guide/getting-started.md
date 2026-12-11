@@ -199,7 +199,7 @@ discovery via `remote.service-id` additionally requires `org.springframework.clo
 The samples declare placement in `samples/topology.yml`. See [Topology as configuration](../topology.md)
 for the file format and Maven setup.
 
-In a **monolith** host, both `user` and `payment` run `internal`:
+In a **monolith** host, `user`, `payment` and the adopted `inventory` sample run `internal`:
 
 <!-- snippet: samples/topology.yml#monolith-modes -->
 ```yaml
@@ -207,6 +207,7 @@ monolith:
   modules:
     user: {mode: internal, expose: true}
     payment: internal
+    inventory: {mode: internal, expose: true}
 ```
 
 In a **hybrid** host, `user` runs `internal` while `payment` is `external` over HTTP at the `payment-service` URL:

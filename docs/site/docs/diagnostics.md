@@ -177,3 +177,11 @@ foreign/open class evidence or unresolved audit gaps; rerun the recording. Inspe
 | `TL0097` | Adopt module or contract package absent or ambiguous | failure | Pass `-Dtopolith.adopt.api` or fix `-Dtopolith.module`. |
 | `TL0098` | Adopt apply target already exists | failure | Remove or rename the named file. |
 | `TL0099` | Adopt step still `TODO` under `fail-on=todo` | failure | Resolve the listed steps. |
+
+## Data ownership
+
+| Code | Meaning | Severity | Likely fix |
+| --- | --- | --- | --- |
+| `TL0100` | A test statement touches a table another module owns, with no frozen pair | failure | Call the owner's contract, or freeze the pair with one `warn` run (see [Data ownership](data-ownership.md)). |
+| `TL0101` | A test statement can't be parsed under `unparsed=fail` | failure | Simplify the statement, or drop `topolith.test.data-ownership.unparsed=fail` to only count it. |
+| `TL0102` | Two modules claim the same table on one `DataSource` | failure | Keep the table in one module's entities and migrations. |

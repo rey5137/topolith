@@ -125,11 +125,12 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
             return;
         }
         Attribution attribution = this.attribution.resolve(ready.topology());
-        Naming naming = attribution.module() == null ? new Naming("", false, false) : Naming.from(connection);
+        String module = attribution.module();
+        Naming naming = module == null ? new Naming("", false, false) : Naming.from(connection);
         TopolithException failure = null;
         for (String sql : statements) {
             if (sql == null) continue;
-            if (attribution.module() == null) count(unattributed, source, sql);
+            if (module == null) count(unattributed, source, sql);
             Collection<Name> tables;
             try {
                 tables = SqlTables.read(sql, naming);
@@ -142,18 +143,18 @@ final class DataOwnership implements SmartInstantiationAwareBeanPostProcessor, A
                 }
                 continue;
             }
-            if (attribution.module() == null || tables.isEmpty()) continue;
+            if (module == null) continue;
             for (Name table : tables) {
                 var identity = naming.identify(source, table);
                 String owner = ready.ownership().owner(identity).orElse(null);
-                if (owner == null || owner.equals(attribution.module())) continue;
-                boolean frozen = ready.baselines().observe(attribution.module(), identity);
+                if (owner == null || owner.equals(module)) continue;
+                boolean frozen = ready.baselines().observe(module, identity);
                 if (ready.recorder() != null) {
-                    ready.recorder().recordSql(context.getEnvironment(), new SqlHitEvidence.Key(attribution.module(),
+                    ready.recorder().recordSql(context.getEnvironment(), new SqlHitEvidence.Key(module,
                             source, identity.resolvedName(), owner, attribution.frame(), ready.singleSource()));
                 }
                 if (frozen) continue;
-                var diagnostic = new Diagnostic(TopolithCode.TL0100, "Module '" + attribution.module()
+                var diagnostic = new Diagnostic(TopolithCode.TL0100, "Module '" + module
                         + "' touched table '" + identity.resolvedName() + "' on DataSource '" + source
                         + "', owned by '" + owner + "', at " + attribution.frame() + ". SQL: " + sql,
                         "Access the table through its owner.");

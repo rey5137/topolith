@@ -1,5 +1,7 @@
 package io.github.rey5137.topolith.spring.test;
 
+import java.util.Set;
+
 import io.github.rey5137.topolith.core.Topology;
 import io.github.rey5137.topolith.spring.boot.internal.ContractRouteOwner;
 import io.github.rey5137.topolith.spring.boot.internal.CurrentModuleCall;
@@ -29,9 +31,10 @@ final class StatementAttribution {
     }
 
     Attribution resolve(Topology topology) {
-        String module = active(topology, observations ? CurrentModuleCall.module(beans) : null);
-        if (module == null && mvc) module = active(topology, Mvc.module(beans));
-        if (module == null && transactions) module = active(topology, Transactions.module(topology, beans));
+        Set<String> internal = topology.internal();
+        String module = active(internal, observations ? CurrentModuleCall.module(beans) : null);
+        if (module == null && mvc) module = active(internal, Mvc.module(beans));
+        if (module == null && transactions) module = active(internal, Transactions.module(topology, beans));
         String selected = module;
         return STACK.walk(stream -> {
             String fallback = null;
@@ -40,7 +43,7 @@ final class StatementAttribution {
                 var frame = frames.next();
                 String type = frame.getClassName();
                 if (ClassUtils.isCglibProxyClassName(type)) continue;
-                String owner = active(topology, topology.ownerOfClass(type).orElse(null));
+                String owner = active(internal, topology.ownerOfClass(type).orElse(null));
                 if (owner != null && (selected == null || selected.equals(owner))) {
                     return new Attribution(owner, frame.toString());
                 }
@@ -50,8 +53,8 @@ final class StatementAttribution {
         });
     }
 
-    private static String active(Topology topology, String module) {
-        return module != null && topology.internal().contains(module) ? module : null;
+    private static String active(Set<String> internal, String module) {
+        return module != null && internal.contains(module) ? module : null;
     }
 
     private static boolean applicationFrame(String type) {

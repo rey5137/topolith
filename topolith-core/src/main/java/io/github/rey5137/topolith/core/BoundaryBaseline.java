@@ -65,8 +65,7 @@ public final class BoundaryBaseline {
 
         @Override
         public String toString() {
-            String bean = QUOTE_BEAN.matcher(dataSource).find()
-                    ? '"' + dataSource.replace("\"", "\"\"") + '"' : dataSource;
+            String bean = QUOTE_BEAN.matcher(dataSource).find() ? quote(dataSource) : dataSource;
             return "table " + module + SEPARATOR + bean + ":" + table;
         }
     }
@@ -74,7 +73,11 @@ public final class BoundaryBaseline {
     /** Encodes one resolved catalog, schema or table identifier for a baseline table name. */
     @Incubating
     public static String formatTableIdentifier(String name) {
-        return UNQUOTED.matcher(name).matches() ? name : '"' + name.replace("\"", "\"\"") + '"';
+        return UNQUOTED.matcher(name).matches() ? name : quote(name);
+    }
+
+    private static String quote(String name) {
+        return '"' + name.replace("\"", "\"\"") + '"';
     }
 
     /** All entries in one module's packaged baseline. */

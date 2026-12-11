@@ -1,0 +1,3 @@
+inventory:
+  default-quantity: 0
+  maximum-quantity: 10000

@@ -3,3 +3,10 @@ spring:
     name: sample-monolith
   datasource:
     url: jdbc:h2:mem:monolith;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+inventory:
+  datasource:
+    url: jdbc:h2:mem:monolith-inventory
+    username: sa

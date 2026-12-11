@@ -6,6 +6,7 @@ deployables:
     modules:
       user: {mode: internal, expose: true}
       payment: internal
+      inventory: {mode: internal, expose: true}
   # snippet:end monolith-modes
   # snippet:start hybrid-modes
   hybrid:

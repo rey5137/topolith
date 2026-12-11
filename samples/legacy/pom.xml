@@ -13,5 +13,6 @@
     <name>Topolith Legacy Samples</name>
     <modules>
         <module>inventory-service</module>
+        <module>inventory</module>
     </modules>
 </project>

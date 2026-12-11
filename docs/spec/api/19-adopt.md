@@ -225,6 +225,6 @@ P-1, D-264, D-295).
   with the default fail-on setting writes JSON and Markdown reports equal to the committed expected files after
   any normalization specified by D-295. CI fails if either report is missing or differs.
 - AC-ADOPT-23 (M19.2): The adopted `samples/legacy/inventory` passes the same contract tests standalone and in the
-  monolith.
+  monolith (`InventoryServiceContractTest` and `MonolithInventoryContractTest`).
 - AC-ADOPT-24 (M19.2): The adopted inventory's history SQL, applied to a database built by `inventory-service`,
-  brings it up to date and Flyway runs no migration twice.
+  brings it up to date and Flyway runs no migration twice (`InventoryHistoryUpgradeTest`).

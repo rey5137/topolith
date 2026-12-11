@@ -77,12 +77,19 @@ class TopologyGenerationIntegrationTest {
         installReactor(repository);
         Path settings = Files.writeString(temp.resolve("settings.xml"), "<settings/>");
         Path host = sampleHost("sample", true);
+        Path monolith = sampleHost("sample-monolith", true);
+        Files.writeString(monolith.resolve("src/main/resources/META-INF/topolith/modules/inventory.properties"),
+                "format-version=1\napi-version=1\nid=inventory\npackage=example.inventory\nrequires=\n");
         Path topolith;
         Path paymentHost = sampleHost("sample-payment", false);
         var expected = Map.of("monolith", 8080, "hybrid", 8080, "payment-service", 8081);
         for (var entry : expected.entrySet()) {
             String name = entry.getKey();
-            Path current = name.equals("payment-service") ? paymentHost : host;
+            Path current = switch (name) {
+                case "monolith" -> monolith;
+                case "payment-service" -> paymentHost;
+                default -> host;
+            };
             topolith = current.resolve("target/topolith");
             build(current, repository, settings, "process-classes", "-Dtopolith.kubernetes=true",
                     "-Dtopolith.deployable=" + name);
@@ -97,8 +104,12 @@ class TopologyGenerationIntegrationTest {
             Map<?, ?> fragment = new Yaml().load(Files.readString(topolith.resolve("helm/" + name
                     + "-values.yaml")));
             var modules = (Map<?, ?>) ((Map<?, ?>) fragment.get("topolith")).get("modules");
-            assertEquals(name.equals("payment-service") ? Set.of("payment")
-                    : Set.of("payment", "user"), modules.keySet());
+            var expectedModules = switch (name) {
+                case "monolith" -> Set.of("inventory", "payment", "user");
+                case "payment-service" -> Set.of("payment");
+                default -> Set.of("payment", "user");
+            };
+            assertEquals(expectedModules, modules.keySet());
             if (name.equals("hybrid")) {
                 assertEquals(Map.of("mode", "external", "remote", Map.of("url", "http://localhost:8081")),
                         modules.get("payment"));

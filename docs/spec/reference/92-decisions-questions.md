@@ -1070,6 +1070,17 @@ current bean name in the evidence. A finding for another name retains the existi
 
 Source: owner, M19.1 review. R-ADOPT-02, AC-ADOPT-25.
 
+### D-297 — Adopted inventory test and upgrade artifacts
+
+The adopted inventory module publishes the shared HTTP contract test as its test JAR. The standalone runner and
+monolith use that JAR to run the same assertions. The adopted sample uses the Maven group
+`io.github.rey5137.samples.inventory` so both runners can keep the `inventory-service` artifact id in the reactor.
+
+Keep the goal-generated `inventory-history.sql` at the adopted inventory reactor root, alongside its POM.
+The library and runner JARs do not contain the upgrade script.
+
+Source: M19.2. R-ADOPT-04, AC-ADOPT-23, AC-ADOPT-24.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

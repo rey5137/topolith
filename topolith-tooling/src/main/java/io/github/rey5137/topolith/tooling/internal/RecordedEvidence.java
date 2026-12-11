@@ -69,6 +69,7 @@ public final class RecordedEvidence {
         Set<Key> keys = new HashSet<>();
         List<String> unreadable = new ArrayList<>();
         for (Path file : files) {
+            String name = file.getFileName().toString();
             try {
                 String content = Files.readString(file, StandardCharsets.UTF_8);
                 if (!content.isEmpty() && !content.endsWith("\n")) throw new IllegalArgumentException();
@@ -78,17 +79,17 @@ public final class RecordedEvidence {
                 if (runId != null) {
                     if (lines.size() < 2) throw new IllegalArgumentException();
                     Node header = StrictJson.parse(lines.getFirst());
-                    if (!runId.equals(string(header, "run-id"))) throw incomplete(file.toString());
+                    if (!runId.equals(string(header, "run-id"))) throw incomplete(runId, name);
                     if (!"header".equals(string(header, "type")) || number(header, "format-version", 2) != 2
-                            || !(string(header, "test-class") + ".jsonl").equals(file.getFileName().toString())) {
+                            || !(string(header, "test-class") + ".jsonl").equals(name)) {
                         throw new IllegalArgumentException();
                     }
                     Node audit = StrictJson.parse(lines.getLast());
-                    if (!runId.equals(string(audit, "run-id"))) throw incomplete(file.toString());
+                    if (!runId.equals(string(audit, "run-id"))) throw incomplete(runId, name);
                     if (!"audit".equals(string(audit, "type"))) {
                         throw new IllegalArgumentException();
                     }
-                    status(audit, file);
+                    status(audit, runId, name);
                     lines = lines.subList(1, lines.size() - 1);
                 }
                 for (String line : lines) {
@@ -96,7 +97,7 @@ public final class RecordedEvidence {
                     if (runId != null && !"call".equals(string(node, "type"))) {
                         throw new IllegalArgumentException();
                     }
-                    Row row = parse(node, file.getFileName().toString());
+                    Row row = parse(node, name);
                     if (keys.contains(row.key()) || !fileKeys.add(row.key())) throw new IllegalArgumentException();
                     parsed.add(row);
                 }
@@ -105,7 +106,7 @@ public final class RecordedEvidence {
             } catch (TopolithException e) {
                 throw e;
             } catch (RuntimeException | IOException e) {
-                unreadable.add("calls/" + file.getFileName());
+                unreadable.add("calls/" + name);
             }
         }
         int tests = (int) rows.stream().map(row -> row.key().test()).distinct().count();
@@ -124,12 +125,15 @@ public final class RecordedEvidence {
                                  ClassPathModel model, CallSiteIndex index, Set<String> colocatedPeers)
             throws IOException {
         if (id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
-            throw incomplete("Invalid recording run id");
+            throw new TopolithException(new Diagnostic(TopolithCode.TL0084,
+                    "Recording coverage unavailable: Invalid recording run id",
+                    "Complete and finalize the recording run."));
         }
         Path directory = root.resolve("runs").resolve(id);
         Path claim = directory.resolve("claim.json");
         Path manifest = directory.resolve("manifest.json");
-        if (!Files.isRegularFile(claim) || !Files.isRegularFile(manifest)) throw incomplete(directory.toString());
+        if (!Files.isRegularFile(claim)) throw incomplete(id, "claim.json");
+        if (!Files.isRegularFile(manifest)) throw incomplete(id, "manifest.json");
         try {
             Node owner;
             try {
@@ -144,10 +148,9 @@ public final class RecordedEvidence {
             if (number(envelope, "format-version", 2) != 2) {
                 throw new IllegalArgumentException();
             }
-            if (!id.equals(string(owner, "run-id")) || !id.equals(string(envelope, "run-id"))) {
-                throw incomplete(directory.toString());
-            }
-            status(envelope, manifest);
+            if (!id.equals(string(owner, "run-id"))) throw incomplete(id, "claim.json");
+            if (!id.equals(string(envelope, "run-id"))) throw incomplete(id, "manifest.json");
+            status(envelope, id, "manifest.json");
             String scope = string(envelope, "coverage-scope");
             if (!scope.equals("launcher-session") && !scope.equals("maven-executions")) {
                 throw new IllegalArgumentException();
@@ -159,7 +162,7 @@ public final class RecordedEvidence {
             if (participants == null || !participants.isArray()) throw new IllegalArgumentException();
             for (Node participant : participants) {
                 if (!participantIds.add(string(participant, "id"))) throw new IllegalArgumentException();
-                status(participant, manifest);
+                status(participant, id, "manifest.json");
                 for (String name : strings(participant.get("files"))) {
                     if (!participantFiles.add(name)) throw new IllegalArgumentException();
                 }
@@ -172,7 +175,7 @@ public final class RecordedEvidence {
                 throw new IllegalArgumentException();
             }
             List<Path> files = new ArrayList<>();
-            Path missing = null;
+            String missing = null;
             Set<String> classClaims = new TreeSet<>(names);
             classClaims.addAll(participantFiles);
             for (String name : classClaims) {
@@ -181,7 +184,7 @@ public final class RecordedEvidence {
                 }
                 Path file = directory.resolve(name);
                 if (Files.isRegularFile(file)) files.add(file);
-                else if (missing == null) missing = file;
+                else if (missing == null) missing = name;
             }
             Result result = readFiles(files, id, module, threshold, model, index, colocatedPeers);
             if (!result.unreadable().isEmpty()) {
@@ -190,13 +193,18 @@ public final class RecordedEvidence {
             }
             Recording recording = V2Audit.read(id, scope, manifest, files);
             var hits = SqlHitEvidence.read(directory, id, (Map<?, ?>) RecordingFiles.parse(manifestText));
-            if (participantIds.isEmpty() || !names.equals(participantFiles)) throw incomplete(manifest.toString());
-            if (missing != null) throw incomplete(missing.toString());
+            if (participantIds.isEmpty() || !names.equals(participantFiles)) throw incomplete(id, "manifest.json");
+            if (missing != null) throw incomplete(id, missing);
             try (var paths = Files.list(directory)) {
                 Set<String> actual = new TreeSet<>();
                 paths.filter(path -> path.getFileName().toString().endsWith(".jsonl"))
                         .forEach(path -> actual.add(path.getFileName().toString()));
-                if (!names.equals(actual)) throw incomplete(directory.toString());
+                for (String name : actual) {
+                    if (!names.contains(name)) throw incomplete(id, name);
+                }
+                for (String name : names) {
+                    if (!actual.contains(name)) throw incomplete(id, name);
+                }
             }
             if (expected != null) {
                 Set<String> actual = new TreeSet<>();
@@ -225,10 +233,10 @@ public final class RecordedEvidence {
         return new TopolithException(malformedDiagnostic(id, name));
     }
 
-    private static void status(Node node, Path path) {
+    private static void status(Node node, String id, String name) {
         String status = string(node, "status");
         if (!Set.of("open", "complete", "failed").contains(status)) throw new IllegalArgumentException();
-        if (!status.equals("complete")) throw incomplete(path.toString());
+        if (!status.equals("complete")) throw incomplete(id, name);
     }
 
     private static Set<String> strings(Node array) {
@@ -245,9 +253,9 @@ public final class RecordedEvidence {
         return values;
     }
 
-    private static TopolithException incomplete(String path) {
-        return new TopolithException(new Diagnostic(TopolithCode.TL0084,
-                "Recording coverage unavailable: " + path, "Complete and finalize the recording run."));
+    private static TopolithException incomplete(String id, String name) {
+        return new TopolithException(RecordingFiles.runDiagnostic(TopolithCode.TL0084,
+                "Recording coverage unavailable", id, name, "Complete and finalize the recording run."));
     }
 
     private static Row parse(String line, String filename) {

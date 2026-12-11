@@ -277,7 +277,7 @@ public final class MigrationTableNames {
         } catch (XMLStreamException invalid) {
             return Optional.empty();
         }
-            return names.result();
+        return names.result();
     }
 
     private static void skipElement(XMLStreamReader reader) throws XMLStreamException {

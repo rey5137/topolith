@@ -359,7 +359,18 @@ class RecordedReportTest {
 
     @Test
     void ac_rep_32_reads_only_explicit_run_files() throws Exception {
-        Path run = directory.resolve("runs/run-1");
+        writeClassRun(directory);
+        var model = ClassPathModel.read(List.of());
+        var result = RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model));
+        assertEquals(1, result.files());
+        assertEquals("verified", result.recording().coverage());
+        assertEquals(3L, result.recording().audit().get("attributed"));
+        assertEquals("Test#run", result.findings().getFirst().evidence().get("test"));
+        assertTrue(result.unreadable().isEmpty());
+    }
+
+    private Path writeClassRun(Path root) throws Exception {
+        Path run = root.resolve("runs/run-1");
         Files.createDirectories(run);
         Files.writeString(run.resolve("claim.json"), "{\"format-version\":2,\"run-id\":\"run-1\"}");
         Files.writeString(run.resolve("manifest.json"), "{\"format-version\":2,\"run-id\":\"run-1\","
@@ -373,13 +384,7 @@ class RecordedReportTest {
                 + "\"capabilities\":" + capabilities() + ",\"eligible-starts\":3,\"attributed\":3,"
                 + "\"unattributed\":0,\"late\":0,\"fixture\":0,\"autonomous\":0,\"linkage-gaps\":0,"
                 + "\"outstanding\":0,\"unlinked-attributed\":0,\"reasons\":[]}\n");
-        var model = ClassPathModel.read(List.of());
-        var result = RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model));
-        assertEquals(1, result.files());
-        assertEquals("verified", result.recording().coverage());
-        assertEquals(3L, result.recording().audit().get("attributed"));
-        assertEquals("Test#run", result.findings().getFirst().evidence().get("test"));
-        assertTrue(result.unreadable().isEmpty());
+        return run;
     }
 
     @Test
@@ -474,17 +479,57 @@ class RecordedReportTest {
         assertNull(read(10).recording().audit());
     }
 
-    @Test
-    void ac_rep_33_foreign_header_and_extra_files_fail() throws Exception {
-        ac_rep_32_reads_only_explicit_run_files();
-        Path run = directory.resolve("runs/run-1");
+    @ParameterizedTest
+    @CsvSource({
+            "missing-claim, claim.json",
+            "missing-manifest, manifest.json",
+            "foreign-claim, claim.json",
+            "foreign-manifest, manifest.json",
+            "open-manifest, manifest.json",
+            "open-participant, manifest.json",
+            "missing-participant, manifest.json",
+            "missing-class, Test.jsonl",
+            "foreign-header, Test.jsonl",
+            "foreign-audit, Test.jsonl",
+            "open-audit, Test.jsonl",
+            "extra-file, Extra.jsonl"
+    })
+    void ac_rep_33_class_run_diagnostics_are_identical_under_two_roots(String damage, String name)
+            throws Exception {
+        var first = classRunFailure(directory.resolve("first"), damage);
+        var second = classRunFailure(directory.resolve("second"), damage);
+        assertEquals(first.getMessage(), second.getMessage());
+        assertEquals("Recording coverage unavailable: calls/runs/run-1/" + name,
+                first.diagnostics().getFirst().description());
+    }
+
+    private TopolithException classRunFailure(Path root, String damage) throws Exception {
+        Path run = writeClassRun(root);
+        Path claim = run.resolve("claim.json");
+        Path manifest = run.resolve("manifest.json");
         Path file = run.resolve("Test.jsonl");
-        String original = Files.readString(file);
-        Files.writeString(file, original.replaceFirst("run-1", "foreign"));
-        assertRunFailure("TL0084");
-        Files.writeString(file, original);
-        Files.writeString(run.resolve("Extra.jsonl"), "");
-        assertRunFailure("TL0084");
+        String envelope = Files.readString(manifest);
+        String evidence = Files.readString(file);
+        switch (damage) {
+            case "missing-claim" -> Files.delete(claim);
+            case "missing-manifest" -> Files.delete(manifest);
+            case "foreign-claim" -> Files.writeString(claim, Files.readString(claim).replace("run-1", "foreign"));
+            case "foreign-manifest" -> Files.writeString(manifest, envelope.replace("run-1", "foreign"));
+            case "open-manifest" -> Files.writeString(manifest, envelope.replaceFirst("complete", "open"));
+            case "open-participant" -> Files.writeString(manifest,
+                    envelope.replace("\"id\":\"p\",\"status\":\"complete\"", "\"id\":\"p\",\"status\":\"open\""));
+            case "missing-participant" -> Files.writeString(manifest, envelope.replace(
+                    "[{\"id\":\"p\",\"status\":\"complete\",\"files\":[\"Test.jsonl\"]}]", "[]"));
+            case "missing-class" -> Files.delete(file);
+            case "foreign-header" -> Files.writeString(file, evidence.replaceFirst("run-1", "foreign"));
+            case "foreign-audit" -> Files.writeString(file,
+                    evidence.replace("\"audit\",\"run-id\":\"run-1\"", "\"audit\",\"run-id\":\"foreign\""));
+            case "open-audit" -> Files.writeString(file,
+                    evidence.replace("\"status\":\"complete\"", "\"status\":\"open\""));
+            case "extra-file" -> Files.writeString(run.resolve("Extra.jsonl"), "");
+            default -> throw new AssertionError(damage);
+        }
+        return assertRunFailure(root, "TL0084");
     }
 
     @Test
@@ -632,9 +677,13 @@ class RecordedReportTest {
     }
 
     private io.github.rey5137.topolith.core.TopolithException assertRunFailure(String code) throws Exception {
+        return assertRunFailure(directory, code);
+    }
+
+    private TopolithException assertRunFailure(Path root, String code) throws Exception {
         var model = ClassPathModel.read(List.of());
-        var failure = assertThrows(io.github.rey5137.topolith.core.TopolithException.class,
-                () -> RecordedEvidence.readRun(directory, "run-1", "order", 10, model, new CallSiteIndex(model)));
+        var failure = assertThrows(TopolithException.class,
+                () -> RecordedEvidence.readRun(root, "run-1", "order", 10, model, new CallSiteIndex(model)));
         assertEquals(code, failure.code().name(), failure.getMessage());
         return failure;
     }

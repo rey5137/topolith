@@ -15,6 +15,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.core.internal.BaselineRoots;
 
 /** Resolves the packaged baseline for both boundary and data-ownership checks (D-63). */
 @Incubating
@@ -24,11 +25,12 @@ public final class BaselineResources {
     private BaselineResources() {
     }
 
-    /** The class-path URL prefixes that hold this module's descriptor. */
+    /** The class-path roots that hold this module's descriptor. */
     public static Set<String> descriptorRoots(ClassLoader loader, String module) throws IOException {
         Set<String> roots = new TreeSet<>();
-        for (URL url : Collections.list(loader.getResources(MODULES + module + ".properties"))) {
-            roots.add(root(url, MODULES));
+        String name = MODULES + module + ".properties";
+        for (URL url : Collections.list(loader.getResources(name))) {
+            roots.add(root(url, name));
         }
         return roots;
     }
@@ -38,7 +40,9 @@ public final class BaselineResources {
         String name = BoundaryBaseline.resource(module);
         URL accepted = null;
         for (URL url : Collections.list(loader.getResources(name))) {
-            if (roots.stream().noneMatch(url.toString()::startsWith) && !descriptorlessDirectory(root(url, name))) {
+            String resourceRoot = root(url, name);
+            if (!BaselineRoots.accepts(roots.contains(resourceRoot), resourceRoot.startsWith("file:"),
+                    () -> hasDescriptors(resourceRoot))) {
                 throw new TopolithException(new Diagnostic(TopolithCode.TL0030,
                         "Baseline '" + name + "' at " + url + " is not in the descriptor root of module '" + module
                                 + "' (" + String.join(", ", roots) + ") or in a directory root without a module "
@@ -63,17 +67,14 @@ public final class BaselineResources {
         return at < 0 ? source : source.substring(0, at);
     }
 
-    private static boolean descriptorlessDirectory(String root) {
-        if (!root.startsWith("file:")) {
-            return false;
-        }
+    private static boolean hasDescriptors(String root) {
         try {
             Path modules = Path.of(new URI(root)).resolve(MODULES);
             if (!Files.isDirectory(modules)) {
-                return true;
+                return false;
             }
             try (var files = Files.list(modules)) {
-                return files.noneMatch(file -> file.getFileName().toString().endsWith(".properties"));
+                return files.anyMatch(file -> file.getFileName().toString().endsWith(".properties"));
             }
         } catch (URISyntaxException | IOException e) {
             throw new IllegalStateException("Cannot inspect class-path root " + root, e);

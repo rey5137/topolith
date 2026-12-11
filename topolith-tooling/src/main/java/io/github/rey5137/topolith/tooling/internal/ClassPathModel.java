@@ -22,6 +22,7 @@ import io.github.rey5137.topolith.core.Diagnostic;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.internal.BaselineRoots;
 import io.github.rey5137.topolith.core.internal.MigrationTableNames;
 
 /** Host inputs read without loading or initializing application classes (R-REP-01). */
@@ -191,12 +192,12 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
                 String id = resource.path().substring(BoundaryBaseline.DIRECTORY.length());
                 if (id.endsWith(".txt")) id = id.substring(0, id.length() - 4);
                 Set<String> descriptors = descriptorFiles.getOrDefault(resource.entry(), Set.of());
-                boolean owned = descriptors.contains(id + ".properties");
-                boolean resourceDirectory = descriptors.isEmpty() && Files.isDirectory(resource.entry());
+                boolean acceptedRoot = BaselineRoots.accepts(descriptors.contains(id + ".properties"),
+                        Files.isDirectory(resource.entry()), () -> !descriptors.isEmpty());
                 var baseline = BoundaryBaseline.readContents(new ByteArrayInputStream(resource.bytes()),
                         resource.source());
                 baselines.add(new Baseline(resource.source(), id, baseline.violations(), baseline.tables(),
-                        owned || resourceDirectory));
+                        acceptedRoot));
             }
             return baselines;
         }

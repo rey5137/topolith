@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Fixed: `topolith-bom` now manages Spring Modulith versions. The published 0.3.0 BOM left them out, so a host
+  adding `spring-modulith-starter-jdbc` for `topolith-events` needed an explicit version (D-301).
+
 ## [0.3.0] - 2026-12-11
 
 - Added a legacy adoption pilot in `samples/legacy/inventory-service` and `samples/legacy/inventory`. CI checks the

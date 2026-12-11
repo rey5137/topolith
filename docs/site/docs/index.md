@@ -57,7 +57,7 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
 
 | Artifact | What it is |
 |---|---|
-| `topolith-bom` | The platform BOM: imports Spring Boot, Spring Cloud and Topolith versions in one place. |
+| `topolith-bom` | The platform BOM: imports Spring Boot, Spring Cloud, Spring Modulith and Topolith versions in one place. |
 | `topolith-core` | Descriptor model, module graph and validation. `@TopolithModule` and `ModuleUnavailableException` live here. Depends on the JDK only. |
 | `topolith-spring-boot` | Activation, modes, HTTP service groups, startup validation and the `topolith` actuator endpoint. |
 | `topolith-spring-cloud` | Optional. Service-id discovery with Spring Cloud LoadBalancer and live refresh of external endpoints. |

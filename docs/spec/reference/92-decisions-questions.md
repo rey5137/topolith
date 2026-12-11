@@ -1109,6 +1109,17 @@ release process. CI's dry run still skips the upload.
 Alternatives: keep manual publication and document the Portal step (already missed twice).
 Source: owner, 2026-12-11. R-BUILD-06, AC-BUILD-37, D-72.
 
+### D-301 — The BOM imports the Modulith platform
+
+`topolith-bom` imports `spring-modulith-bom` at `${spring-modulith.version}` in its own `dependencyManagement`, next to
+Boot and Cloud. Extends D-68's platform list. The 0.3.0 BOM inherited the import from `topolith-parent`, and the
+flatten plugin dropped it from the published POM, so an adopter adding `spring-modulith-starter-jdbc` for
+`topolith-events` (D-197) got no version. The reactor build still saw the parent's import; only the sample hosts built
+against the installed BOM failed.
+
+Alternatives: document an explicit Modulith version for adopters (contradicts D-68's "import only the BOM").
+Source: owner, 2026-12-12. AC-BUILD-02, D-68, D-197.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

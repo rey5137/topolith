@@ -18,8 +18,8 @@ Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7
 - AC-BUILD-01 (M0.2): A clean checkout builds core, Spring Boot, optional Cloud, processor, Spring test and samples;
   the BOM includes the Cloud integration.
 - AC-BUILD-02 (M0.2): The platform selects the Java and Spring baseline and supplies Topolith BOM entries. The BOM
-  also imports `spring-boot-dependencies` and `spring-cloud-dependencies`, so a host importing only it gets Boot,
-  Cloud and Topolith versions (D-68).
+  also imports `spring-boot-dependencies`, `spring-cloud-dependencies` and `spring-modulith-bom`, so a host importing
+  only it gets Boot, Cloud, Modulith and Topolith versions (D-68, D-301).
 - AC-BUILD-18 (M9.5): The reactor builds the optional gateway module and the BOM supplies its version.
 - AC-BUILD-20 (M10.5): The reactor builds `topolith-maven-plugin`, which provides `topolith:verify` bound to the Maven
   `verify` phase.

@@ -50,13 +50,13 @@ class BuildSmokeTest {
             if (group.equals("io.github.rey5137")) {
                 artifacts.add(artifact);
             } else {
-                // D-68: besides the Topolith entries the BOM only imports the Boot and Cloud platforms.
+                // D-68, D-301: besides the Topolith entries the BOM only imports the Boot, Cloud and Modulith platforms.
                 imports.add(artifact);
                 assertEquals("pom", dependency.getElementsByTagName("type").item(0).getTextContent(), artifact);
                 assertEquals("import", dependency.getElementsByTagName("scope").item(0).getTextContent(), artifact);
             }
         }
-        assertEquals(Set.of("spring-boot-dependencies", "spring-cloud-dependencies"), imports);
+        assertEquals(Set.of("spring-boot-dependencies", "spring-cloud-dependencies", "spring-modulith-bom"), imports);
         assertTrue(artifacts.containsAll(Set.of("topolith-core", "topolith-spring-boot", "topolith-spring-cloud",
                 "topolith-spring-cloud-gateway", "topolith-processor", "topolith-spring-test")));
         assertFalse(artifacts.contains("topolith-samples"));

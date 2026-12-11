@@ -145,11 +145,18 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-34 (M19.3): The `0.3.0` changelog covers module configuration files, the `topolith:adopt` goal,
   data-ownership checks and the legacy pilot. It lists the known limitations of adoption, data ownership and module
   configuration. The release bundle check targets 0.3.0 by default at this release (D-298).
+- AC-BUILD-35 (M19 gate): Before publishing a release tag, the release workflow requires an exact
+  `## [<version>] - YYYY-MM-DD` heading in `CHANGELOG.md` with a valid calendar date. The version includes any
+  prerelease suffix. An `Unreleased` heading for that version fails the gate.
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).
   Spring AOT generated classes in a host are exempt: they may reference the `Recorded*` records, a contract with
   generated code only (D-188).
+
+**Dating the 0.3.0 release.** Replace `## [0.3.0] - Unreleased` with `## [0.3.0] - YYYY-MM-DD` using the
+release date. In the same change, switch the `[Unreleased]` comparison base from `v0.2.0` to `v0.3.0` before
+tagging the release.
 
 ### R-BUILD-07 — Invariant changes
 

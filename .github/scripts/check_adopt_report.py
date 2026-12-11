@@ -8,14 +8,20 @@ from pathlib import Path
 
 def normalize_counts(report, extension):
     if extension == 'json':
-        return re.sub(
+        normalized, count = re.subn(
             r'^(  "inputs": \{"classes": )[0-9]+(, "resources": )[0-9]+(?=,)',
             r'\g<1>"${count}"\g<2>"${count}"', report, count=1, flags=re.MULTILINE,
         )
+        if count != 1:
+            raise ValueError('generated report requires numeric inputs.classes and inputs.resources counts')
+        return normalized
     before, heading, after = report.partition('| Input | Value |\n')
     table, separator, rest = after.partition('\n\n')
-    table = re.sub(r'^(\| (?:classes|resources) \| )[0-9]+(?= \|$)',
-                   r'\g<1>${count}', table, flags=re.MULTILINE)
+    for field in ('classes', 'resources'):
+        table, count = re.subn(rf'^(\| {field} \| )[0-9]+(?= \|$)',
+                               r'\g<1>${count}', table, flags=re.MULTILINE)
+        if count != 1:
+            raise ValueError(f'generated report requires one numeric {field} count in the input table')
     return before + heading + table + separator + rest
 
 
@@ -30,7 +36,7 @@ def check_report(actual_dir, expected_dir, module_id):
                 expected = expected_file.read()
             with actual_path.open(encoding='utf-8', newline='') as actual_file:
                 actual = normalize_counts(actual_file.read(), extension)
-        except (OSError, UnicodeError) as error:
+        except (OSError, ValueError) as error:
             print(f'{filename}: {error}')
             matched = False
             continue

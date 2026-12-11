@@ -91,6 +91,8 @@ class TableOwnershipTest {
         var dotted = naming.identify(DATA_SOURCE, new Name(null, null, "\"Order.Item\""));
         assertThat(dotted.resolvedName()).isEqualTo("public.\"Order.Item\"");
         assertThat(ownership.owner(dotted)).contains("orders");
+        var delimited = naming.identify(DATA_SOURCE, new Name("inventory", null, "\"Order: Line\""));
+        assertThat(delimited.resolvedName()).isEqualTo("inventory.public.\"Order: Line\"");
         for (String unowned : List.of("unowned", "comment_only")) {
             assertThat(owner(ownership, naming, DATA_SOURCE, unowned)).isEmpty();
         }

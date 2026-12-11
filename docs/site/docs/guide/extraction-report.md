@@ -76,3 +76,8 @@ evidence or unresolved audit gaps. An inventory mismatch does not hide malformed
 Recorded inputs are counted as `recorded-files` and `recorded-tests`. The finding kinds are `CHATTY_CALL`,
 `BOUNCE_BACK` and `MEASURED_CALL_VOLUME`. Their evidence names the `test`; volume evidence also names the
 `call-site` or says `not visible to bytecode` when no static site matches.
+
+[Data ownership](../data-ownership.md) adds recorded `SHARED_TABLE` findings from the same finalized run.
+Each finding gives the data source, resolved table, owner, calling site and count. A hit across the
+extraction boundary is a blocker unless its exact table pair is frozen. Findings with only frozen hits
+are costs. SQL sidecars leave the class and call totals unchanged.

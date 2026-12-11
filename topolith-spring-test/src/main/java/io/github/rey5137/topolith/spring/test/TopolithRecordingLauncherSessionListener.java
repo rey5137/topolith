@@ -12,7 +12,7 @@ import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 import org.springframework.core.env.StandardEnvironment;
 
-/** Keeps late recording work visible until the participating launcher session closes. */
+/** Finalizes recording work and table baseline maintenance at launcher-session close. */
 @Incubating
 public final class TopolithRecordingLauncherSessionListener implements LauncherSessionListener {
     private final Map<LauncherSession, RecordingSession> sessions = new ConcurrentHashMap<>();

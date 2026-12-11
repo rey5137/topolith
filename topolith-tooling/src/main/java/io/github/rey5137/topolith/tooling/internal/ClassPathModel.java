@@ -8,7 +8,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarFile;
 
@@ -26,6 +29,8 @@ import io.github.rey5137.topolith.core.internal.MigrationTableNames;
 public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor> apis,
                              List<Baseline> baselines, List<Migration> migrations,
                              List<CompiledClass> classes, List<Resource> resources) {
+    private static final String MODULES = "META-INF/topolith/modules/";
+
     public ClassPathModel {
         modules = List.copyOf(modules);
         apis = List.copyOf(apis);
@@ -41,10 +46,40 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
                 .map(Migration::path).distinct().sorted().toList();
     }
 
-    public record Baseline(String source, String moduleId, Set<BoundaryBaseline.Violation> violations) {
+    public record Baseline(String source, String moduleId, Set<BoundaryBaseline.Violation> violations,
+                           Set<BoundaryBaseline.TablePair> tables, boolean acceptedRoot) {
         public Baseline {
             violations = Set.copyOf(violations);
+            tables = Set.copyOf(tables);
         }
+
+        public Baseline(String source, String moduleId, Set<BoundaryBaseline.Violation> violations) {
+            this(source, moduleId, violations, Set.of(), false);
+        }
+    }
+
+    /** Selects the baseline that startup would accept for the caller of a recorded SQL hit (D-63). */
+    Set<BoundaryBaseline.TablePair> recordedBaseline(String module) {
+        String name = BoundaryBaseline.resource(module);
+        Baseline accepted = null;
+        for (Baseline baseline : baselines) {
+            if (!module.equals(baseline.moduleId()) || !baseline.source().endsWith("!/" + name)) continue;
+            if (!baseline.acceptedRoot()) {
+                throw new TopolithException(new Diagnostic(TopolithCode.TL0030,
+                        "Baseline '" + baseline.source() + "' is not in the descriptor root of module '" + module
+                                + "' or in a directory root without a module descriptor.",
+                        "Remove the copy, or regenerate it in the module's own build with "
+                                + "TopolithBaseline.generate(...)."));
+            }
+            if (accepted != null && !accepted.source().equals(baseline.source())) {
+                throw new TopolithException(new Diagnostic(TopolithCode.TL0030,
+                        "Baseline of module '" + module + "' exists twice: " + accepted.source()
+                                + " and " + baseline.source() + ".",
+                        "Keep one copy; baselines are never merged."));
+            }
+            accepted = baseline;
+        }
+        return accepted == null ? Set.of() : accepted.tables();
     }
 
     /** moduleId is null for scripts outside {@code db/modules/<id>/}. */
@@ -80,9 +115,10 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
     private static ClassPathModel read(List<Path> classPath, Reader reader) throws IOException {
         for (Path entry : classPath) {
             if (Files.isDirectory(entry)) {
-                try (var paths = Files.walk(entry)) {
+                Path root = entry.toRealPath();
+                try (var paths = Files.walk(root)) {
                     for (Path path : paths.filter(Files::isRegularFile).sorted().toList()) {
-                        String name = entry.relativize(path).toString().replace('\\', '/');
+                        String name = root.relativize(path).toString().replace('\\', '/');
                         reader.add(new Resource(entry, name), true);
                     }
                 }
@@ -95,7 +131,7 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
                 }
             }
         }
-        return new ClassPathModel(reader.modules, reader.apis, reader.baselines, reader.migrations,
+        return new ClassPathModel(reader.modules, reader.apis, reader.readBaselines(), reader.migrations,
                 reader.classes, reader.resources);
     }
 
@@ -103,7 +139,8 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
         private final boolean adoption;
         private final List<ModuleDescriptor> modules = new ArrayList<>();
         private final List<ApiDescriptor> apis = new ArrayList<>();
-        private final List<Baseline> baselines = new ArrayList<>();
+        private final Map<Path, Set<String>> descriptorFiles = new LinkedHashMap<>();
+        private final List<Resource> baselineFiles = new ArrayList<>();
         private final List<Migration> migrations = new ArrayList<>();
         private final List<CompiledClass> classes = new ArrayList<>();
         private final List<Resource> resources = new ArrayList<>();
@@ -117,7 +154,11 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
             if (name.startsWith("META-INF/versions/") || name.equals("module-info.class")
                     || name.endsWith("/module-info.class")) return;
             String source = resource.source();
-            if (name.startsWith("META-INF/topolith/modules/") && name.endsWith(".properties")) {
+            if (name.startsWith(MODULES) && name.endsWith(".properties")) {
+                String file = name.substring(MODULES.length());
+                if (!file.contains("/")) {
+                    descriptorFiles.computeIfAbsent(resource.entry(), ignored -> new LinkedHashSet<>()).add(file);
+                }
                 ModuleDescriptor descriptor = Descriptors.parseModule(source,
                         new ByteArrayInputStream(resource.bytes()));
                 if (adoption) {
@@ -132,11 +173,7 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
                 unique(apis, descriptor, descriptor.id(), apis.stream()
                         .filter(existing -> existing.id().equals(descriptor.id())).findFirst().orElse(null));
             } else if (name.startsWith(BoundaryBaseline.DIRECTORY)) {
-                if (adoption) return;
-                String id = name.substring(BoundaryBaseline.DIRECTORY.length());
-                if (id.endsWith(".txt")) id = id.substring(0, id.length() - 4);
-                baselines.add(new Baseline(source, id,
-                        BoundaryBaseline.parse(new ByteArrayInputStream(resource.bytes()))));
+                if (!adoption) baselineFiles.add(resource);
             } else if (name.endsWith(".class")) {
                 classes.add(new CompiledClass(resource, name.substring(0, name.length() - 6), hostOutput));
             } else {
@@ -146,6 +183,22 @@ public record ClassPathModel(List<ModuleDescriptor> modules, List<ApiDescriptor>
                             new String(resource.bytes(), StandardCharsets.UTF_8)));
                 }
             }
+        }
+
+        private List<Baseline> readBaselines() throws IOException {
+            List<Baseline> baselines = new ArrayList<>();
+            for (Resource resource : baselineFiles) {
+                String id = resource.path().substring(BoundaryBaseline.DIRECTORY.length());
+                if (id.endsWith(".txt")) id = id.substring(0, id.length() - 4);
+                Set<String> descriptors = descriptorFiles.getOrDefault(resource.entry(), Set.of());
+                boolean owned = descriptors.contains(id + ".properties");
+                boolean resourceDirectory = descriptors.isEmpty() && Files.isDirectory(resource.entry());
+                var baseline = BoundaryBaseline.readContents(new ByteArrayInputStream(resource.bytes()),
+                        resource.source());
+                baselines.add(new Baseline(resource.source(), id, baseline.violations(), baseline.tables(),
+                        owned || resourceDirectory));
+            }
+            return baselines;
         }
 
         private static <T> void unique(List<T> descriptors, T descriptor, String id, T existing) {

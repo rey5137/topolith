@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### 0.3.0
 
+- Spring tests check table ownership in internal and loopback mode, using entity mappings and module migrations
+  for claims and attributing SQL to the executing module. TL0100 reports cross-owner SQL, TL0101 reports unparsed
+  SQL when enabled, and TL0102 identifies competing module claims.
+- A one-time `warn` freeze captures table baseline pairs. Pruning can only shrink the baseline after it is
+  frozen. Both writes use one JUnit Platform launcher session in a single test JVM (D-292).
+- Recording runs now retain cross-owner SQL in manifest-listed sidecars. Extraction reports show recorded
+  `SHARED_TABLE` findings as blockers for unfrozen hits and costs for findings with only frozen hits.
+
 - Added per-module defaults and profile variants under `config/modules/` (R-CONF-01). Internal and loopback modules
   load these defaults below host configuration. TL0093 reports disallowed keys, TL0094 reports Boot application
   configuration in module descriptor roots, and TL0095 reports a mode change after module file selection or a

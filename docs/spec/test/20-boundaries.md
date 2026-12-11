@@ -41,7 +41,10 @@ A frozen cross-owner pair (R-ARCH-08) occupies a `table <module> -> <schema>.<ta
 module's resource when the test context has one `DataSource`. With several, use
 `table <module> -> <bean>:<schema>.<table>`, where `<bean>` is the `DataSource` bean name. In both forms the writer
 uses the resolved schema and includes a catalog before the schema only when explicitly named (D-288). With
-several beans, a hit matches only a pair qualified by its own bean name.
+several beans, a hit matches only a pair qualified by its own bean name. Double-quote bean names containing
+`:`, `.`, `"`, whitespace or `->`, and escape a quote inside the name with `""`. For example,
+`table orders -> "read:replica":public.orders`. Leave ordinary bean names unquoted. If neither the connection nor
+the SQL supplies a schema, use the bare table name, as in `table orders -> orders` (D-293).
 
 Only a `warn` run with `topolith.test.data-ownership.freeze=true` adds table pairs. The first freeze writes the
 pairs and a standalone `table-frozen` marker to the module's baseline. A freeze run against a baseline with that
@@ -49,6 +52,12 @@ marker fails TL0030 naming the resource and marker, leaving the file unchanged. 
 retain existing pairs and list unseen pairs as stale in the test summary. A frozen pair passes the ownership check.
 Remove stale pairs by hand or in a `warn` run with `topolith.test.data-ownership.prune=true`. The marker survives
 even after the last pair is removed. A removed pair cannot return (P-4, D-262, D-285, D-287).
+
+Freeze and prune write at JUnit Platform launcher-session close, using the cross-owner pairs from every Spring
+context in that JVM. Each write flag applies only to baselines loaded by a `warn` context with that flag. Use a
+single test JVM (`-DforkCount=1` with Maven). A second fork attempting to freeze the same baseline fails TL0030 on
+the marker and leaves the file unchanged. Without a launcher session, freeze and prune write nothing and log a
+warning (D-292).
 
 The TL0030 parser and both baseline writers accept the marker. `TopolithBaseline.generate` preserves table pairs
 and the marker while updating class references. The data-ownership writer preserves class references and retains
@@ -229,8 +238,8 @@ The R-ARCH-03 baseline grows only on the first explicit `warn` freeze and can sh
   execute as host statements without an ownership failure. Count and name them as unattributed in the summary.
 - AC-ARCH-58 (M18.3): With `public` as the default schema, freezing hits from `orders` and `public.orders` writes
   only one pair for a given module and bean. The writer emits `public.orders` for one `DataSource` and
-  `ordersDataSource:public.orders` for several. Every pair contains a resolved schema, including pairs for tables
-  with quoted names or an explicit catalog.
+  `ordersDataSource:public.orders` for several. When a schema is available, every pair contains the resolved schema,
+  including pairs for tables with quoted names or an explicit catalog.
 - AC-ARCH-59 (M18.2): A host handler under a module's `/<id>/…` prefix receives no route attribution. A matched
   Topolith-exposed contract provider under that prefix receives attribution to its module.
 

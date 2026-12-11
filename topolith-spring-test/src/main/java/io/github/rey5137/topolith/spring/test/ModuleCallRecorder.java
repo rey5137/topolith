@@ -17,6 +17,7 @@ import io.github.rey5137.topolith.core.Mode;
 import io.github.rey5137.topolith.core.TopolithCode;
 import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.spring.boot.observation.DefaultModuleCallObservationConvention;
 import io.github.rey5137.topolith.spring.boot.observation.ModuleCallContext;
 import io.micrometer.context.ContextRegistry;
@@ -96,6 +97,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     private volatile RecordingSession.Run recording;
+    private volatile RecordingSession sqlSession;
     private boolean starting;
 
     static void install(ConfigurableApplicationContext context) {
@@ -104,7 +106,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
                 context.getClassLoader() != null ? context.getClassLoader()
                         : ModuleCallRecorder.class.getClassLoader());
         recorder.starting = true;
-        RecordingSession.current();
+        recorder.sqlSession = RecordingSession.current();
         RecordingSession.timeout(context.getEnvironment());
         String redirectGuard = context.getEnvironment().getProperty("topolith.test.record-calls.redirect-guard");
         if (redirectGuard != null && !redirectGuard.equalsIgnoreCase("true")
@@ -154,7 +156,8 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
     }
 
     synchronized RecordingSession.Run recording(org.springframework.core.env.Environment environment) {
-        RecordingSession.Run active = RecordingSession.current().attach(environment, this);
+        RecordingSession session = RecordingSession.current();
+        RecordingSession.Run active = session.attach(environment, this);
         if (active != recording) {
             if (exclusiveContext) { throw reusedExclusiveContext(); }
             invocations.clear();
@@ -164,6 +167,7 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
             released = false;
             active.context(this);
         }
+        sqlSession = session;
         starting = false;
         return active;
     }
@@ -179,6 +183,11 @@ final class ModuleCallRecorder implements ObservationHandler<ModuleCallContext>,
         recording = null;
         current.remove();
         scopes.remove();
+    }
+
+    void recordSql(org.springframework.core.env.Environment environment, SqlHitEvidence.Key hit) {
+        RecordingSession session = sqlSession;
+        if (session != null) session.recordSql(environment, hit);
     }
 
     synchronized boolean hasRecordingState() {

@@ -55,7 +55,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @ExtendWith(OutputCaptureExtension.class)
 class AttributionTest {
     @Test
-    void ac_arch_41_ac_arch_43_commit_failure_and_rollback_match_in_both_modes() throws Exception {
+    void ac_arch_43_own_table_and_cross_owner_outcomes_match_in_both_modes() throws Exception {
+        for (String mode : new String[] {"internal", "loopback"}) {
+            run(mode, context -> {
+                var ledger = context.getBean(LedgerConsumer.class).writes();
+                assertThat(OrderCommit.call(ledger, 1, false)).isEqualTo(1);
+                assertThrows(RuntimeException.class, () -> OrderCommit.call(ledger, 2, true));
+                violation(context.getBean(CommitWork.class).failure(), "ledger", "orders", "orders");
+            });
+        }
+    }
+
+    @Test
+    void ac_arch_41_commit_failure_and_rollback_match_in_both_modes() throws Exception {
         for (String mode : new String[] {"internal", "loopback"}) {
             run(mode, context -> {
                 var work = context.getBean(CommitWork.class);

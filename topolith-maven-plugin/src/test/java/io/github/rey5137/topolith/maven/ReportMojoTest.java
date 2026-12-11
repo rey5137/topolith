@@ -1,13 +1,18 @@
 package io.github.rey5137.topolith.maven;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPathFactory;
 
+import io.github.rey5137.topolith.core.BoundaryBaseline;
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
 import org.apache.maven.execution.DefaultMavenExecutionResult;
 import org.apache.maven.execution.MavenSession;
@@ -93,6 +98,162 @@ class ReportMojoTest {
         assertTrue(Files.readString(temp.resolve("target/topolith/report/payment.json"))
                 .contains("\"coverage\": \"verified\""));
         return mojo;
+    }
+
+    @Test
+    void ac_rep_36_recorded_table_changes_from_blocker_to_cost_in_both_reports() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        assertFalse(Files.readString(temp.resolve("target/topolith/report/payment.json")).contains("SHARED_TABLE"));
+        sqlSidecar(mojo);
+        mojo.failOn = "blocker";
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().startsWith("TL0082:"));
+        assertSqlReports("BLOCKER");
+
+        write(BoundaryBaseline.resource("payment"), "table payment -> public.orders\ntable-frozen\n");
+        mojo.execute();
+        assertSqlReports("COST");
+    }
+
+    @Test
+    void ac_rep_38_rejects_a_recorded_table_baseline_from_an_unrelated_jar() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        sqlSidecar(mojo);
+        mojo.failOn = "blocker";
+        Path jar = temp.resolve("unrelated.jar");
+        try (var out = new JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new JarEntry(BoundaryBaseline.resource("payment")));
+            out.write("table payment -> public.orders\n".getBytes(StandardCharsets.UTF_8));
+        }
+        mojo.runtimeClasspathElements = List.of(jar.toString());
+
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0030:"), message);
+        assertTrue(message.contains(jar.toString()), message);
+    }
+
+    @Test
+    void ac_rep_38_accepts_a_split_resource_directory_without_another_modules_descriptor() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        sqlSidecar(mojo);
+        mojo.failOn = "blocker";
+        Path resources = temp.resolve("resources");
+        Path baseline = resources.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "table payment -> public.orders\n");
+        Path descriptor = resources.resolve("META-INF/topolith/modules/inventory.properties");
+        Files.createDirectories(descriptor.getParent());
+        Files.writeString(descriptor, "format-version=1\nid=inventory\npackage=example.inventory\napi-version=1\n");
+        mojo.runtimeClasspathElements = List.of(resources.toString());
+
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0030:"), message);
+        assertTrue(message.contains(resources.toString()), message);
+
+        Files.delete(descriptor);
+        mojo.execute();
+        assertSqlReports("COST");
+    }
+
+    @Test
+    void ac_rep_38_rejects_two_accepted_baseline_copies_instead_of_merging_them() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        sqlSidecar(mojo);
+        mojo.failOn = "blocker";
+        String resource = BoundaryBaseline.resource("payment");
+        write(resource, "table-frozen\n");
+        Path resources = temp.resolve("resources");
+        Path duplicate = resources.resolve(resource);
+        Files.createDirectories(duplicate.getParent());
+        Files.writeString(duplicate, "table payment -> public.orders\n");
+        mojo.runtimeClasspathElements = List.of(resources.toString());
+
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0030:"), message);
+        assertTrue(message.contains(temp.resolve("classes").toString()), message);
+        assertTrue(message.contains(resources.toString()), message);
+    }
+
+    @Test
+    void ac_rep_38_rejects_duplicate_baselines_when_a_directory_root_is_a_symlink() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        sqlSidecar(mojo);
+        mojo.failOn = "blocker";
+        String resource = BoundaryBaseline.resource("payment");
+        write(resource, "table payment -> public.orders\n");
+        Path resources = temp.resolve("resources");
+        Path duplicate = resources.resolve(resource);
+        Files.createDirectories(duplicate.getParent());
+        Files.writeString(duplicate, "table-frozen\n");
+        Path link = Files.createSymbolicLink(temp.resolve("linked-resources"), resources);
+        mojo.runtimeClasspathElements = List.of(link.toString());
+
+        String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
+        assertTrue(message.startsWith("TL0030:"), message);
+        assertTrue(message.contains(temp.resolve("classes").toString()), message);
+        assertTrue(message.contains(link.toString()), message);
+    }
+
+    @Test
+    void ac_rep_37_report_rejects_invalid_sql_sidecars_under_both_fail_on_settings() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path sidecar = sqlSidecar(mojo);
+        String valid = Files.readString(sidecar);
+        for (String malformed : List.of(valid.replace("\"count\":2", "\"count\":0"),
+                valid.replace("\"single-data-source\":true", "\"single-data-source\":\"true\""),
+                valid.stripTrailing(),
+                valid + valid.substring(valid.indexOf('\n') + 1))) {
+            Files.writeString(sidecar, malformed);
+            assertRecordedFailure(mojo, "TL0083");
+        }
+        Files.writeString(sidecar, valid.replace("\"run-id\":\"run\"", "\"run-id\":\"foreign\""));
+        assertRecordedFailure(mojo, "TL0084");
+        Files.writeString(sidecar, valid.replace("\"participant-id\":\"p\"", "\"participant-id\":\"foreign\""));
+        assertRecordedFailure(mojo, "TL0084");
+        Files.writeString(sidecar, valid);
+        Files.writeString(sidecar.resolveSibling("unlisted.jsonl"), valid);
+        assertRecordedFailure(mojo, "TL0084");
+        Files.delete(sidecar.resolveSibling("unlisted.jsonl"));
+        Files.delete(sidecar);
+        assertRecordedFailure(mojo, "TL0084");
+    }
+
+    @Test
+    void ac_rep_37_duplicate_sql_claim_names_its_sidecar() throws Exception {
+        ReportMojo mojo = recordedFixture();
+        Path sidecar = sqlSidecar(mojo);
+        Path manifest = sidecar.getParent().getParent().resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("}],\"contexts\"",
+                "},{\"id\":\"q\",\"status\":\"complete\",\"files\":[],\"sql-files\":[\"sql/p.jsonl\"]}],\"contexts\""));
+        assertRecordedFailure(mojo, "TL0083");
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().contains("sql/p.jsonl"));
+    }
+
+    private Path sqlSidecar(ReportMojo mojo) throws Exception {
+        Path run = Path.of(mojo.recordingDirectory, "runs", "run");
+        Path manifest = run.resolve("manifest.json");
+        Files.writeString(manifest, Files.readString(manifest).replace("\"files\":[\"Test.jsonl\"]",
+                "\"sql-files\":[\"sql/p.jsonl\"],\"files\":[\"Test.jsonl\"]"));
+        Files.createDirectories(run.resolve("sql"));
+        return Files.writeString(run.resolve("sql/p.jsonl"),
+                SqlHitEvidence.format("run", "p", Map.of(new SqlHitEvidence.Key("payment", "main",
+                        "public.orders", "order", "PaymentQuery.jdbc", true), 2L)));
+    }
+
+    private void assertSqlReports(String severity) throws Exception {
+        Path report = temp.resolve("target/topolith/report");
+        String json = Files.readString(report.resolve("payment.json"));
+        String markdown = Files.readString(report.resolve("payment.md"));
+        for (String value : List.of(severity, "SHARED_TABLE", "recorded", "PaymentQuery.jdbc", "public.orders")) {
+            assertTrue(json.contains(value), json);
+            assertTrue(markdown.contains(value.replace(".", "\\.")), markdown);
+        }
+        assertTrue(json.contains("\"report-version\": 1"), json);
+        assertTrue(json.contains("\"source\": \"recorded\""), json);
+        assertTrue(json.contains("\"data-source\": \"main\""), json);
+        assertTrue(json.contains("\"count\": \"2\""), json);
+        assertTrue(markdown.contains("| evidence.source | recorded |"), markdown);
+        assertTrue(markdown.contains("| evidence.data-source | main |"), markdown);
+        assertTrue(markdown.contains("| evidence.count | 2 |"), markdown);
     }
 
     private void assertRecordedFailure(ReportMojo mojo, String code) throws Exception {

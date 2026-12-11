@@ -56,7 +56,9 @@ repository, found through the declaring class or resource and not through the be
 covers an internal module fails with `TL0018`; an internal module bean that makes an auto-configuration back off
 fails with `TL0031` (persistence beans fail with `TL0019`).
 
-## Planned
+## Data ownership
 
-An optional bridge to Spring Modulith's verification and data-ownership checks are on the [roadmap](roadmap.md); they
-are not in 0.1.0; see the [roadmap](roadmap.md) for what is planned.
+Spring tests can also check which module's tables each SQL statement touches. See
+[Data ownership](data-ownership.md) for attribution, the one-time table baseline and recording.
+
+An optional bridge to Spring Modulith's verification is on the [roadmap](roadmap.md).

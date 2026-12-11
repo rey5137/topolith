@@ -1021,6 +1021,25 @@ never fails startup: count and name it in the summary as an unreadable migration
 
 Source: M18.2 review round 2. R-ARCH-08.
 
+### D-292 — Launcher-session boundary for freezing and pruning tables
+
+A `warn` freeze or prune writes at JUnit Platform launcher-session close, using the cross-owner pairs seen by every
+Spring context in that JVM. Each write flag applies only to resources loaded by a `warn` context with that flag.
+Run freeze and prune in a single test JVM (`-DforkCount=1` with Maven). A second fork
+attempting to freeze the same baseline fails TL0030 on the marker and leaves the file unchanged. Without a launcher
+session, freeze and prune write nothing and log a warning.
+
+Source: owner, M18.3 continuation. R-ARCH-03, AC-ARCH-51, AC-ARCH-52, AC-ARCH-61.
+
+### D-293 — Baseline encoding for DataSource names and schema-less tables
+
+Double-quote a DataSource bean name containing `:`, `.`, `"`, whitespace or `->`. Escape a quote inside the name
+with `""`. Leave ordinary bean names unquoted. For example, `table orders -> "read:replica":public.orders`.
+When the SQL specifies no schema and the connection supplies no default, use the bare table name, as in
+`table orders -> orders`. The writer, parser and offline report use the same identity.
+
+Source: owner, M18.3 review. R-ARCH-03, AC-ARCH-53, AC-REP-38. Amends D-288.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

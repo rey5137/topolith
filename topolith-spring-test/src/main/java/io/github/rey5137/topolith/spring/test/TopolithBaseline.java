@@ -4,13 +4,14 @@ import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.library.freeze.TextFileBasedViolationStore;
 import io.github.rey5137.topolith.core.ApiDescriptor;
 import io.github.rey5137.topolith.core.BoundaryBaseline;
+import io.github.rey5137.topolith.core.BoundaryBaseline.Contents;
 import io.github.rey5137.topolith.core.BoundaryBaseline.Violation;
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.ModuleDescriptor;
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,8 +25,8 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 
 /**
- * Generates the packaged baseline from the frozen ArchUnit store (R-ARCH-03, D-25, D-57). Only the non-API access
- * rule is packaged: it is the one the startup check consumes. Call it from a test or a {@code main} of the adopter
+ * Updates the non-API class references from the frozen ArchUnit store, preserving table entries (R-ARCH-03).
+ * Call it from a test or a {@code main} of the adopter
  * after freezing, with the module's resource directory (for example {@code target/classes}) as the output.
  */
 @Incubating
@@ -38,8 +39,8 @@ public final class TopolithBaseline {
     /**
      * Writes {@code META-INF/topolith/baseline/<id>.txt} under {@code outputDir} for every module with a frozen
      * non-API access violation, found in the store of ArchUnit's configuration, and returns the files written. A
-     * stale file of a module in {@code modules} that has no violation left is deleted after the new files are
-     * written. A module's file is written only when its descriptor is under {@code outputDir}
+     * stale file of a module in {@code modules} is deleted when no class references, table pairs or freeze marker
+     * remain. A module's file is written only when its descriptor is under {@code outputDir}
      * ({@code META-INF/topolith/modules/<id>.properties}): a baseline lives in the class-path root of its descriptor
      * (D-63), so violations of other modules in the store are skipped and their files left alone. Fails when
      * {@code freeze.store} names a custom store class, and with {@link IllegalArgumentException} when
@@ -57,7 +58,7 @@ public final class TopolithBaseline {
     /**
      * Like {@link #generate(Collection, Collection, Path)}, but writes the files of the named modules into any
      * directory, such as {@code src/main/resources}, with no descriptor needed there (D-63). Only the named modules
-     * are written, and only their stale files deleted. Fails with {@link IllegalArgumentException} when no id is
+     * are written, and only their empty baselines deleted. Fails with {@link IllegalArgumentException} when no id is
      * given or an id is not in {@code modules}.
      */
     public static List<Path> generate(Collection<ModuleDescriptor> modules, Collection<ApiDescriptor> apis,
@@ -88,19 +89,27 @@ public final class TopolithBaseline {
         }
         try {
             List<Path> written = new ArrayList<>();
-            if (!byModule.isEmpty()) {
-                Files.createDirectories(outputDir.resolve(BoundaryBaseline.DIRECTORY));
-            }
-            for (Map.Entry<String, Set<Violation>> entry : byModule.entrySet()) {
-                Path file = outputDir.resolve(BoundaryBaseline.resource(entry.getKey()));
-                Files.writeString(file, BoundaryBaseline.format(entry.getValue()), StandardCharsets.UTF_8);
-                written.add(file);
-            }
-            for (ModuleDescriptor module : modules) {
-                if (selected.test(module.id()) && !byModule.containsKey(module.id())) {
-                    Files.deleteIfExists(outputDir.resolve(BoundaryBaseline.resource(module.id())));
+            TableBaselineRun.withWriteLock(() -> {
+                Map<Path, Contents> updated = new TreeMap<>();
+                for (String id : modules.stream().map(ModuleDescriptor::id).filter(selected).sorted().toList()) {
+                    Path file = outputDir.resolve(BoundaryBaseline.resource(id));
+                    Contents existing = Files.exists(file)
+                            ? BoundaryBaseline.readTableEntries(Files.newInputStream(file), file.toString())
+                            : new Contents(Set.of(), Set.of(), false);
+                    updated.put(file, new Contents(byModule.getOrDefault(id, Set.of()), existing.tables(),
+                            existing.tableFrozen()));
                 }
-            }
+                for (var entry : updated.entrySet()) {
+                    Contents baseline = entry.getValue();
+                    Path file = entry.getKey();
+                    if (baseline.violations().isEmpty() && baseline.tables().isEmpty() && !baseline.tableFrozen()) {
+                        Files.deleteIfExists(file);
+                    } else {
+                        RecordingFiles.atomic(file, BoundaryBaseline.format(baseline));
+                        written.add(file);
+                    }
+                }
+            });
             return written;
         } catch (IOException e) {
             throw new UncheckedIOException(e);

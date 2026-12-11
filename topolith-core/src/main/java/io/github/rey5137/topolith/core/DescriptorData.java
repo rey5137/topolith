@@ -7,11 +7,11 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import io.github.rey5137.topolith.core.internal.Identity;
+
 /** The raw fields of one descriptor and the D-27 value rules, shared by both builders and the parser. */
 final class DescriptorData {
     static final int FORMAT_VERSION = 1;
-    static final int MAX_ID_LENGTH = 63;
-    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
     private static final Pattern VERSION = Pattern.compile("[0-9]+([.-].*)?");
 
     final boolean module;
@@ -32,10 +32,6 @@ final class DescriptorData {
     DescriptorData(boolean module, String id) {
         this.module = module;
         this.id = id;
-    }
-
-    static boolean validId(String value) {
-        return value.length() <= MAX_ID_LENGTH && ID.matcher(value).matches();
     }
 
     static boolean validPackage(String value) {
@@ -71,9 +67,9 @@ final class DescriptorData {
         if (id == null || id.isEmpty()) {
             found.add(bad(where, "id", "is missing", "Add id=<module id>."));
         } else {
-            if (!validId(id)) {
+            if (!Identity.validId(id)) {
                 found.add(bad(where, "id", "'" + id + "' is not a valid id: use lower-case letters, digits and "
-                        + "single hyphens, starting with a letter, at most " + MAX_ID_LENGTH + " characters",
+                        + "single hyphens, starting with a letter, at most " + Identity.MAX_ID_LENGTH + " characters",
                         "Rename the id, for example 'order-history'."));
             }
             if (source != null && !fileName(source).equals(id + ".properties")) {
@@ -116,9 +112,9 @@ final class DescriptorData {
         }
         if (module) {
             checkPackage(found, where);
-            checkList(found, where, "audiences", audiences, DescriptorData::validId, "an audience name (a module id)");
-            checkList(found, where, "requires", requires, DescriptorData::validId, "a module id");
-            checkList(found, where, "optional", optional, DescriptorData::validId, "a module id");
+            checkList(found, where, "audiences", audiences, Identity::validId, "an audience name (a module id)");
+            checkList(found, where, "requires", requires, Identity::validId, "a module id");
+            checkList(found, where, "optional", optional, Identity::validId, "a module id");
             if (id != null && (requires.contains(id) || optional.contains(id))) {
                 found.add(bad(where, requires.contains(id) ? "requires" : "optional",
                         "module '" + id + "' lists itself", "Remove the module's own id from the list."));

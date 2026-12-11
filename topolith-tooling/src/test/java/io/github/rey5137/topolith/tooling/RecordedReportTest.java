@@ -3,6 +3,15 @@ package io.github.rey5137.topolith.tooling;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import io.github.rey5137.topolith.core.BoundaryBaseline;
+import io.github.rey5137.topolith.core.TopolithCode;
+import io.github.rey5137.topolith.core.TopolithException;
+import io.github.rey5137.topolith.core.internal.RecordingFiles;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
+import io.github.rey5137.topolith.core.internal.SqlHitEvidence.Key;
 
 import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
@@ -31,6 +40,156 @@ class RecordedReportTest {
         var values = new java.util.LinkedHashMap<String, Boolean>();
         io.github.rey5137.topolith.core.internal.RecordingFiles.CAPABILITIES.forEach(key -> values.put(key, false));
         return io.github.rey5137.topolith.core.internal.RecordingFiles.encode(values);
+    }
+
+    @Test
+    void ac_rep_37_ac_rep_38_aggregate_participants_and_match_resolved_names_offline() throws Exception {
+        Path run = directory.resolve("runs/run-1");
+        Files.createDirectories(run.resolve("sql"));
+        Files.writeString(run.resolve("claim.json"), RecordingFiles.encode(RecordingFiles.claim("run-1")));
+        var first = Map.of(
+                hit("main", "public.orders", true), 2L,
+                hit("ledger", "warehouse.accounting.orders", false), 7L,
+                hit("backup", "warehouse.accounting.orders", false), 11L,
+                hit("reporting", "public.orders", false), 13L,
+                new Key("catalog", "ledger", "public.products", "inventory", "ProductQuery.run", true), 17L);
+        Files.writeString(run.resolve("sql/a.jsonl"), SqlHitEvidence.format("run-1", "a", first));
+        Files.writeString(run.resolve("sql/b.jsonl"), SqlHitEvidence.format("run-1", "b",
+                Map.of(hit("main", "public.orders", true), 3L, hit("reporting", "public.orders", true), 19L)));
+        var participants = List.of(
+                Map.of("id", "a", "status", "complete", "files", List.of(), "sql-files", List.of("sql/a.jsonl")),
+                Map.of("id", "b", "status", "complete", "files", List.of(), "sql-files", List.of("sql/b.jsonl")));
+        var manifest = RecordingFiles.manifest("run-1", "complete", "launcher-session", null, List.of(),
+                participants, List.of());
+        manifest.put("sql-files", List.of("sql/a.jsonl", "sql/b.jsonl"));
+        Files.writeString(run.resolve("manifest.json"), RecordingFiles.encode(manifest));
+
+        Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "table-frozen\n");
+        assertEquals(4, sqlFindings("order", Set.of()).size());
+        assertTrue(sqlFindings("order", Set.of()).stream()
+                .allMatch(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER));
+        Files.writeString(baseline, """
+                table payment -> public.orders
+                table payment -> ledger:warehouse.accounting.orders
+                table-frozen
+                """);
+        var findings = sqlFindings("order", Set.of());
+        assertEquals(4, findings.size());
+        assertSqlFinding(findings, "main", ExtractionReport.Severity.COST, "5");
+        assertSqlFinding(findings, "ledger", ExtractionReport.Severity.COST, "7");
+        assertSqlFinding(findings, "backup", ExtractionReport.Severity.BLOCKER, "11");
+        assertSqlFinding(findings, "reporting", ExtractionReport.Severity.BLOCKER, "32");
+        assertEquals(findings, sqlFindings("payment", Set.of()));
+        assertTrue(sqlFindings("payment", Set.of("order")).isEmpty());
+    }
+
+    @Test
+    void ac_rep_38_matches_a_quoted_bean_and_bare_table_offline() throws Exception {
+        Key quoted = hit("read:replica.\" reporting->", "public.orders", false);
+        writeSqlRun("launcher-session", null, Map.of(quoted, 2L, hit("main", "orders", true), 3L));
+        Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "table payment -> \"read:replica.\"\" reporting->\":public.orders\n"
+                + "table payment -> orders\ntable-frozen\n");
+
+        var findings = sqlFindings("order", Set.of());
+        assertEquals(2, findings.size());
+        assertSqlFinding(findings, quoted.dataSource(), ExtractionReport.Severity.COST, "2");
+        assertSqlFinding(findings, "main", ExtractionReport.Severity.COST, "3");
+    }
+
+    @Test
+    void ac_rep_37_rejects_a_malformed_module_or_owner_id() throws Exception {
+        for (Key key : List.of(new Key("BAD!", "main", "orders", "order", "PaymentQuery.run", true),
+                new Key("payment", "main", "orders", "BAD!", "PaymentQuery.run", true),
+                new Key("payment", "main", "orders", "a".repeat(64), "PaymentQuery.run", true))) {
+            Path sidecar = writeSqlRun("launcher-session", null, Map.of(key, 1L));
+            assertMalformedSidecar(sidecar);
+        }
+    }
+
+    @Test
+    void ac_rep_37_malformed_sql_diagnostic_takes_precedence_over_a_class_inventory_mismatch() throws Exception {
+        Path sidecar = writeSqlRun("maven-executions", List.of("Missing"),
+                Map.of(hit("main", "public.orders", true), 1L));
+        assertEquals(TopolithCode.TL0084, assertThrows(TopolithException.class,
+                () -> sqlFindings("order", Set.of())).code());
+
+        Files.writeString(sidecar, Files.readString(sidecar).replace("\"count\":1", "\"count\":0"));
+        assertMalformedSidecar(sidecar);
+    }
+
+    @Test
+    void ac_rep_37_malformed_sql_evidence_precedes_missing_or_extra_claimed_files() throws Exception {
+        Path sidecar = writeSqlRun("launcher-session", null, Map.of(hit("main", "public.orders", true), 1L));
+        Path run = sidecar.getParent().getParent();
+        Path envelope = run.resolve("manifest.json");
+        String original = Files.readString(envelope);
+        String valid = Files.readString(sidecar);
+        Path extra = run.resolve("Unclaimed.jsonl");
+        Path extraSql = sidecar.getParent().resolve("extra.jsonl");
+
+        Files.writeString(envelope, original.replace("\"files\":[]", "\"files\":[\"Missing.jsonl\"]"));
+        assertMalformedBeforeInventory(sidecar, valid);
+        Files.writeString(envelope, original);
+        Files.createFile(extra);
+        assertMalformedBeforeInventory(sidecar, valid);
+        Files.delete(extra);
+        Files.createFile(extraSql);
+        assertMalformedBeforeInventory(sidecar, valid);
+        Files.delete(extraSql);
+        Files.writeString(envelope, original.replace("[\"sql/p.jsonl\"]", "[\"sql/missing.jsonl\",\"sql/p.jsonl\"]"));
+        assertMalformedBeforeInventory(sidecar, valid);
+    }
+
+    private void assertMalformedBeforeInventory(Path sidecar, String valid) throws Exception {
+        Files.writeString(sidecar, valid);
+        assertEquals(TopolithCode.TL0084, assertThrows(TopolithException.class,
+                () -> sqlFindings("order", Set.of())).code());
+        Files.writeString(sidecar, valid.replace("\"count\":1", "\"count\":0"));
+        assertMalformedSidecar(sidecar);
+    }
+
+    private void assertMalformedSidecar(Path sidecar) {
+        var failure = assertThrows(TopolithException.class, () -> sqlFindings("order", Set.of()));
+        assertEquals(TopolithCode.TL0083, failure.code());
+        assertTrue(failure.getMessage().contains(sidecar.toString()), failure.getMessage());
+    }
+
+    private Path writeSqlRun(String scope, List<String> expected, Map<Key, Long> hits) throws Exception {
+        Path run = directory.resolve("runs/run-1");
+        Files.createDirectories(run.resolve("sql"));
+        Files.writeString(run.resolve("claim.json"), RecordingFiles.encode(RecordingFiles.claim("run-1")));
+        String sql = "sql/p.jsonl";
+        var participant = Map.of("id", "p", "status", "complete", "files", List.of(), "sql-files", List.of(sql));
+        var manifest = RecordingFiles.manifest("run-1", "complete", scope, expected, List.of(),
+                List.of(participant), List.of());
+        manifest.put("sql-files", List.of(sql));
+        Files.writeString(run.resolve("manifest.json"), RecordingFiles.encode(manifest));
+        return Files.writeString(run.resolve(sql), SqlHitEvidence.format("run-1", "p", hits));
+    }
+
+    private static Key hit(String bean, String table, boolean single) {
+        return new Key("payment", bean, table, "order", "PaymentQuery.run", single);
+    }
+
+    private List<ExtractionReport.Finding> sqlFindings(String module, Set<String> peers) throws Exception {
+        var model = ClassPathModel.read(List.of(directory));
+        return RecordedEvidence.readRun(directory, "run-1", module, 10, model, new CallSiteIndex(model), peers)
+                .findings();
+    }
+
+    private static void assertSqlFinding(List<ExtractionReport.Finding> findings, String bean,
+            ExtractionReport.Severity severity, String count) {
+        var finding = findings.stream().filter(row -> bean.equals(row.evidence().get("data-source")))
+                .findFirst().orElseThrow();
+        assertEquals(ExtractionReport.Kind.SHARED_TABLE, finding.kind());
+        assertEquals(severity, finding.severity());
+        assertEquals(count, finding.evidence().get("count"));
+        assertEquals("recorded", finding.evidence().get("source"));
+        assertEquals("PaymentQuery.run", finding.evidence().get("call-site"));
     }
 
     @Test

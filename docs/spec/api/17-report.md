@@ -59,7 +59,7 @@ and `call-site` as defined in R-REP-03 (D-228).
 | `PROHIBITED_TYPE` | `contract` or `event` (the subject), `type` (the prohibited type), `member` (where it is used) |
 | `UNROUTABLE_CONTRACT` | Blocker: `contract`, `member` (the unroutable method). Cost (D-224), with the affected methods in `members` and no `member`: `contract`, `http-interface` (a D-49 HTTP interface extending it) for a contract that carries no `@HttpExchange`, or `contract` alone for a partly annotated contract |
 | `SHARED_TABLE` | `table` (the moved module's entity table, `catalog.schema.name` with absent parts left out), `entity` (the moved module's), then `other-entity` (another module's) or `migration` (class-path-relative path of the outside script) |
-| `SHARED_TABLE` (recorded) | `source` (`recorded`), `module` (attributed id), `table` (resolved name), `owner` (module id), `call-site` (SQL calling site), `count` (hits) |
+| `SHARED_TABLE` (recorded) | `source` (`recorded`), `module` (attributed id), `data-source` (bean name), `table` (resolved name), `owner` (module id), `call-site` (SQL calling site), `count` (hits) |
 | `REMOTE_CALL_SITE` | `caller` (class), `callee` (contract), `count` (call sites) |
 | `TRANSACTIONAL_BOUNDARY` | `caller` (class), `member` (transactional method), `count` (remote calls) |
 | `CALL_IN_LOOP` | `caller` (class), `callee` (contract), `member` (origin method) |
@@ -197,8 +197,9 @@ counts across that run's sidecars.
 
 For each hit, compare the recorded, resolved table text with the attributed module's R-ARCH-03 baseline. Use
 `<schema>.<table>` for a hit from a one-`DataSource` context and `<bean>:<schema>.<table>` otherwise, keeping
-any explicit catalog before the schema. The hit supplies the bean name and context's line form, so the report
-can match the text without a database connection. Only a matching `table` pair freezes the hit. A
+any explicit catalog before the schema and using R-ARCH-03's bean quoting and bare-table encoding (D-293).
+Reject baselines outside the descriptor root or an allowed resource directory, and reject duplicate copies
+with TL0030 (D-63). The hit supplies the bean name and context's line form for matching without a database. Only a matching `table` pair freezes the hit. A
 `table-frozen` marker alone supplies no pair. A finding is a `BLOCKER` if any hit in it is unfrozen and a
 `COST` if all are frozen. Under `fail-on=blocker`, an unfrozen hit fails the goal with TL0082. A frozen hit alone
 passes. Keep the static `SHARED_TABLE` findings and `report-version: 1`. A malformed sidecar fails with TL0083.

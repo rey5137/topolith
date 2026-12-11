@@ -114,6 +114,15 @@ class MigrationTablesToolingTest {
     }
 
     @Test
+    void ac_rep_09_a_null_yaml_key_is_not_a_change() {
+        assertEquals(Set.of("orders"), tables("yaml", """
+                changes:
+                  - ~: {tableName: ignored}
+                  - createTable: {tableName: orders}
+                """));
+    }
+
+    @Test
     void ac_rep_09_yaml_flow_mappings_are_parsed_as_changes() {
         assertEquals(Set.of("orders", "named"), tables("yaml", """
                 changes:

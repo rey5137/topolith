@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import io.github.rey5137.topolith.core.Incubating;
 import io.github.rey5137.topolith.core.TopolithCode;
@@ -23,6 +24,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 public final class SqlHitEvidence {
     public static final String FILES = "sql-files";
     private static final String MANIFEST = "manifest.json";
+    private static final Pattern SQL_FILE = Pattern.compile("sql/[^/\\\\]+\\.jsonl");
 
     private SqlHitEvidence() { }
 
@@ -80,7 +82,7 @@ public final class SqlHitEvidence {
         if (!envelope.containsKey(FILES)) return paths;
         if (!(envelope.get(FILES) instanceof List<?> entries)) throw malformed(run, MANIFEST);
         for (Object entry : entries) {
-            if (!(entry instanceof String name) || !name.matches("sql/[^/\\\\]+\\.jsonl") || name.indexOf(0) >= 0) {
+            if (!(entry instanceof String name) || !SQL_FILE.matcher(name).matches() || name.indexOf(0) >= 0) {
                 throw malformed(run, MANIFEST);
             }
             if (!paths.add(name)) throw malformed(run, name);

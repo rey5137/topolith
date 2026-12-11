@@ -144,20 +144,21 @@ final class OwnershipDataSource implements DataSource {
         }
 
         @Override public Object invoke(Object self, Method method, Object[] args) throws Throwable {
-            switch (method.getName()) {
-                case "getConnection": return wrapped;
-                case "execute", "executeQuery", "executeUpdate", "executeLargeUpdate":
+            String methodName = method.getName();
+            switch (methodName) {
+                case "getConnection" -> { return wrapped; }
+                case "execute", "executeQuery", "executeUpdate", "executeLargeUpdate" -> {
                     String sql = sql(args);
                     if (sql != null) listener.check(beanName, connection, List.of(sql));
-                    break;
-                case "executeBatch", "executeLargeBatch":
+                }
+                case "executeBatch", "executeLargeBatch" -> {
                     return executeBatch(self, method, args);
-                default:
-                    break;
+                }
+                default -> { }
             }
             Object result = OwnershipDataSource.invoke(self, statement, method, args);
-            if (method.getName().equals("addBatch")) batch.add(sql(args));
-            if (method.getName().equals("clearBatch") || method.getName().equals("close")) batch.clear();
+            if (methodName.equals("addBatch")) batch.add(sql(args));
+            else if (methodName.equals("clearBatch") || methodName.equals("close")) batch.clear();
             if (result instanceof ResultSet rows) {
                 return proxy(ResultSet.class, (view, operation, values) -> operation.getName().equals("getStatement")
                         ? self : OwnershipDataSource.invoke(view, rows, operation, values));

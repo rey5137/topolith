@@ -104,7 +104,7 @@ public final class MigrationTableNames {
                         directives.group(3).contains("relativeToChangelogFile:true"),
                         directives.group(1).equalsIgnoreCase("includeAll") ? "includeAll" : "include"));
             }
-            var names = new ReadNames();
+            var names = new TableNames();
             names.sql(text, createdOnly);
             return names.result();
         }
@@ -180,6 +180,7 @@ public final class MigrationTableNames {
 
     private static String sqlCode(String text) {
         StringBuilder code = new StringBuilder();
+        var dollar = DOLLAR.matcher(text);
         for (int i = 0; i < text.length();) {
             char c = text.charAt(i);
             if (c == '\'' || c == '"' || c == '`' || c == '[') {
@@ -207,9 +208,8 @@ public final class MigrationTableNames {
                 }
                 code.append(' ');
             } else {
-                var dollar = DOLLAR.matcher(text).region(i, text.length());
                 if (c == '$' && (i == 0 || !Character.isJavaIdentifierPart(text.codePointBefore(i)))
-                        && dollar.lookingAt()) {
+                        && dollar.region(i, text.length()).lookingAt()) {
                     String quote = dollar.group();
                     int end = text.indexOf(quote, dollar.end());
                     i = end < 0 ? text.length() : end + quote.length();
@@ -220,21 +220,25 @@ public final class MigrationTableNames {
         return code.toString();
     }
 
-    private static final class ReadNames {
-        private final Set<Table> names = new TreeSet<>();
+    private static final class TableNames {
+        private final Set<Table> tables = new TreeSet<>();
         private boolean unreadable;
 
+        void add(Table table) {
+            tables.add(table);
+        }
+
         void sql(String text, boolean createdOnly) {
-            MigrationTableNames.sql(text, createdOnly, names, () -> unreadable = true);
+            MigrationTableNames.sql(text, createdOnly, tables, () -> unreadable = true);
         }
 
         Optional<Set<Table>> result() {
-            return unreadable ? Optional.empty() : Optional.of(names);
+            return unreadable ? Optional.empty() : Optional.of(tables);
         }
     }
 
     private static Optional<Set<Table>> xml(String text, List<Reference> references, boolean createdOnly) {
-        var names = new ReadNames();
+        var names = new TableNames();
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -266,7 +270,7 @@ public final class MigrationTableNames {
                         }
                         String name = reader.getAttributeValue(null, "tableName");
                         if (name != null && tableChange(element, createdOnly)) {
-                            names.names.add(new Table(reader.getAttributeValue(null, "catalogName"),
+                            names.add(new Table(reader.getAttributeValue(null, "catalogName"),
                                     reader.getAttributeValue(null, "schemaName"), name));
                         }
                     }
@@ -291,24 +295,24 @@ public final class MigrationTableNames {
 
     private static Optional<Set<Table>> structured(Iterable<Object> documents, List<Reference> references,
             boolean createdOnly) {
-        var names = new ReadNames();
+        var names = new TableNames();
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Object document : documents) collectChanges(document, names, references, seen, createdOnly);
         return names.result();
     }
 
     private static boolean tableChange(Object kind, boolean createdOnly) {
-        return createdOnly ? "createTable".equals(kind) : TABLE_CHANGES.contains(kind);
+        return createdOnly ? "createTable".equals(kind) : kind instanceof String name && TABLE_CHANGES.contains(name);
     }
 
-    private static void collectChanges(Object value, ReadNames names, List<Reference> references, Set<Object> seen,
+    private static void collectChanges(Object value, TableNames names, List<Reference> references, Set<Object> seen,
             boolean createdOnly) {
         if (value == null || !seen.add(value)) return;
         if (value instanceof Map<?, ?> mapping) {
             for (var entry : mapping.entrySet()) {
                 if (tableChange(entry.getKey(), createdOnly) && entry.getValue() instanceof Map<?, ?> change
                         && change.get("tableName") instanceof String table) {
-                    names.names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
+                    names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
                 }
                 if (entry.getKey() instanceof String kind && entry.getValue() instanceof Map<?, ?> change) {
                     if (createdOnly && kind.equals("sql") && change.get("sql") instanceof String sql) {

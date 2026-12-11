@@ -43,6 +43,7 @@ import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
 final class MigrationOwnership {
+    private static final String FLYWAY = "org.flywaydb.core.Flyway";
     static final String FLYWAY_INITIALIZER = "org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer";
     static final String LIQUIBASE = "liquibase.integration.spring.SpringLiquibase";
     static final String INITIALIZER_FLYWAY = "flyway";
@@ -65,7 +66,7 @@ final class MigrationOwnership {
         this.topology = topology;
         this.unresolved = unresolved;
         this.unreadable = unreadable;
-        flyway = ClassUtils.isPresent("org.flywaydb.core.Flyway", context.getClassLoader())
+        flyway = ClassUtils.isPresent(FLYWAY, context.getClassLoader())
                 ? FlywayClaims.runners(context, unreadable) : Map.of();
         liquibase = ClassUtils.isPresent(LIQUIBASE, context.getClassLoader())
                 ? initialized(context, SpringLiquibase.class) : Map.of();
@@ -82,7 +83,7 @@ final class MigrationOwnership {
         runners.forEach((runner, name) -> {
             List<Claim> found = new ArrayList<>();
             try {
-                if (ClassUtils.isPresent("org.flywaydb.core.Flyway", context.getClassLoader())) {
+                if (ClassUtils.isPresent(FLYWAY, context.getClassLoader())) {
                     FlywayClaims.collect(runner, module, sources, found, unresolved);
                 }
                 if (ClassUtils.isPresent(LIQUIBASE, context.getClassLoader())) {

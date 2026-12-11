@@ -16,12 +16,32 @@ protocol or broker.
 | Module boundaries | Checked in-process | Enforced by the network | Checked by descriptor-driven rules and at startup |
 | A module in another process | Not modelled | The default | `external` mode, per host, in configuration |
 | Changing topology | Not applicable | A rewrite of call sites | Change one `mode` and restart |
+| Call semantics | In-process: shared transactions and mutable arguments work | Network rules | Network rules in every mode, enforced in-process too |
 | Legacy one-service-per-repo code | Out of scope | Native shape | Adopt with a short checklist; consume as `external` until ready |
 | Misconfiguration | Depends on your wiring | Found at runtime | Fails startup with a `TLnnnn` code |
 | Business code | Modulith conventions | Client code per service | No framework base classes |
 
 Spring Modulith is complementary, not a competitor. It covers in-process boundaries but has no notion of a remote
 module. Topolith enforces its own module boundaries and does not depend on Modulith.
+
+## Isn't this location transparency again?
+
+No. Location transparency (remote EJB, RMI, CORBA) made remote calls look local, and it failed because the network
+always showed through: lost updates to shared objects, transactions that could not span processes, failures nobody
+handled. Topolith goes the other way and makes local calls follow network rules:
+
+- **By value.** A contract carries values only. No `Page`, `Stream`, entity or lazy proxy may appear in it (an
+  ArchUnit rule), and tests check internal calls by value by default, so a callee that mutates an argument fails
+  in-process.
+- **No shared transaction.** An internal call suspends the caller's transaction, exactly as an HTTP call would.
+- **Declared failure.** Declared exceptions keep their type across HTTP, transport failures become
+  `ModuleUnavailableException`, and every external client has timeouts.
+- **Tested in both shapes.** `loopback` mode sends in-process calls through the module's own HTTP routes, with
+  latency and fault injection, and the same contract tests can run as a mode matrix: internal, loopback and
+  external.
+
+External calls are still slower and can still fail in transit. Topolith does not pretend otherwise; it makes those
+differences part of the contract and lets you exercise them before production. See [Semantic parity](parity.md).
 
 ## Decisions it makes for you
 

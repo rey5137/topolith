@@ -1,9 +1,18 @@
 # Semantic parity
 
-Internal and external calls must behave the same way, or changing a mode becomes a trap. Code that only works
-in-process is a bug even when every internal-mode test passes.
+Topolith does not hide the network. It makes in-process calls follow the rules a network call already has:
+arguments and results are values, a call never joins the caller's transaction, and failures are declared. A contract
+that holds in `internal` mode then holds in `external` mode too, and changing a mode is a configuration change rather
+than a trap.
 
-## What holds in 0.1
+This is the opposite of classic location transparency (remote EJB, RMI), which made remote calls look local and
+broke when the network showed through. The modes are not identical: an external call is slower and can fail in
+transit. Those differences are part of every contract instead of being hidden, through mandatory timeouts and
+`ModuleUnavailableException`, and the [parity tools](#parity-tools) let you exercise them before production.
+
+Code that only works in-process is a bug even when every internal-mode test passes.
+
+## What holds
 
 | Concern | Rule | How it is enforced |
 |---|---|---|

@@ -29,18 +29,16 @@ final class TableBaselines {
     private final Map<String, Resource> resources;
     private final Set<TablePair> frozen;
     private final Set<TablePair> exercised = ConcurrentHashMap.newKeySet();
-    private final boolean singleSource;
     private final boolean freeze;
     private final boolean prune;
     private final Supplier<TableBaselineRun> sessions;
 
-    TableBaselines(ClassLoader loader, Set<String> modules, boolean singleSource, boolean freeze, boolean prune) {
-        this(loader, modules, singleSource, freeze, prune, RecordingSession::currentTableBaselines);
+    TableBaselines(ClassLoader loader, Set<String> modules, boolean freeze, boolean prune) {
+        this(loader, modules, freeze, prune, RecordingSession::currentTableBaselines);
     }
 
-    TableBaselines(ClassLoader loader, Set<String> modules, boolean singleSource, boolean freeze, boolean prune,
+    TableBaselines(ClassLoader loader, Set<String> modules, boolean freeze, boolean prune,
             Supplier<TableBaselineRun> sessions) {
-        this.singleSource = singleSource;
         this.freeze = freeze;
         this.prune = prune;
         this.sessions = sessions;
@@ -83,7 +81,7 @@ final class TableBaselines {
     }
 
     boolean observe(String module, Identity table) {
-        var pair = new TablePair(module, singleSource ? null : table.dataSource(), table.resolvedName());
+        var pair = new TablePair(module, table.dataSource(), table.resolvedName());
         TableBaselineRun run = sessions.get();
         if (run != null) run.collect(resources.get(module), freeze, prune, pair);
         if (!frozen.contains(pair)) return false;

@@ -175,8 +175,15 @@ class TopolithBoundaryCheckTest {
 
     @Test
     void ac_arch_53_malformed_table_line_fails_startup() throws Exception {
-        String malformed = "table alpha -> public..orders";
+        String malformed = "table alpha -> main:public...orders";
         run(fixture("fixture.beta.Hidden", malformed + "\n", true), TopolithCode.TL0030, "alpha.txt", malformed);
+    }
+
+    @Test
+    void ac_arch_53_beanless_table_line_invalidates_the_packaged_baseline() throws Exception {
+        String beanless = "table alpha -> public.orders";
+        run(fixture("fixture.beta.Hidden", PAIR + beanless + "\ntable-frozen\n", true),
+                TopolithCode.TL0030, "alpha.txt", beanless);
     }
 
     /** A second class-path root without a descriptor, holding {@code fixture.alpha.CallerTest}. */
@@ -249,7 +256,7 @@ class TopolithBoundaryCheckTest {
         Path other = Files.createDirectories(root.resolve(foreignRoot));
         Files.delete(classes.resolve("META-INF/topolith/modules/beta.properties"));
         Fixtures.module(other, "beta", "fixture.beta", List.of("fixture.beta.api"));
-        Fixtures.resource(other, BoundaryBaseline.resource("alpha"), PAIR + "table alpha -> public.orders\n");
+        Fixtures.resource(other, BoundaryBaseline.resource("alpha"), PAIR + "table alpha -> main:public.orders\n");
         run(new Path[] {classes, other}, TopolithCode.TL0030, other.toUri().toURL().toString(), "descriptor root");
     }
 

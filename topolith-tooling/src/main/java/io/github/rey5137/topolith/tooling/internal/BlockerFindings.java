@@ -78,7 +78,7 @@ public final class BlockerFindings {
         hits.forEach((hit, count) -> {
             boolean boundary = module.equals(hit.module()) || module.equals(hit.owner());
             if (!boundary || colocatedPeers.contains(hit.module()) || colocatedPeers.contains(hit.owner())) return;
-            var pair = new TablePair(hit.module(), hit.singleDataSource() ? null : hit.dataSource(), hit.table());
+            var pair = new TablePair(hit.module(), hit.dataSource(), hit.table());
             boolean frozen = baselines.computeIfAbsent(hit.module(), model::recordedBaseline).contains(pair);
             var site = new TableSite(hit.module(), hit.dataSource(), hit.table(), hit.owner(), hit.callSite());
             sites.merge(site, new TableHits(count, frozen), TableHits::merge);

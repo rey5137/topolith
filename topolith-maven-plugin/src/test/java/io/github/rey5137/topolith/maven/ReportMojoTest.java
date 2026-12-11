@@ -109,7 +109,12 @@ class ReportMojoTest {
         assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().startsWith("TL0082:"));
         assertSqlReports("BLOCKER");
 
-        write(BoundaryBaseline.resource("payment"), "table payment -> public.orders\ntable-frozen\n");
+        String baseline = BoundaryBaseline.resource("payment");
+        write(baseline, "table payment -> ordersDb:public.orders\ntable-frozen\n");
+        assertTrue(assertThrows(MojoFailureException.class, mojo::execute).getMessage().startsWith("TL0082:"));
+        assertSqlReports("BLOCKER");
+
+        write(baseline, "table payment -> billingDb:public.orders\ntable-frozen\n");
         mojo.execute();
         assertSqlReports("COST");
     }
@@ -122,7 +127,7 @@ class ReportMojoTest {
         Path jar = temp.resolve("unrelated.jar");
         try (var out = new JarOutputStream(Files.newOutputStream(jar))) {
             out.putNextEntry(new JarEntry(BoundaryBaseline.resource("payment")));
-            out.write("table payment -> public.orders\n".getBytes(StandardCharsets.UTF_8));
+            out.write("table payment -> billingDb:public.orders\n".getBytes(StandardCharsets.UTF_8));
         }
         mojo.runtimeClasspathElements = List.of(jar.toString());
 
@@ -139,7 +144,7 @@ class ReportMojoTest {
         Path resources = temp.resolve("resources");
         Path baseline = resources.resolve(BoundaryBaseline.resource("payment"));
         Files.createDirectories(baseline.getParent());
-        Files.writeString(baseline, "table payment -> public.orders\n");
+        Files.writeString(baseline, "table payment -> billingDb:public.orders\n");
         Path descriptor = resources.resolve("META-INF/topolith/modules/inventory.properties");
         Files.createDirectories(descriptor.getParent());
         Files.writeString(descriptor, "format-version=1\nid=inventory\npackage=example.inventory\napi-version=1\n");
@@ -164,7 +169,7 @@ class ReportMojoTest {
         Path resources = temp.resolve("resources");
         Path duplicate = resources.resolve(resource);
         Files.createDirectories(duplicate.getParent());
-        Files.writeString(duplicate, "table payment -> public.orders\n");
+        Files.writeString(duplicate, "table payment -> billingDb:public.orders\n");
         mojo.runtimeClasspathElements = List.of(resources.toString());
 
         String message = assertThrows(MojoFailureException.class, mojo::execute).getMessage();
@@ -179,7 +184,7 @@ class ReportMojoTest {
         sqlSidecar(mojo);
         mojo.failOn = "blocker";
         String resource = BoundaryBaseline.resource("payment");
-        write(resource, "table payment -> public.orders\n");
+        write(resource, "table payment -> billingDb:public.orders\n");
         Path resources = temp.resolve("resources");
         Path duplicate = resources.resolve(resource);
         Files.createDirectories(duplicate.getParent());
@@ -235,7 +240,7 @@ class ReportMojoTest {
                 "\"sql-files\":[\"sql/p.jsonl\"],\"files\":[\"Test.jsonl\"]"));
         Files.createDirectories(run.resolve("sql"));
         return Files.writeString(run.resolve("sql/p.jsonl"),
-                SqlHitEvidence.format("run", "p", Map.of(new SqlHitEvidence.Key("payment", "main",
+                SqlHitEvidence.format("run", "p", Map.of(new SqlHitEvidence.Key("payment", "billingDb",
                         "public.orders", "order", "PaymentQuery.jdbc", true), 2L)));
     }
 
@@ -249,10 +254,10 @@ class ReportMojoTest {
         }
         assertTrue(json.contains("\"report-version\": 1"), json);
         assertTrue(json.contains("\"source\": \"recorded\""), json);
-        assertTrue(json.contains("\"data-source\": \"main\""), json);
+        assertTrue(json.contains("\"data-source\": \"billingDb\""), json);
         assertTrue(json.contains("\"count\": \"2\""), json);
         assertTrue(markdown.contains("| evidence.source | recorded |"), markdown);
-        assertTrue(markdown.contains("| evidence.data-source | main |"), markdown);
+        assertTrue(markdown.contains("| evidence.data-source | billingDb |"), markdown);
         assertTrue(markdown.contains("| evidence.count | 2 |"), markdown);
     }
 

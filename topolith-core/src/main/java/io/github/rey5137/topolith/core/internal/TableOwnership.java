@@ -99,11 +99,10 @@ public final class TableOwnership {
     @Incubating
     public record Identity(String dataSource, String catalog, String schema, String table) {
         public String resolvedName() {
-            return prefix(catalog) + prefix(schema) + BoundaryBaseline.formatTableIdentifier(table);
-        }
-
-        private static String prefix(String name) {
-            return name.isEmpty() ? "" : BoundaryBaseline.formatTableIdentifier(name) + ".";
+            String name = BoundaryBaseline.formatTableIdentifier(table);
+            String qualified = schema.isEmpty() ? name : BoundaryBaseline.formatTableIdentifier(schema) + "." + name;
+            if (catalog.isEmpty()) return qualified;
+            return BoundaryBaseline.formatTableIdentifier(catalog) + (schema.isEmpty() ? ".." : ".") + qualified;
         }
     }
 }

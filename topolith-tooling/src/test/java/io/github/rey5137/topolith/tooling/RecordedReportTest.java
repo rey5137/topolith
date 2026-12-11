@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.tooling;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,6 +14,7 @@ import io.github.rey5137.topolith.core.TopolithException;
 import io.github.rey5137.topolith.core.internal.RecordingFiles;
 import io.github.rey5137.topolith.core.internal.SqlHitEvidence;
 import io.github.rey5137.topolith.core.internal.SqlHitEvidence.Key;
+import io.github.rey5137.topolith.core.internal.TableOwnership.Identity;
 
 import io.github.rey5137.topolith.tooling.internal.CallSiteIndex;
 import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
@@ -59,7 +61,7 @@ class RecordedReportTest {
                 new Key("catalog", "ledger", "public.products", "inventory", "ProductQuery.run", true), 17L);
         Files.writeString(run.resolve("sql/a.jsonl"), SqlHitEvidence.format("run-1", "a", first));
         Files.writeString(run.resolve("sql/b.jsonl"), SqlHitEvidence.format("run-1", "b",
-                Map.of(hit("main", "public.orders", true), 3L, hit("reporting", "public.orders", true), 19L)));
+                Map.of(hit("main", "public.orders", false), 3L, hit("reporting", "public.orders", true), 19L)));
         var participants = List.of(
                 Map.of("id", "a", "status", "complete", "files", List.of(), "sql-files", List.of("sql/a.jsonl")),
                 Map.of("id", "b", "status", "complete", "files", List.of(), "sql-files", List.of("sql/b.jsonl")));
@@ -75,7 +77,7 @@ class RecordedReportTest {
         assertTrue(sqlFindings("order", Set.of()).stream()
                 .allMatch(finding -> finding.severity() == ExtractionReport.Severity.BLOCKER));
         Files.writeString(baseline, """
-                table payment -> public.orders
+                table payment -> main:public.orders
                 table payment -> ledger:warehouse.accounting.orders
                 table-frozen
                 """);
@@ -96,12 +98,66 @@ class RecordedReportTest {
         Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
         Files.createDirectories(baseline.getParent());
         Files.writeString(baseline, "table payment -> \"read:replica.\"\" reporting->\":public.orders\n"
-                + "table payment -> orders\ntable-frozen\n");
+                + "table payment -> main:orders\ntable-frozen\n");
 
         var findings = sqlFindings("order", Set.of());
         assertEquals(2, findings.size());
         assertSqlFinding(findings, quoted.dataSource(), ExtractionReport.Severity.COST, "2");
         assertSqlFinding(findings, "main", ExtractionReport.Severity.COST, "3");
+    }
+
+    @Test
+    void ac_rep_38_a_pair_frozen_on_one_sole_bean_does_not_freeze_another() throws Exception {
+        writeSqlRun("launcher-session", null,
+                Map.of(hit("ordersDb", "public.orders", true), 2L, hit("billingDb", "public.orders", true), 3L));
+        Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "table payment -> ordersDb:public.orders\ntable-frozen\n");
+
+        var findings = sqlFindings("order", Set.of());
+        assertEquals(2, findings.size());
+        assertSqlFinding(findings, "ordersDb", ExtractionReport.Severity.COST, "2");
+        assertSqlFinding(findings, "billingDb", ExtractionReport.Severity.BLOCKER, "3");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"archive..orders, archive.orders", "archive.orders, archive..orders"})
+    void ac_rep_38_keeps_catalog_only_and_schema_only_hits_distinct(String frozen, String unfrozen) throws Exception {
+        var catalogOnly = new Identity("main", "archive", "", "orders");
+        var schemaOnly = new Identity("main", "", "archive", "orders");
+        writeSqlRun("launcher-session", null,
+                Map.of(hit("main", catalogOnly.resolvedName(), true), 2L,
+                        hit("main", schemaOnly.resolvedName(), true), 3L));
+        Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        Files.writeString(baseline, "table payment -> main:" + frozen + "\ntable-frozen\n");
+
+        var findings = sqlFindings("order", Set.of());
+        assertEquals(2, findings.size());
+        var severities = new HashMap<String, ExtractionReport.Severity>();
+        findings.forEach(finding -> severities.put(finding.evidence().get("table"), finding.severity()));
+        assertEquals(Map.of(frozen, ExtractionReport.Severity.COST, unfrozen, ExtractionReport.Severity.BLOCKER),
+                severities);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ac_rep_38_a_beanless_line_invalidates_the_entire_baseline(boolean single) throws Exception {
+        writeSqlRun("launcher-session", null, Map.of(hit("main", "public.orders", single), 1L));
+        Path baseline = directory.resolve(BoundaryBaseline.resource("payment"));
+        Files.createDirectories(baseline.getParent());
+        String qualified = "table payment -> main:public.orders\n";
+        String beanless = "table payment -> public.other";
+        String marker = "table-frozen\n";
+        Files.writeString(baseline, qualified + beanless + "\n" + marker);
+
+        var failure = assertThrows(TopolithException.class, () -> sqlFindings("order", Set.of()));
+        assertEquals(TopolithCode.TL0030, failure.code());
+        assertTrue(failure.getMessage().contains(baseline.getFileName().toString()), failure.getMessage());
+        assertTrue(failure.getMessage().contains(beanless), failure.getMessage());
+
+        Files.writeString(baseline, qualified + "table payment -> main:public.other\n" + marker);
+        assertSqlFinding(sqlFindings("order", Set.of()), "main", ExtractionReport.Severity.COST, "1");
     }
 
     @ParameterizedTest
@@ -120,7 +176,7 @@ class RecordedReportTest {
         assertSqlFinding(sqlFindings(directory, classPath, "beta", Set.of()), "main",
                 ExtractionReport.Severity.BLOCKER, "1", hit.callSite());
         Files.createDirectories(baseline.getParent());
-        Files.writeString(baseline, "fixture.alpha.Caller -> fixture.beta.Hidden\ntable alpha -> public.orders\n");
+        Files.writeString(baseline, "fixture.alpha.Caller -> fixture.beta.Hidden\ntable alpha -> main:public.orders\n");
         var failure = assertThrows(TopolithException.class, () -> sqlFindings(directory, classPath, "beta", Set.of()));
         assertEquals(TopolithCode.TL0030, failure.code());
         assertTrue(failure.getMessage().contains(foreign + "!/" + resource), failure.getMessage());

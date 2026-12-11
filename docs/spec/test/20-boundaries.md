@@ -37,14 +37,14 @@ directory such as `src/main/resources` (D-63). Each class reference occupies one
 `<referencing class FQN> -> <referenced class FQN>`. Blank lines and lines starting with `#` are ignored.
 Implements P-4, D-4 and D-25.
 
-A frozen cross-owner pair (R-ARCH-08) occupies a `table <module> -> <schema>.<table>` line in the attributed
-module's resource when the test context has one `DataSource`. With several, use
-`table <module> -> <bean>:<schema>.<table>`, where `<bean>` is the `DataSource` bean name. In both forms the writer
-uses the resolved schema and includes a catalog before the schema only when explicitly named (D-288). With
-several beans, a hit matches only a pair qualified by its own bean name. Double-quote bean names containing
-`:`, `.`, `"`, whitespace or `->`, and escape a quote inside the name with `""`. For example,
-`table orders -> "read:replica":public.orders`. Leave ordinary bean names unquoted. If neither the connection nor
-the SQL supplies a schema, use the bare table name, as in `table orders -> orders` (D-293).
+A frozen cross-owner pair (R-ARCH-08) occupies a `table <module> -> <bean>:<resolved table name>` line in the
+attributed module's resource. Always write the `DataSource` bean name. A hit matches only a pair naming its
+exact bean and resolved catalog, schema and table, regardless of the number of beans in the context (D-294).
+Write the resolved table name as `schema.table`, `catalog.schema.table`, `catalog..table` when a catalog is
+present and the schema is absent, or `table` when both are absent. Include a catalog only when explicitly
+named. Quote schema and table identifiers containing a literal dot, such as `public."Order.Item"` or `".schema".orders`.
+Double-quote bean names containing `:`, `.`, `"`, whitespace or `->`, as in
+`table orders -> "read:replica":public.orders`. Escape a quote inside a quoted name with `""` (D-288, D-293).
 
 Only a `warn` run with `topolith.test.data-ownership.freeze=true` adds table pairs. The first freeze writes the
 pairs and a standalone `table-frozen` marker to the module's baseline. A freeze run against a baseline with that
@@ -61,9 +61,10 @@ warning (D-292).
 
 The TL0030 parser and both baseline writers accept the marker. `TopolithBaseline.generate` preserves table pairs
 and the marker while updating class references. The data-ownership writer preserves class references and retains
-the marker on prune. Keep files that contain only table pairs or the marker. A malformed `table` line fails
-TL0030 naming the resource and bad line. Repair table lines by hand and regenerate class references with
-`TopolithBaseline.generate` (D-58, D-262).
+the marker on prune. Keep files that contain only table pairs or the marker. A malformed `table` line, including
+one without a bean, causes both Spring and the offline report reader to reject the entire baseline with TL0030
+naming the resource and bad line. Keep the marker when correcting table lines by hand. Regenerate class
+references with `TopolithBaseline.generate` (D-58, D-262, D-294).
 
 - AC-ARCH-07 (M3.2): Existing frozen violations pass, while a new violation fails.
 - AC-ARCH-08 (M3.2): Removing a violation shrinks the frozen baseline; it cannot grow to accept a new violation.
@@ -84,7 +85,8 @@ TL0030 naming the resource and bad line. Repair table lines by hand and regenera
   by hand. A `fail` run with the property set leaves the baseline unchanged. Pruning the last pair keeps
   `table-frozen`. Restoring the access fails under `fail` and a later normal `warn` run cannot restore the pair.
 - AC-ARCH-53 (M18.3): The parser accepts a standalone `table-frozen` marker. A malformed `table` line fails
-  TL0030 naming its resource and bad line.
+  TL0030 naming its resource and bad line. A bean-less line invalidates the entire baseline even if other
+  pairs are valid. A hand correction that keeps the marker still prevents another freeze (D-294).
 - AC-ARCH-57 (M18.3): A partial run lists the unexercised frozen `table` pair as stale and preserves it on disk.
 - AC-ARCH-60 (M18.3): `TopolithBaseline.generate` preserves `table` lines and `table-frozen` while updating class
   references, including a baseline containing only the marker. The data-ownership writer preserves class references.
@@ -167,12 +169,12 @@ use its originating resource to identify its module. Discovery never creates a r
 tables with unresolved placeholders, and runners it cannot read, in the summary (D-291).
 
 For entity mappings, migration DDL and parsed SQL, a table's identity is the `DataSource` bean name and
-`schema.table`, with a catalog prefix only when explicitly named in the SQL or mapping (D-288). Claims and hits
-on different `DataSource` beans are independent. Resolve a missing schema against the connection's default
-schema, including when the listener records a hit. Fold unquoted identifiers according to the connection's
+resolved catalog, schema and table. Include a catalog only when explicitly named in the SQL or mapping (D-288).
+Claims and hits on different `DataSource` beans are independent. Resolve a missing schema against the connection's
+default schema, including when the listener records a hit. Fold unquoted identifiers according to the connection's
 `DatabaseMetaData.storesUpperCaseIdentifiers()` and `storesLowerCaseIdentifiers()` values. Keep unquoted
-identifiers as written if neither flag is set, and always keep quoted identifiers literal. Use the resolved
-table name for R-ARCH-03 baseline lines and R-TEST-07 recording, which always carries the bean name.
+identifiers as written if neither flag is set, and always keep quoted identifiers literal. Use the R-ARCH-03
+encoding of the resolved table name for baseline lines and R-TEST-07 recording (D-294).
 
 Only internal and loopback modules contribute ownership or participate in attribution (INV-2). In external mode,
 statements on the remote provider are checked only in the provider's own test context.
@@ -237,9 +239,10 @@ The R-ARCH-03 baseline grows only on the first explicit `warn` freeze and can sh
 - AC-ARCH-56 (M18.2): With no observation, served provider, module transaction opener or module frame, statements
   execute as host statements without an ownership failure. Count and name them as unattributed in the summary.
 - AC-ARCH-58 (M18.3): With `public` as the default schema, freezing hits from `orders` and `public.orders` writes
-  only one pair for a given module and bean. The writer emits `public.orders` for one `DataSource` and
-  `ordersDataSource:public.orders` for several. When a schema is available, every pair contains the resolved schema,
-  including pairs for tables with quoted names or an explicit catalog.
+  only one pair for a given module and bean. The writer emits `ordersDataSource:public.orders` whether the
+  context has one bean or several. Each pair round-trips the resolved catalog and schema, including absent components,
+  and the literal spelling of identifiers containing dots. A frozen pair for `ordersDb` carries between single-
+  and multi-DataSource contexts. In `fail` mode the same table hit on `billingDb` fails with TL0100 (D-294).
 - AC-ARCH-59 (M18.2): A host handler under a module's `/<id>/…` prefix receives no route attribution. A matched
   Topolith-exposed contract provider under that prefix receives attribution to its module.
 

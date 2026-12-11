@@ -447,13 +447,13 @@ list for a selected finalized run. Absent `sql-files` arrays mean empty lists, s
 
 The first line has `type: "sql-header"`, `format-version: 2`, `run-id` and `participant-id`. Both ids must match
 the manifest entry. Each subsequent line has `type: "sql-hit"`, the attributed `module` id, `data-source` (the
-`DataSource` bean name even in a context with one bean), `table` (the resolved `schema.table`, with a catalog
-prefix only when explicitly named), the `owner` module id, the SQL calling frame as `call-site`, the boolean
+`DataSource` bean name even in a context with one bean), `table` (the resolved table name encoded by R-ARCH-03),
+the `owner` module id, the SQL calling frame as `call-site`, the boolean
 `single-data-source` (whether the test context has exactly one `DataSource` bean), and a positive integer `count`.
 The module and owner ids must differ. The bean name, table and calling site are nonempty strings. Aggregate and
 sort tuples within each participant by `module`, `data-source`, `table`, `owner`, `call-site` and
-`single-data-source` in that order. Use one row per tuple. The flag selects the R-ARCH-03 baseline line form
-without starting the recording context.
+`single-data-source` in that order. Use one row per tuple. Baseline matching uses the exact bean and resolved
+table name in both types of context (D-294).
 
 Malformed SQL records, headers, or duplicate claims are TL0083 with the offending file named. Missing or unlisted
 sidecars and well-formed records for another run or participant are TL0084. Apply the recording publication and

@@ -82,5 +82,5 @@ Each finding gives the data source, resolved table, owner, calling site and coun
 extraction boundary is a blocker unless its exact table pair is frozen. Findings with only frozen hits
 are costs. SQL sidecars leave the class and call totals unchanged.
 
-For malformed or incomplete SQL evidence, TL0083 and TL0084 name the affected manifest or sidecar under
-`calls/runs/<id>/`. TL0084 can also name the SQL directory. The text stays the same when you move the recording root.
+When TL0083 or TL0084 includes a v2 recording path, it uses `calls/runs/<id>` or names the affected file or directory
+under it. The diagnostic text stays the same when you move the recording root.

@@ -74,6 +74,45 @@ in addition to JPA and JDBC. A module's own registration takes precedence. MyBat
 `mybatis.mapper-locations`, and do not name its package in `mybatis.type-aliases-package` or
 `mybatis.type-handlers-package` (TL0043). External and none modules register no module repositories or mappers.
 
+## Module configuration files
+
+A module ships its own defaults in `config/modules/<id>.properties`, `.yml` or `.yaml`, in the same class-path root
+as its descriptor (usually the `*-module` JAR's `src/main/resources`). Profile variants use
+`config/modules/<id>-<profile>.*`.
+
+The payment sample's `payment-module/src/main/resources/config/modules/payment.yml`:
+
+<!-- snippet: samples/payment/payment-module/src/main/resources/config/modules/payment.yml#module-defaults -->
+```yaml
+payment:
+  max-amount: 1000
+```
+
+- **Only `internal` and `loopback` modules load their files.** A module in `external` or `none` contributes no
+  configuration.
+- **Host settings win.** Module files rank below every host source (application files, environment variables,
+  system properties and generated topology) and above `defaultProperties`. A host overrides a default by setting
+  the same key, such as `payment.max-amount: 500`.
+- **Profiles.** A variant loads even without a base file. Variants override the base, and later active profiles
+  override earlier ones. With no active profile, Boot's default profiles apply. For the same name, `.properties`
+  beats `.yml`, which beats `.yaml`.
+- **Module order.** When two modules set the same key, a required module ranks above the modules that `require`
+  it; otherwise the smaller module id ranks higher.
+- **Keys must start with `<id>.`** The prefixes `spring`, `server`, `management`, `logging`, `debug`, `trace` and
+  `topolith` belong to the host. A key outside the module prefix, including `spring.config.activate.on-profile`, fails
+  with `TL0093`. Choose profiles with the filename instead.
+- **No `application.*` in a module.** An `application.*` or `config/application*` file in a module's descriptor root
+  fails with `TL0094`, because Boot would load it and could silently shadow the host's copy.
+- **Keep the file in its own root.** A `config/modules/<id>.*` file found only in another JAR or directory fails
+  with `TL0096`.
+- **Set the mode before file selection.** A mode that changes after the files are chosen, for example from a later
+  property source, fails with `TL0095`. The [test helpers](../testing.md) apply `@TopolithModuleMode` before
+  selection.
+
+Boot's origin lookup (for example, the `configprops` actuator) names each source as
+`topolith module config '<id>' [<resource>]`. AOT records the selected files at build time, and selecting
+different files at startup fails with `TL0063`.
+
 ## Compile-Time Annotation Processor Option
 
 | Option | Type | Default | Description & Diagnostic |

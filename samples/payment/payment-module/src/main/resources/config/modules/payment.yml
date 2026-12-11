@@ -1,2 +1,4 @@
+# snippet:start module-defaults
 payment:
   max-amount: 1000
+# snippet:end module-defaults

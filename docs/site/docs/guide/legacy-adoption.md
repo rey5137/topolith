@@ -29,7 +29,8 @@ Use `-Dtopolith.adopt.dialect=<name>` to override it or supply a missing dialect
 
 Review the changes and complete the manual steps below. Refresh the report with
 `mvn clean compile io.github.rey5137:topolith-maven-plugin:<version>:adopt`, passing the same module and contract
-options and repeating any `-Dtopolith.adopt.dialect` override.
+options and repeating any `-Dtopolith.adopt.dialect` override. Apply ignores Maven resource include and exclude filters, so check
+moved files against your resource configuration.
 
 Use `-Dtopolith.adopt.fail-on=todo` in CI once the service is adopted. It fails with TL0099 if any step is still
 `TODO`, after writing both reports. The default is `none`.

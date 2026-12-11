@@ -1,6 +1,6 @@
 # API stability
 
-Topolith is pre-1.0; 0.1.0 is released on Maven Central. Every public type in every published module is marked `@Incubating`, and its shape may change
+Topolith is pre-1.0; 0.3.0 is released on Maven Central. Every public type in every published module is marked `@Incubating`, and its shape may change
 before `1.0.0`.
 
 - Expect source and binary changes between minor releases. The changelog lists them under notes for adopters.
@@ -23,7 +23,8 @@ All artifacts are under the group `io.github.rey5137`. Import `topolith-bom` and
 | `topolith-spring-cloud` | For service-id discovery, live refresh, retry, circuit breaker or the Cloud Stream event transport. |
 | `topolith-events` | For cross-module events with Spring Modulith and Kafka or AMQP. |
 | `topolith-spring-cloud-gateway` | For [gateway audiences](audiences.md) on a servlet gateway host. |
-| `topolith-maven-plugin` | For the `topolith:verify` goal that checks descriptors against compiled code. |
+| `topolith-tooling` | Rarely directly: the bytecode analysis and extraction report API that the Maven goals use. |
+| `topolith-maven-plugin` | For the `verify`, `report`, `generate`, `adopt`, `prepare-recording` and `finalize-recording` goals. |
 
 The samples are not published.
 
@@ -36,5 +37,6 @@ major `api-version` mismatch logs `TL0023`).
 
 ## Build tools
 
-Maven is the tested build. There is no Gradle guide, the `topolith:verify` goal has no Gradle equivalent, and a real
-Gradle build is not part of the test suite yet, so Gradle setups are unverified.
+Maven is the tested build. There is no Gradle guide, none of the `topolith-maven-plugin` goals (`verify`, `report`,
+`generate`, `adopt` and the recording goals) has a Gradle equivalent, and a real Gradle build is not part of the test
+suite yet, so Gradle setups are unverified.

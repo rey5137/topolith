@@ -9,6 +9,16 @@
 - The [Legacy pilot](samples.md#legacy-adoption-pilot) shows the original service and how its adopted counterpart
   runs standalone and in the monolith and upgrades the original database while preserving migration history.
 
+Known limitations in 0.3.0:
+
+- `topolith:adopt` apply ignores Maven resource include and exclude filters, so rerun the report after apply with a
+  clean compile. Reports can show absolute paths in configuration values. A Liquibase payload already under
+  `db/modules/<id>` leaves step 5 as `TODO`, and parallel Maven builds (`-T`) are unverified for the report.
+- Save the generated history SQL before moving legacy migration settings or running `clean`.
+- Data-ownership checks miss raw JDBC `unwrap` and `SET SCHEMA` inside a batch, and leave pools with a final
+  `getConnection()` unwrapped. A baseline freeze must run in one test JVM.
+- `TL0094` matches only `application.*` files, so it misses a module file under a custom `spring.config.name`.
+
 ## Released: 0.2.0
 
 - The [extraction report](guide/extraction-report.md) uses bytecode to identify extraction blockers and costs.
@@ -52,7 +62,8 @@ Plans are ordered, not dated.
   still fail with `TL0029`. Rebuild after changing declared types or proxy chains.
 - AOT and native hosts require `spring.cloud.refresh.enabled=false`; Spring Cloud settings cannot refresh.
 - LoadBalancer service ids are fixed at build time through eager-load clients. Rebuild to change them.
-- `topolith:verify` has no Gradle equivalent yet. Hand-written descriptors must match the compiled declaration.
+- Native images do not support module configuration split across separate class and resource roots.
+- The Maven goals have no Gradle equivalent yet. Hand-written descriptors must match the compiled declaration.
 
 The monolith JVM AOT payment suite passes with the generated test context. Native execution is validated in CI;
 see the [build guide](native.md) for the commands and restrictions.

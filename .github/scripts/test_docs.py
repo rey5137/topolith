@@ -474,6 +474,24 @@ class DocsTest(unittest.TestCase):
         self.assertIn('cache-dependency-path: docs/site/requirements.txt', job)
         self.assertNotIn('paths:', job)
 
+    def test_ac_build_36_doc_install_versions_match_latest_changelog_release(self):
+        released = re.findall(r'(?m)^## \[(\d+\.\d+\.\d+[^\]]*)\] - \d{4}-\d{2}-\d{2}$',
+                              (ROOT / 'CHANGELOG.md').read_text())
+        self.assertTrue(released, 'CHANGELOG.md has no dated release heading')
+        latest = released[0]
+        pins = (
+            (INDEX, r'<artifactId>topolith-bom</artifactId>\s*<version>([^<]+)</version>'),
+            (INDEX, r'pre-1\.0 and (\S+) is released on Maven Central'),
+            (SITE_DOCS / 'stability.md', r'pre-1\.0; (\S+) is released on Maven Central'),
+            (GETTING_STARTED, r'Version (\S+) is on Maven Central'),
+            (GETTING_STARTED, r'<topolith\.version>([^<]+)</topolith\.version>'),
+        )
+        for page, pattern in pins:
+            found = re.findall(pattern, page.read_text())
+            self.assertTrue(found, f'{page.name}: no match for {pattern}')
+            for version in found:
+                self.assertEqual(latest, version, f'{page.name} names {version}, latest release is {latest}')
+
     def test_ac_build_16_home_page_shows_the_cover_banner(self):
         self.assertTrue(BANNER.is_file(), f'missing {BANNER}')
         self.assertGreater(BANNER.stat().st_size, 1000)

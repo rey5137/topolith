@@ -22,7 +22,7 @@ jobs:
   release:
     name: Release to Maven Central
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     environment: maven-central
     steps:
       - uses: actions/checkout@v7

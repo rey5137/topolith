@@ -130,7 +130,12 @@ class ReleaseTest(unittest.TestCase):
         central_cfg = plugins['central-publishing-maven-plugin'].find('m:configuration', POM_NS)
         self.assertIsNotNone(central_cfg)
         self.assertEqual('central', central_cfg.find('m:publishingServerId', POM_NS).text)
-        self.assertEqual('false', central_cfg.find('m:autoPublish', POM_NS).text)
+        self.assertEqual('true', central_cfg.find('m:autoPublish', POM_NS).text)
+        self.assertEqual('published', central_cfg.find('m:waitUntil', POM_NS).text)
+        wait_seconds = int(central_cfg.find('m:waitMaxTime', POM_NS).text)
+        timeout = re.search(r'timeout-minutes: (\d+)', RELEASE_YML.read_text())
+        self.assertIsNotNone(timeout)
+        self.assertGreater(int(timeout.group(1)) * 60, wait_seconds)
         excludes = [e.text for e in central_cfg.findall('m:excludeArtifacts/m:excludeArtifact', POM_NS)]
         self.assertIn('topolith-samples', excludes)
         self.assertIn('sample-gateway', excludes)

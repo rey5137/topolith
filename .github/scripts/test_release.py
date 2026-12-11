@@ -1,8 +1,10 @@
 import importlib.util
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -294,7 +296,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(release_heading)
         date, _, body = release.partition('\n')
         self.assertRegex(date, r'^ - (?:Unreleased|\d{4}-\d{2}-\d{2})$')
-        if date == ' - Unreleased':
+        staged = date == ' - Unreleased'
+        if staged:
             _, heading, pending = unreleased.partition('\n## [Unreleased]\n')
             self.assertTrue(heading)
             self.assertEqual('', pending.strip())
@@ -315,8 +318,41 @@ class ReleaseTest(unittest.TestCase):
                       'I/O errors reading SQL sidecars', 'split class and resource roots', 'D-270',
                       'TL0094', 'spring.config.name', 'Q-36'):
             self.assertIn(entry, limitations)
-        self.assertIn('[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD', changelog)
+        base = 'v0.2.0' if staged else 'v0.3.0'
+        self.assertIn(f'[Unreleased]: https://github.com/rey5137/topolith/compare/{base}...HEAD', changelog)
         self.assertIn('[0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0', changelog)
+
+    def test_ac_build_35_release_gate_requires_exact_heading_with_valid_date(self):
+        workflow = RELEASE_YML.read_text()
+        step = workflow.split('- name: Validate tag version, main ancestry and changelog entry\n', 1)[1]
+        gate = textwrap.dedent(step.split('run: |\n', 1)[1].split('\n      - name:', 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = Path(tmp) / 'CHANGELOG.md'
+            for version, heading, expected in (
+                ('0.1.0', '## [0.1.0] - 2026-12-03', 0),
+                ('0.2.0', '## [0.2.0] - 2026-12-07', 0),
+                ('0.3.0', '## [0.3.0] - 2028-02-29', 0),
+                ('0.3.0', '## [0.3.0] - Unreleased', 1),
+                ('0.3.0', '## [0.3.0] - 2026-02-29', 1),
+                ('0.3.0', '## [0.3.0] - 2026-12-3', 1),
+                ('0.3.0', '## [0.3.0] - 2026-12-03 extra', 1),
+                ('0.3.0', '### [0.3.0] - 2026-12-03', 1),
+                ('0.3.0', '## [0x3x0] - 2026-12-03', 1),
+                ('0.3.0-RC1', '## [0.3.0] - 2026-12-03', 1),
+                ('0.3.0-RC1', '## [0.3.0-RC1] - Unreleased', 1),
+                ('0.3.0-RC1', '## [0.3.0-RC1] - 2026-12-03', 0),
+            ):
+                with self.subTest(version=version, heading=heading):
+                    changelog.write_text(heading + '\n', encoding='utf-8')
+                    # Run the workflow's shell step against the fixture without fetching from GitHub.
+                    result = subprocess.run(
+                        ['bash', '-e', '-c', 'git() { return 0; }\n' + gate], cwd=tmp,
+                        env={**os.environ, 'GITHUB_REF_NAME': 'v' + version, 'GITHUB_SHA': 'test'},
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if expected:
+                        self.assertIn(f'## [{version}] - YYYY-MM-DD with a valid date', result.stderr)
 
     def test_ac_build_34_bundle_check_defaults_to_0_3_0(self):
         checker = load_check_module()

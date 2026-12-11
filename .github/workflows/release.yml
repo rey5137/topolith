@@ -54,10 +54,24 @@ jobs:
             echo "Tagged commit ${GITHUB_SHA} is not an ancestor of origin/main" >&2
             exit 1
           fi
-          if ! grep -Fq "## [${version}]" CHANGELOG.md; then
-            echo "CHANGELOG.md is missing section ## [${version}]" >&2
-            exit 1
-          fi
+          python3 - "$version" <<'PY'
+          import datetime
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          heading = re.compile(rf'## \[{re.escape(version)}\] - ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})')
+          for line in Path('CHANGELOG.md').read_text(encoding='utf-8').splitlines():
+              match = heading.fullmatch(line)
+              if match:
+                  try:
+                      datetime.date.fromisoformat(match[1])
+                  except ValueError:
+                      continue
+                  sys.exit(0)
+          sys.exit(f'CHANGELOG.md requires a heading ## [{version}] - YYYY-MM-DD with a valid date')
+          PY
       - name: Build, sign and publish release bundle
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}

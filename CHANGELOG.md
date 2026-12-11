@@ -73,7 +73,8 @@ All notable changes to this project are documented here. The format follows
 - Added opt-in test call recording with explicit attribution, v2 run files and audits, Maven prepare/finalize goals,
   HTTP, async and reactive adapters, and coverage output in extraction reports, including `not-requested` for static
   reports in JSON and Markdown. TL0084 reports incomplete inventory or unresolved recording coverage; malformed
-  ownership and impossible counters remain TL0083. Reports include chatty-call, bounce-back and measured-volume evidence.
+  ownership and impossible counters remain TL0083. Reports include chatty-call, bounce-back and measured-volume
+  evidence.
 
 - Added `topolith-tooling` with the incubating extraction report API and Markdown and JSON writers, plus the
   `topolith:report` Maven goal. Reports identify extraction blockers, costs and informational findings; TL0081 and
@@ -206,7 +207,7 @@ All notable changes to this project are documented here. The format follows
 - **Deferred environment coverage (D-132).** See [Tested environments](docs/site/docs/roadmap.md#tested-environments)
   for integrations and environments still awaiting end-to-end coverage.
 
-[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rey5137/topolith/compare/v0.2.0...HEAD
 [0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0

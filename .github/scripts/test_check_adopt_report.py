@@ -17,6 +17,10 @@ class CheckAdoptReportTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.actual = Path(temporary.name) / 'actual'
         shutil.copytree(EXPECTED, self.actual)
+        for extension, placeholder in (('json', '"${count}"'), ('md', '${count}')):
+            path = self.actual / f'inventory.{extension}'
+            report = path.read_text(encoding='utf-8')
+            path.write_text(report.replace(placeholder, '0'), encoding='utf-8')
 
     def check(self):
         return subprocess.run(
@@ -27,6 +31,24 @@ class CheckAdoptReportTest(unittest.TestCase):
     def test_ac_adopt_22_equal_reports_pass(self):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ac_adopt_22_generated_count_placeholders_fail(self):
+        for extension, template in (('json', '"{}": {}'), ('md', '| {} | {} |')):
+            path = self.actual / f'inventory.{extension}'
+            report = path.read_text(encoding='utf-8')
+            placeholder = '"${count}"' if extension == 'json' else '${count}'
+            for fields in (('classes',), ('resources',), ('classes', 'resources')):
+                with self.subTest(extension=extension, fields=fields):
+                    altered = report
+                    for field in fields:
+                        numeric = template.format(field, '0')
+                        self.assertIn(numeric, altered)
+                        altered = altered.replace(numeric, template.format(field, placeholder), 1)
+                    path.write_text(altered, encoding='utf-8')
+                    result = self.check()
+                    path.write_text(report, encoding='utf-8')
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f'{path.name}: generated report requires', result.stdout)
 
     def test_ac_adopt_22_changed_step_status_fails_with_diff(self):
         for extension, old, new in (
@@ -47,8 +69,8 @@ class CheckAdoptReportTest(unittest.TestCase):
 
     def test_ac_adopt_22_only_class_and_resource_counts_are_normalized(self):
         for extension, pattern in (
-            ('json', r'("(?:classes|resources)": )(?:\d+|"\$\{count\}")'),
-            ('md', r'(\| (?:classes|resources) \| )(?:\d+|\$\{count\})(?= \|)'),
+            ('json', r'("(?:classes|resources)": )\d+'),
+            ('md', r'(\| (?:classes|resources) \| )\d+(?= \|)'),
         ):
             path = self.actual / f'inventory.{extension}'
             updated, count = re.subn(pattern, r'\g<1>9001', path.read_text(encoding='utf-8'))

@@ -130,12 +130,6 @@ class ReleaseTest(unittest.TestCase):
         central_cfg = plugins['central-publishing-maven-plugin'].find('m:configuration', POM_NS)
         self.assertIsNotNone(central_cfg)
         self.assertEqual('central', central_cfg.find('m:publishingServerId', POM_NS).text)
-        self.assertEqual('true', central_cfg.find('m:autoPublish', POM_NS).text)
-        self.assertEqual('published', central_cfg.find('m:waitUntil', POM_NS).text)
-        wait_seconds = int(central_cfg.find('m:waitMaxTime', POM_NS).text)
-        timeout = re.search(r'timeout-minutes: (\d+)', RELEASE_YML.read_text())
-        self.assertIsNotNone(timeout)
-        self.assertGreater(int(timeout.group(1)) * 60, wait_seconds)
         excludes = [e.text for e in central_cfg.findall('m:excludeArtifacts/m:excludeArtifact', POM_NS)]
         self.assertIn('topolith-samples', excludes)
         self.assertIn('sample-gateway', excludes)
@@ -148,6 +142,18 @@ class ReleaseTest(unittest.TestCase):
         release_text = (CI_YML.parent / 'release.yml').read_text()
         self.assertIn('check_release_bundle.py target/central-staging "${RELEASE_VERSION}"', release_text)
         self.assertNotIn('version="0.1.0"', release_text)
+
+    def test_ac_build_37_release_publishes_automatically_and_waits_within_the_job_timeout(self):
+        central_cfg = ET.parse(ROOT_POM).getroot().find(
+            "m:profiles/m:profile[m:id='release']/m:build/m:plugins/m:plugin"
+            "[m:artifactId='central-publishing-maven-plugin']/m:configuration", POM_NS)
+        self.assertIsNotNone(central_cfg)
+        self.assertEqual('true', central_cfg.find('m:autoPublish', POM_NS).text)
+        self.assertEqual('published', central_cfg.find('m:waitUntil', POM_NS).text)
+        wait_seconds = int(central_cfg.find('m:waitMaxTime', POM_NS).text)
+        timeout = re.search(r'timeout-minutes: (\d+)', RELEASE_YML.read_text())
+        self.assertIsNotNone(timeout)
+        self.assertGreater(int(timeout.group(1)) * 60, wait_seconds)
 
     def test_ac_build_13_check_release_bundle_validates_coordinates_signatures_license_and_samples(self):
         checker = load_check_module()

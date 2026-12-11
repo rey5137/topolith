@@ -193,7 +193,7 @@ final class MigrationOwnership {
                     try (var statements = script.getSqlStatements()) {
                         while (statements.hasNext()) {
                             String sql = statements.next().getSql();
-                            for (Claim claim : TableClaims.fromSql(bean, module, path, sql, schema)) {
+                            for (Claim claim : TableClaims.fromSql(bean, module, path, sql, schema, unresolved)) {
                                 collectClaim(claim, placeholder, claims, unresolved);
                             }
                         }
@@ -252,7 +252,7 @@ final class MigrationOwnership {
                                 String text = sql.getSql();
                                 if (text == null) continue;
                                 for (Claim claim : TableClaims.fromSql(bean, module, source, text,
-                                        database.getDefaultSchemaName())) {
+                                        database.getDefaultSchemaName(), unresolved)) {
                                     collectClaim(claim, LIQUIBASE_PLACEHOLDER, claims, unresolved);
                                 }
                             }

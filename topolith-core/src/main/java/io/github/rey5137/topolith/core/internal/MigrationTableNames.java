@@ -23,8 +23,9 @@ import io.github.rey5137.topolith.core.Incubating;
 /** Literal table declarations shared by R-REP-02 and R-ARCH-08. */
 @Incubating
 public final class MigrationTableNames {
-    private static final String IDENTIFIER = "(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|\\[(?:[^\\]]|\\]\\])+]|[\\w$]+)";
-    private static final Pattern SQL_TOKEN = Pattern.compile(IDENTIFIER + "|\\S");
+    private static final Pattern SQL_TOKEN = Pattern.compile(
+            "(\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|\\[(?:[^\\]]|\\]\\])+]|\\p{javaJavaIdentifierPart}+)"
+                    + "|[^\\p{javaWhitespace}]");
     private static final Set<String> TABLE_CHANGES = Set.of("createTable", "addColumn", "dropColumn",
             "modifyDataType", "renameColumn", "addNotNullConstraint", "dropNotNullConstraint",
             "addDefaultValue", "dropDefaultValue", "addPrimaryKey", "dropPrimaryKey", "addUniqueConstraint",
@@ -103,21 +104,31 @@ public final class MigrationTableNames {
                         directives.group(3).contains("relativeToChangelogFile:true"),
                         directives.group(1).equalsIgnoreCase("includeAll") ? "includeAll" : "include"));
             }
-            return Optional.of(sql(text, createdOnly));
+            var names = new ReadNames();
+            names.sql(text, createdOnly);
+            return names.result();
         }
         if (lower.endsWith(".xml")) return xml(text, references, createdOnly);
-        return Optional.of(structured(structuredDocuments.apply(text), references, createdOnly));
+        return structured(structuredDocuments.apply(text), references, createdOnly);
     }
 
     public static Set<Table> createdInSql(String text) {
-        return sql(text, true);
+        return createdInSql(text, () -> { });
     }
 
-    private static Set<Table> sql(String text, boolean createdOnly) {
+    public static Set<Table> createdInSql(String text, Runnable unreadable) {
         Set<Table> names = new TreeSet<>();
-        List<String> tokens = new ArrayList<>();
-        var matcher = SQL_TOKEN.matcher(sqlCode(text));
-        while (matcher.find()) tokens.add(matcher.group());
+        sql(text, true, names, unreadable);
+        return names;
+    }
+
+    private record Token(String text, boolean identifier, int end) { }
+
+    private static void sql(String text, boolean createdOnly, Set<Table> names, Runnable unreadable) {
+        String code = sqlCode(text);
+        List<Token> tokens = new ArrayList<>();
+        var matcher = SQL_TOKEN.matcher(code);
+        while (matcher.find()) tokens.add(new Token(matcher.group(), matcher.group(1) != null, matcher.end()));
         for (int i = 0; i < tokens.size(); i++) {
             boolean create = keyword(tokens, i, "CREATE");
             if (!create && (createdOnly || !keyword(tokens, i, "ALTER"))) continue;
@@ -130,22 +141,34 @@ public final class MigrationTableNames {
                 if (!keyword(tokens, next++, "EXISTS")) continue;
             }
             if (keyword(tokens, next, "ONLY")) next++;
-            if (next >= tokens.size() || !tokens.get(next).matches(IDENTIFIER)) continue;
-            List<String> parts = new ArrayList<>(List.of(tokens.get(next++)));
-            while (next + 1 < tokens.size() && tokens.get(next).equals(".")
-                    && tokens.get(next + 1).matches(IDENTIFIER)) {
-                parts.add(tokens.get(next + 1));
-                next += 2;
+            int first = next;
+            while (isIdentifier(tokens, next) && keyword(tokens, next + 1, ".")) next += 2;
+            if (!isIdentifier(tokens, next) || !endsName(code, tokens.get(next).end(), create)) {
+                unreadable.run();
+                continue;
             }
-            if (!createdOnly) parts.replaceAll(MigrationTableNames::identifier);
+            List<String> parts = new ArrayList<>();
+            for (int part = first; part <= next; part += 2) {
+                String name = tokens.get(part).text();
+                parts.add(createdOnly ? name : identifier(name));
+            }
             names.add(Table.of(parts));
-            i = next - 1;
+            i = next;
         }
-        return names;
     }
 
-    private static boolean keyword(List<String> tokens, int index, String word) {
-        return index < tokens.size() && tokens.get(index).equalsIgnoreCase(word);
+    private static boolean isIdentifier(List<Token> tokens, int index) {
+        return index < tokens.size() && tokens.get(index).identifier();
+    }
+
+    private static boolean endsName(String code, int end, boolean create) {
+        if (end == code.length()) return true;
+        char next = code.charAt(end);
+        return Character.isWhitespace(next) || next == '(' || next == ';' || (!create && next == '*');
+    }
+
+    private static boolean keyword(List<Token> tokens, int index, String word) {
+        return index < tokens.size() && tokens.get(index).text().equalsIgnoreCase(word);
     }
 
     private static String identifier(String token) {
@@ -168,7 +191,7 @@ public final class MigrationTableNames {
                         else break;
                     }
                 }
-                code.append(c == '\'' ? " ? " : text.substring(i, end));
+                code.append(c == '\'' ? "?" : text.substring(i, end));
                 i = end;
             } else if (text.startsWith("--", i)) {
                 int end = text.indexOf('\n', i + 2);
@@ -185,19 +208,33 @@ public final class MigrationTableNames {
                 code.append(' ');
             } else {
                 var dollar = DOLLAR.matcher(text).region(i, text.length());
-                if (c == '$' && dollar.lookingAt()) {
+                if (c == '$' && (i == 0 || !Character.isJavaIdentifierPart(text.codePointBefore(i)))
+                        && dollar.lookingAt()) {
                     String quote = dollar.group();
                     int end = text.indexOf(quote, dollar.end());
                     i = end < 0 ? text.length() : end + quote.length();
-                    code.append(" ? ");
+                    code.append('?');
                 } else { code.append(c); i++; }
             }
         }
         return code.toString();
     }
 
+    private static final class ReadNames {
+        private final Set<Table> names = new TreeSet<>();
+        private boolean unreadable;
+
+        void sql(String text, boolean createdOnly) {
+            MigrationTableNames.sql(text, createdOnly, names, () -> unreadable = true);
+        }
+
+        Optional<Set<Table>> result() {
+            return unreadable ? Optional.empty() : Optional.of(names);
+        }
+    }
+
     private static Optional<Set<Table>> xml(String text, List<Reference> references, boolean createdOnly) {
-        Set<Table> names = new TreeSet<>();
+        var names = new ReadNames();
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -212,7 +249,7 @@ public final class MigrationTableNames {
                             continue;
                         }
                         if (createdOnly && element.equals("sql")) {
-                            names.addAll(sql(reader.getElementText(), true));
+                            names.sql(reader.getElementText(), true);
                             continue;
                         }
                         String attribute = REFERENCE_ATTRIBUTES.get(element);
@@ -229,7 +266,7 @@ public final class MigrationTableNames {
                         }
                         String name = reader.getAttributeValue(null, "tableName");
                         if (name != null && tableChange(element, createdOnly)) {
-                            names.add(new Table(reader.getAttributeValue(null, "catalogName"),
+                            names.names.add(new Table(reader.getAttributeValue(null, "catalogName"),
                                     reader.getAttributeValue(null, "schemaName"), name));
                         }
                     }
@@ -240,7 +277,7 @@ public final class MigrationTableNames {
         } catch (XMLStreamException invalid) {
             return Optional.empty();
         }
-        return Optional.of(names);
+            return names.result();
     }
 
     private static void skipElement(XMLStreamReader reader) throws XMLStreamException {
@@ -252,29 +289,30 @@ public final class MigrationTableNames {
         }
     }
 
-    private static Set<Table> structured(Iterable<Object> documents, List<Reference> references, boolean createdOnly) {
-        Set<Table> names = new TreeSet<>();
+    private static Optional<Set<Table>> structured(Iterable<Object> documents, List<Reference> references,
+            boolean createdOnly) {
+        var names = new ReadNames();
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Object document : documents) collectChanges(document, names, references, seen, createdOnly);
-        return names;
+        return names.result();
     }
 
     private static boolean tableChange(Object kind, boolean createdOnly) {
         return createdOnly ? "createTable".equals(kind) : TABLE_CHANGES.contains(kind);
     }
 
-    private static void collectChanges(Object value, Set<Table> names, List<Reference> references, Set<Object> seen,
+    private static void collectChanges(Object value, ReadNames names, List<Reference> references, Set<Object> seen,
             boolean createdOnly) {
         if (value == null || !seen.add(value)) return;
         if (value instanceof Map<?, ?> mapping) {
             for (var entry : mapping.entrySet()) {
                 if (tableChange(entry.getKey(), createdOnly) && entry.getValue() instanceof Map<?, ?> change
                         && change.get("tableName") instanceof String table) {
-                    names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
+                    names.names.add(new Table(text(change.get("catalogName")), text(change.get("schemaName")), table));
                 }
                 if (entry.getKey() instanceof String kind && entry.getValue() instanceof Map<?, ?> change) {
                     if (createdOnly && kind.equals("sql") && change.get("sql") instanceof String sql) {
-                        names.addAll(sql(sql, true));
+                        names.sql(sql, true);
                     }
                     String attribute = REFERENCE_ATTRIBUTES.get(kind);
                     if (attribute != null && change.get(attribute) instanceof String path) {

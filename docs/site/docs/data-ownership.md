@@ -31,6 +31,9 @@ The same order applies to a flush at commit. SQL with no module attribution coun
 test summary. The summary also counts SQL intercepted before ownership claims are ready, and names
 migration tables with unresolved placeholders and runners whose configuration could not be read.
 
+A migration can claim an unquoted table such as `café`. If discovery cannot read the whole table name,
+it skips that claim and counts the unreadable name in the summary with its data source and migration.
+
 A table's identity combines the `DataSource` bean name and the resolved `schema.table`. The listener uses
 the connection's default schema for unqualified SQL and keeps an explicitly named catalog. Database
 metadata determines the case of unquoted identifiers. Quoted identifiers keep their spelling.

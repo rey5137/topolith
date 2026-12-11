@@ -103,6 +103,27 @@ class DataOwnershipTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"internal", "loopback"})
+    void ac_arch_43_ac_arch_49_migration_only_unicode_ownership_matches_in_both_modes(String mode,
+            @TempDir Path root) throws Exception {
+        migration(root, "orders", "V1__cafe.sql", "create table café (id int);");
+        migration(root, "payment", "V1__creme.sql", "create table crème (id int);");
+        try (var fixtures = FixtureLoader.create("ownership-contracts/");
+                var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, fixtures)) {
+            contractRunner(loader, mode).run(context -> {
+                assertThat(context).hasNotFailed();
+                sql(context.getBean(DataSource.class), "insert into crème values (1)");
+                var consumer = context.getBean(PaymentConsumer.class).query();
+                var provider = context.getBeansOfType(PaymentQueries.class).values().iterator().next();
+                assertThat(consumer.unicode(true)).isEqualTo(1);
+                assertThrows(RuntimeException.class, () -> consumer.unicode(false));
+                assertViolation(provider.rejected(), "payment", "public.café", "orders", "dataSource",
+                        PaymentQueries.UNICODE_SQL, "PaymentQueries.unicode");
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"internal", "loopback"})
     void ac_arch_57_partial_run_reports_a_stale_pair_and_preserves_it(String mode, @TempDir Path root,
             CapturedOutput output) throws Exception {
         Path baseline = baseline(root, "payment", """
@@ -540,6 +561,12 @@ class DataOwnershipTest {
         return Files.writeString(file, text);
     }
 
+    private static void migration(Path root, String module, String file, String ddl) throws Exception {
+        Path script = root.resolve("db/modules").resolve(module).resolve(file);
+        Files.createDirectories(script.getParent());
+        Files.writeString(script, ddl);
+    }
+
     @Test
     void ac_arch_44_warn_logs_and_passes(CapturedOutput output) throws Exception {
         try (var fixtures = FixtureLoader.create("ownership-migrations/")) {
@@ -699,6 +726,22 @@ class DataOwnershipTest {
                 assertThat(failure.code()).isEqualTo(TopolithCode.TL0102);
                 assertThat(failure.getMessage()).contains("public.orders", "dataSource", "'orders'", "'payment'",
                         OrderMapping.class.getName(), "V1__orders.sql");
+            });
+        }
+    }
+
+    @Test
+    void ac_arch_54_same_unicode_table_in_two_module_migrations_fails_startup(@TempDir Path root) throws Exception {
+        migration(root, "orders", "V1__cafe.sql", "create table café(id int);");
+        migration(root, "payment", "V1__same_table.sql", "create table public.\"café\"(id int);");
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
+            runner().withClassLoader(loader).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).isInstanceOf(TopolithException.class);
+                var failure = (TopolithException) context.getStartupFailure();
+                assertThat(failure.code()).isEqualTo(TopolithCode.TL0102);
+                assertThat(failure.getMessage()).contains("public.café", "dataSource", "'orders'", "'payment'",
+                        "V1__cafe.sql", "V1__same_table.sql");
             });
         }
     }
@@ -980,6 +1023,32 @@ class DataOwnershipTest {
                         assertThat(output.getAll()).contains("Unresolved migration table names (1)",
                                 "DataSource 'dataSource':", "V1__payments.sql", "${missingTable}");
                     });
+        }
+    }
+
+    @Test
+    void ac_arch_49_unreadable_migration_table_names_are_counted_without_prefix_claims(@TempDir Path root,
+            CapturedOutput output) throws Exception {
+        migration(root, "orders", "V1__names.sql", """
+                create table caf!archive (id int);
+                create table caf. (id int);
+                create table caf.!archive (id int);
+                create table caf'archive' (id int);
+                create table café (id int);
+                """);
+        try (var loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
+            runner().withClassLoader(loader).run(context -> {
+                assertThat(context).hasNotFailed();
+                var source = context.getBean(DataSource.class);
+                sql(source, "create table caf (id int)", "create table café (id int)");
+                assertThat(PaymentQueries.count(source, "caf")).isZero();
+                assertViolation(assertThrows(TopolithException.class, () -> PaymentQueries.count(source, "café")),
+                        "payment", "public.café", "orders", "dataSource",
+                        "select count(*) from café", "PaymentQueries.count");
+                summary(context.getBean(DataOwnership.class));
+                assertThat(output.getAll()).contains("Unresolved migration table names (4)", "DataSource 'dataSource'",
+                        "V1__names.sql", ": unreadable table name=4");
+            });
         }
     }
 

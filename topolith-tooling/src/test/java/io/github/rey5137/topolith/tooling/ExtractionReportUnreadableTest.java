@@ -84,6 +84,17 @@ class ExtractionReportUnreadableTest {
     }
 
     @Test
+    void ac_rep_22_unreadable_sql_table_names_use_the_existing_migration_input_report() throws Exception {
+        Path host = host();
+        file(host, "db/modules/payment/V1__broken.sql", "create table café!archive (id int);");
+        file(host, "db/modules/payment/V2__readable.sql", "create table café (id int);");
+        file(host, "db/shared/broken.xml", "<databaseChangeLog><changeSet>");
+        var inputs = analyze(host).inputs();
+        assertEquals(List.of("db/modules/payment/V1__broken.sql", "db/shared/broken.xml"), inputs.unreadable());
+        assertEquals(3, inputs.migrations());
+    }
+
+    @Test
     void ac_rep_22_a_host_class_asm_cannot_read_is_named_and_counted() throws Exception {
         Path host = host();
         type(host, "example/payment/Future", 99);

@@ -46,13 +46,13 @@ final class DataOwnershipSources {
             List<String> targets = own.isEmpty() ? defaultMigrationBeans(context, topology, sources, module)
                     : own.stream().map(ModuleMigrationDataSource::dataSource).map(source -> name(sources, source))
                             .filter(bean -> bean != null).distinct().toList();
-            if (!targets.isEmpty()) collectConventionalSql(context, module, targets, claims);
+            if (!targets.isEmpty()) collectConventionalSql(context, module, targets, claims, unresolved);
         }
         return claims;
     }
 
     private static void collectConventionalSql(ConfigurableApplicationContext context, String module,
-            List<String> targets, List<Claim> claims) {
+            List<String> targets, List<Claim> claims, BiConsumer<String, String> unresolved) {
         String path = "db/modules/" + module + "/";
         try {
             for (var resource : context.getResources("classpath*:" + path + "**/*.sql")) {
@@ -60,7 +60,7 @@ final class DataOwnershipSources {
                 if (file == null || !FORWARD_SCRIPT.matcher(file).matches()) continue;
                 String text = resource.getContentAsString(StandardCharsets.UTF_8);
                 for (String bean : targets) {
-                    claims.addAll(TableClaims.fromSql(bean, module, resource.getDescription(), text, null));
+                    claims.addAll(TableClaims.fromSql(bean, module, resource.getDescription(), text, null, unresolved));
                 }
             }
         } catch (IOException ex) {

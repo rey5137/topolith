@@ -217,7 +217,7 @@ public final class RecordedEvidence {
     }
 
     private static Diagnostic malformedDiagnostic(String id, String name) {
-        return new Diagnostic(TopolithCode.TL0083, "Malformed recording: calls/runs/" + id + "/" + name,
+        return RecordingFiles.runDiagnostic(TopolithCode.TL0083, "Malformed recording", id, name,
                 "Repair or regenerate the recording.");
     }
 

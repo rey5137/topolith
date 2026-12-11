@@ -34,6 +34,30 @@ class MigrationTablesToolingTest {
     }
 
     @Test
+    void ac_arch_49_sql_reads_whole_unicode_identifiers_and_qualified_parts() {
+        assertEquals(Set.of("café", "catalog.schéma.café$tag$", "$prix_９", "cafe\u0301", "𐐀_name", "déjà",
+                "Schéma.Order\"Item", "fin"), tables("sql", """
+                CREATE TABLE café(id integer);
+                CREATE TABLE catalog . schéma.café$tag$ (id integer);
+                CREATE TABLE $prix_９ /* columns follow */ (id integer);
+                CREATE TABLE cafe\u0301 (id integer);
+                CREATE TABLE 𐐀_name (id integer);
+                ALTER TABLE déjà* ADD COLUMN value integer;
+                CREATE TABLE "Schéma"."Order""Item" AS SELECT 1;
+                CREATE TABLE fin"""));
+    }
+
+    @Test
+    void ac_arch_49_sql_reads_a_whole_backtick_quoted_identifier() {
+        assertEquals(Set.of("orders café`archive"), tables("sql", "CREATE TABLE `orders café``archive`(id int);"));
+    }
+
+    @Test
+    void ac_arch_49_sql_reads_a_whole_bracket_quoted_identifier() {
+        assertEquals(Set.of("orders café]archive"), tables("sql", "CREATE TABLE [orders café]]archive](id int);"));
+    }
+
+    @Test
     void ac_rep_09_liquibase_xml_json_and_yaml_names_are_literal_evidence() {
         assertEquals(Set.of("Order"), tables("xml", """
                 <databaseChangeLog>

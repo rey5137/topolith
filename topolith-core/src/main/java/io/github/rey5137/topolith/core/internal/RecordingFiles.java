@@ -11,12 +11,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.rey5137.topolith.core.Diagnostic;
+import io.github.rey5137.topolith.core.TopolithCode;
+
 /** JDK-only wire and atomic-file primitives shared by recording writers and build coordinators. */
 @io.github.rey5137.topolith.core.Incubating
 public final class RecordingFiles {
     public static final List<String> CAPABILITIES = List.of("http-servlet", "http-reactive", "test-rest-template",
             "web-test-client", "mock-mvc", "spring-executor", "completable-future", "scheduled", "in-process-listener",
             "broker", "reactor", "exclusive-context");
+
+    public static Diagnostic runDiagnostic(TopolithCode code, String message, String id, String name, String fix) {
+        return new Diagnostic(code, message + ": calls/runs/" + id + "/" + name, fix);
+    }
 
     public static Map<String, Object> claim(String id) {
         Map<String, Object> claim = new LinkedHashMap<>();

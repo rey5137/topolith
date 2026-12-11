@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import io.github.rey5137.topolith.core.BoundaryBaseline;
 import io.github.rey5137.topolith.core.TopolithCode;
@@ -18,6 +19,8 @@ import io.github.rey5137.topolith.tooling.internal.ClassPathModel;
 import io.github.rey5137.topolith.tooling.internal.RecordedEvidence;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -155,11 +158,64 @@ class RecordedReportTest {
     private void assertMalformedSidecar(Path sidecar) {
         var failure = assertThrows(TopolithException.class, () -> sqlFindings("order", Set.of()));
         assertEquals(TopolithCode.TL0083, failure.code());
-        assertTrue(failure.getMessage().contains(sidecar.toString()), failure.getMessage());
+        assertEquals("Malformed recording: calls/runs/run-1/sql/" + sidecar.getFileName(),
+                failure.diagnostics().getFirst().description());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "invalid-list, TL0083, manifest.json",
+            "duplicate-path, TL0083, sql/p.jsonl",
+            "malformed-sidecar, TL0083, sql/p.jsonl",
+            "claim-mismatch, TL0084, manifest.json",
+            "invalid-directory, TL0084, sql",
+            "missing-sidecar, TL0084, sql/p.jsonl",
+            "extra-sidecar, TL0084, sql/extra.jsonl",
+            "foreign-sidecar, TL0084, sql/p.jsonl"
+    })
+    void ac_rep_37_sql_diagnostics_are_identical_under_two_recording_roots(String damage, TopolithCode code,
+            String path) throws Exception {
+        var first = sqlFailure(directory.resolve("first"), damage);
+        var second = sqlFailure(directory.resolve("second"), damage);
+        assertEquals(code, first.code());
+        assertEquals(first.getMessage(), second.getMessage());
+        String reason = code == TopolithCode.TL0083 ? "Malformed recording" : "Incomplete or foreign recording";
+        assertEquals(reason + ": calls/runs/run-1/" + path, first.diagnostics().getFirst().description());
+    }
+
+    private TopolithException sqlFailure(Path root, String damage) throws Exception {
+        Path sidecar = writeSqlRun(root, "launcher-session", null, Map.of(hit("main", "public.orders", true), 1L));
+        Path manifest = sidecar.getParent().getParent().resolve("manifest.json");
+        String listed = "\"sql-files\":[\"sql/p.jsonl\"]";
+        String envelope = Files.readString(manifest);
+        switch (damage) {
+            case "invalid-list" -> Files.writeString(manifest, envelope.replace(listed, "\"sql-files\":false"));
+            case "duplicate-path" -> Files.writeString(manifest,
+                    envelope.replace(listed, "\"sql-files\":[\"sql/p.jsonl\",\"sql/p.jsonl\"]"));
+            case "malformed-sidecar" -> Files.writeString(sidecar, "{");
+            case "claim-mismatch" -> Files.writeString(manifest,
+                    envelope.replaceFirst(Pattern.quote(listed), "\"sql-files\":[]"));
+            case "invalid-directory" -> {
+                Files.delete(sidecar);
+                Files.delete(sidecar.getParent());
+                Files.createFile(sidecar.getParent());
+            }
+            case "missing-sidecar" -> Files.delete(sidecar);
+            case "extra-sidecar" -> Files.createFile(sidecar.resolveSibling("extra.jsonl"));
+            case "foreign-sidecar" -> Files.writeString(sidecar,
+                    Files.readString(sidecar).replace("\"run-id\":\"run-1\"", "\"run-id\":\"foreign\""));
+            default -> throw new IllegalArgumentException(damage);
+        }
+        return assertThrows(TopolithException.class, () -> sqlFindings(root, "order", Set.of()));
     }
 
     private Path writeSqlRun(String scope, List<String> expected, Map<Key, Long> hits) throws Exception {
-        Path run = directory.resolve("runs/run-1");
+        return writeSqlRun(directory, scope, expected, hits);
+    }
+
+    private static Path writeSqlRun(Path root, String scope, List<String> expected, Map<Key, Long> hits)
+            throws Exception {
+        Path run = root.resolve("runs/run-1");
         Files.createDirectories(run.resolve("sql"));
         Files.writeString(run.resolve("claim.json"), RecordingFiles.encode(RecordingFiles.claim("run-1")));
         String sql = "sql/p.jsonl";
@@ -176,9 +232,13 @@ class RecordedReportTest {
     }
 
     private List<ExtractionReport.Finding> sqlFindings(String module, Set<String> peers) throws Exception {
-        var model = ClassPathModel.read(List.of(directory));
-        return RecordedEvidence.readRun(directory, "run-1", module, 10, model, new CallSiteIndex(model), peers)
-                .findings();
+        return sqlFindings(directory, module, peers);
+    }
+
+    private static List<ExtractionReport.Finding> sqlFindings(Path root, String module, Set<String> peers)
+            throws Exception {
+        var model = ClassPathModel.read(List.of(root));
+        return RecordedEvidence.readRun(root, "run-1", module, 10, model, new CallSiteIndex(model), peers).findings();
     }
 
     private static void assertSqlFinding(List<ExtractionReport.Finding> findings, String bean,

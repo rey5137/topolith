@@ -273,7 +273,10 @@
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
-                            <autoPublish>false</autoPublish>
+                            <autoPublish>true</autoPublish>
+                            <!-- The release job stays red until Central reports the deployment published (D-300). -->
+                            <waitUntil>published</waitUntil>
+                            <waitMaxTime>7200</waitMaxTime>
                             <excludeArtifacts>
                                 <excludeArtifact>topolith-samples</excludeArtifact>
                                 <excludeArtifact>topolith-sample-user</excludeArtifact>

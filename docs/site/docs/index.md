@@ -29,7 +29,7 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
         <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-bom</artifactId>
-            <version>0.1.0</version>
+            <version>0.3.0</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -63,7 +63,8 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
 | `topolith-spring-test` | `@TopolithModuleMode`, `@TopolithMock`, the mock server, `TopolithArchitecture` and `TopolithBaseline`. |
 | `topolith-events` | Optional. Cross-module events over Spring Modulith's persistent registry with Kafka or AMQP. Add it when modules publish `@TopolithEvent`s across hosts. |
 | `topolith-spring-cloud-gateway` | Optional. Gateway audiences on a servlet Spring Cloud Gateway host. Add it to serve a module's audience to outside clients. |
-| `topolith-maven-plugin` | Optional. The `topolith:verify` goal that checks descriptors against compiled code. Add it to a module build you want verified. |
+| `topolith-tooling` | Build-time bytecode analysis and the incubating extraction report API behind the Maven goals. Rarely a direct dependency. |
+| `topolith-maven-plugin` | Optional. Build goals: `verify` checks descriptors against compiled code, `report` writes the [extraction report](guide/extraction-report.md), `generate` writes host settings from [`topology.yml`](topology.md), `adopt` drives [legacy adoption](guide/legacy-adoption.md), and `prepare-recording`/`finalize-recording` collect [recorded calls](testing.md#recording-calls). |
 
 ## Where next
 
@@ -73,4 +74,4 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
 - Looking up a property or an error code? See the [configuration reference](guide/configuration.md) and the
   [diagnostic codes](diagnostics.md).
 - Something failing at startup? See [Troubleshooting](guide/troubleshooting.md).
-- Topolith is pre-1.0 and 0.1.0 is released on Maven Central; read [API stability](stability.md).
+- Topolith is pre-1.0 and 0.3.0 is released on Maven Central; read [API stability](stability.md).

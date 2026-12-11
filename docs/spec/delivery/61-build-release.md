@@ -124,7 +124,11 @@ strict mode on every pull request and published to GitHub Pages from `main` (D-7
   sets and hints, `topolith:verify`, and the refresh and service-id restrictions of R-AOT-01, and includes the TL0063 to
   TL0066 diagnostic entries in `docs/site/docs/diagnostics.md`.
 - AC-BUILD-32 (M15.2): The documentation site describes Kubernetes Service and Helm values output and TL0092, and
-  its roadmap lists the 0.2.0 release scope and legacy adoption as 0.3 (R-TOPO-05, D-210).
+  its roadmap lists the 0.2.0 release scope (R-TOPO-05, D-210).
+- AC-BUILD-33 (M19.3): The legacy-adoption guide explains `topolith:adopt` report, apply, history SQL and fail-on,
+  keeps all seven steps (AC-BUILD-11) and links the data-ownership page and the legacy pilot. The roadmap lists
+  module configuration files, the adopt goal, data-ownership checks and the pilot under 0.3.0 and omits 0.3
+  from "What comes after" (D-298).
 
 ### R-BUILD-06 — Publication and compatibility
 
@@ -137,7 +141,10 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-25 (M10.6): The `0.1.0` changelog describes native and AOT support; D-209 tags and publishes it
   (D-184, D-209).
 - AC-BUILD-31 (M15.2): The `0.2.0` changelog covers the extraction report, test call recording, topology as
-  configuration and Kubernetes Service and Helm values output. The release bundle check targets 0.2.0 by default.
+  configuration and Kubernetes Service and Helm values output. The release bundle check defaults to the POM revision.
+- AC-BUILD-34 (M19.3): The `0.3.0` changelog covers module configuration files, the `topolith:adopt` goal,
+  data-ownership checks and the legacy pilot. It lists the known limitations of adoption, data ownership and module
+  configuration. The release bundle check targets 0.3.0 by default at this release (D-298).
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).

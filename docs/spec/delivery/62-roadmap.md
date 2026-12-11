@@ -141,7 +141,7 @@ Items below refer to RFC 0001; rows for design sections cover the parts used by 
 | O-1, O-2: test data ownership and attribution | R-ARCH-08 (D-260, D-261, D-282 through D-284, D-288) |
 | O-3: explicit freeze and shrink-only table baseline | R-ARCH-03 (D-262, D-285, D-287, D-288) |
 | O-4: recorded shared tables | R-REP-03 (D-263, D-286 through D-288) |
-| P-1: adoption pilot and release | R-ADOPT-04, [M19 plan][m19-plan] |
+| P-1: adoption pilot, documentation and release | R-ADOPT-04, AC-BUILD-33, AC-BUILD-34, [M19 plan][m19-plan] |
 
 [m19-plan]: ../../plan/mvp-plan.md#20-m19--pilot-and-030
 

@@ -390,7 +390,46 @@ class DocsTest(unittest.TestCase):
         released = roadmap.partition('## Released: 0.2.0\n')[2].split('\n## ', 1)[0]
         for entry in ('extraction report', 'Recorded call evidence', 'topology.yml', 'Kubernetes output'):
             self.assertIn(entry, released)
-        self.assertIn('| 0.3 | Legacy adoption tooling (D-210)', roadmap)
+
+    def test_ac_build_33_adoption_guide_and_roadmap_cover_0_3_0(self):
+        intro, *steps = re.split(r'(?m)^## \d+\. ', LEGACY_ADOPTION.read_text())
+        self.assertEqual(7, len(steps))
+        goal = 'io.github.rey5137:topolith-maven-plugin:<version>:adopt'
+        refresh = f'`mvn clean compile {goal}`'
+        save_history = 'save the generated `<id>-history.sql` outside the build directory'
+        for entry in (f'`mvn {goal} -Dtopolith.module=<id>`', '${project.build.directory}/topolith/adopt/',
+                      'target/topolith/adopt/',
+                      '<id>.json', '<id>.md', 'DONE', 'TODO', 'NOT_APPLICABLE',
+                      '`-Dtopolith.adopt.apply=true`', refresh, save_history,
+                      '`-Dtopolith.adopt.dialect=<name>`', '`-Dtopolith.adopt.fail-on=todo`',
+                      '-Dtopolith.adopt.api=<package>', 'TL0097', 'TL0098', 'TL0099', '](../data-ownership.md)',
+                      '/tree/main/samples/legacy/inventory-service)', '/tree/main/samples/legacy/inventory)'):
+            self.assertIn(entry, intro)
+        self.assertLess(intro.index(save_history), intro.index(refresh))
+        self.assertIn('before running `clean`', intro)
+        self.assertIn('repeating any `-Dtopolith.adopt.dialect` override', intro.partition(refresh)[2])
+        for number, step in enumerate(steps, 1):
+            for label in ('**Report.**', '**Apply.**', '**Manual.**'):
+                self.assertIn(label, step, f'adoption step {number} is missing {label}')
+        for entry in ('Keep both as plain JARs', "Move Boot's `repackage` execution to the thin `<id>-service`"):
+            self.assertIn(entry, ' '.join(steps[0].split()))
+        self.assertIn('all planned migration moves, including Flyway scripts', steps[4])
+
+        roadmap = ROADMAP.read_text()
+        release = re.search(r'(?m)^## (?:Next release|Released): 0\.3\.0\n', roadmap)
+        previous = roadmap.index('## Released: 0.2.0\n')
+        self.assertIsNotNone(release)
+        self.assertLess(release.start(), previous)
+        scope = roadmap[release.end():previous]
+        for entry in ('Module configuration files', 'topolith:adopt', 'Data-ownership checks', 'Legacy pilot'):
+            self.assertIn(entry, scope)
+        future = roadmap.partition('## What comes after\n')[2].split('\n## ', 1)[0]
+        self.assertTrue(future)
+        self.assertNotRegex(future, r'(?m)^\|\s*0\.3(?:\.0)?\s*\|')
+
+        samples = (SITE_DOCS / 'samples.md').read_text()
+        for entry in ('samples/legacy/inventory-service`', 'samples/legacy/inventory`'):
+            self.assertIn(entry, samples)
 
     def test_ac_build_16_diagnostics_page_lists_exactly_the_catalog_codes(self):
         catalog_codes = set(TL_CODE_RE.findall(CATALOG.read_text()))

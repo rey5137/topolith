@@ -246,7 +246,7 @@ adds the module JARs it runs, and sets one mode per module.
 
 ### Monolith: everything in one process
 
-The monolith depends on `user-module` and `payment-module`, and sets both internal:
+The monolith depends on `user-module`, `payment-module` and the adopted `inventory-module`. All three run internally:
 
 <!-- snippet: samples/topology.yml#monolith-modes -->
 ```yaml
@@ -254,6 +254,7 @@ monolith:
   modules:
     user: {mode: internal, expose: true}
     payment: internal
+    inventory: {mode: internal, expose: true}
 ```
 
 `expose: true` publishes `/user/**` to outside clients. Payment is not exposed, so in the monolith

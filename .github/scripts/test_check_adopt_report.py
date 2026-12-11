@@ -8,7 +8,27 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name('check_adopt_report.py')
-EXPECTED = SCRIPT.resolve().parents[2] / 'samples/legacy/inventory-service/src/test/adopt-expected'
+ROOT = SCRIPT.resolve().parents[2]
+EXPECTED = ROOT / 'samples/legacy/inventory-service/src/test/adopt-expected'
+
+
+class LegacyAdoptWorkflowTest(unittest.TestCase):
+    def test_ac_adopt_24_ci_compares_history_generated_by_apply(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        job = re.search(r'^  legacy-adopt:\n(.*?)(?=^  [\w-]+:|\Z)', workflow, re.M | re.S)
+        self.assertIsNotNone(job)
+        report_check, history_step, history_check = job.group(1).partition(
+            '- name: Compare generated inventory history SQL')
+        self.assertTrue(history_step, 'missing generated-history SQL comparison')
+        self.assertIn('fetch-depth: 0', report_check)
+        self.assertIn('python3 .github/scripts/check_adopt_report.py', report_check)
+        self.assertIn('scratch="$(mktemp -d)"', history_check)
+        self.assertIn('legacy=samples/legacy/inventory-service', history_check)
+        self.assertIn('-f "$scratch/$legacy/pom.xml" compile', history_check)
+        self.assertIn('topolith-maven-plugin:${version}:adopt', history_check)
+        self.assertIn('-Dtopolith.module=inventory -Dtopolith.adopt.apply=true', history_check)
+        self.assertRegex(history_check, r'diff -u samples/legacy/inventory/inventory-history\.sql \\\n'
+                                        r'\s+"\$scratch/\$legacy/target/topolith/adopt/inventory-history\.sql"')
 
 
 class CheckAdoptReportTest(unittest.TestCase):

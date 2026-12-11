@@ -227,4 +227,6 @@ P-1, D-264, D-295).
 - AC-ADOPT-23 (M19.2): The adopted `samples/legacy/inventory` passes the same contract tests standalone and in the
   monolith (`InventoryServiceContractTest` and `MonolithInventoryContractTest`).
 - AC-ADOPT-24 (M19.2): The adopted inventory's history SQL, applied to a database built by `inventory-service`,
-  brings it up to date and Flyway runs no migration twice (`InventoryHistoryUpgradeTest`).
+  brings it up to date and Flyway runs no migration twice (`InventoryHistoryUpgradeTest`). CI runs the goal in
+  apply mode on a temporary copy of `inventory-service` and fails if the generated SQL is missing or differs
+  from the committed script.

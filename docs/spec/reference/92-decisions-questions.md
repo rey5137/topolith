@@ -1077,7 +1077,8 @@ monolith use that JAR to run the same assertions. The adopted sample uses the Ma
 `io.github.rey5137.samples.inventory` so both runners can keep the `inventory-service` artifact id in the reactor.
 
 Keep the goal-generated `inventory-history.sql` at the adopted inventory reactor root, alongside its POM.
-The library and runner JARs do not contain the upgrade script.
+Regenerate it by running the goal in apply mode on a temporary copy of the original legacy service. The library
+and runner JARs do not contain the upgrade script.
 
 Source: M19.2. R-ADOPT-04, AC-ADOPT-23, AC-ADOPT-24.
 

@@ -13,7 +13,7 @@
     <name>Topolith Sample Monolith</name>
     <description>Both modules internal</description>
     <properties>
-        <native-maven-plugin.version>1.1.18</native-maven-plugin.version>
+        <native-maven-plugin.version>1.1.20</native-maven-plugin.version>
     </properties>
     <dependencies>
         <dependency>

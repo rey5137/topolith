@@ -1128,6 +1128,22 @@ asked for the `v0.3.1` tag that publishes it.
 
 Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, D-301.
 
+### D-303 — Publish only the required checksums; hold 0.3.1
+
+The release profile sets the Central plugin's `checksums` to `required` (MD5 and SHA1), not its default `all`. Central
+counts every file, signatures and checksums included, against an organization's monthly file limit. With `all`, each
+release uploaded about 335 files, and the `v0.3.1` deployment failed at publishing on that limit after three releases
+earlier in December 2026. `required` cuts a release to about 201 files; `check_release_bundle.py` already accepts a
+bundle without SHA256 and SHA512.
+
+0.3.1 is not published, so the changelog moves its fix back under `[Unreleased]` and the docs site names 0.3.0 again
+(AC-BUILD-36). It is re-tagged and published once Central accepts it: a raised limit, or the monthly reset on
+2027-01-01. Supersedes D-302's dated 0.3.1 entry.
+
+Alternatives: cut 0.3.2 now (still over the limit); keep `all` and request a raise only (Central asks publishers to
+reduce usage first).
+Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, AC-BUILD-37, D-300, D-302.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

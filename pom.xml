@@ -277,6 +277,8 @@
                             <!-- The release job stays red until Central reports the deployment published (D-300). -->
                             <waitUntil>published</waitUntil>
                             <waitMaxTime>7200</waitMaxTime>
+                            <!-- MD5 and SHA1 only: optional checksums count toward Central's monthly file limit (D-303). -->
+                            <checksums>required</checksums>
                             <excludeArtifacts>
                                 <excludeArtifact>topolith-samples</excludeArtifact>
                                 <excludeArtifact>topolith-sample-user</excludeArtifact>

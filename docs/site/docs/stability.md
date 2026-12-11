@@ -1,6 +1,6 @@
 # API stability
 
-Topolith is pre-1.0; 0.3.1 is released on Maven Central. Every public type in every published module is marked `@Incubating`, and its shape may change
+Topolith is pre-1.0; 0.3.0 is released on Maven Central. Every public type in every published module is marked `@Incubating`, and its shape may change
 before `1.0.0`.
 
 - Expect source and binary changes between minor releases. The changelog lists them under notes for adopters.

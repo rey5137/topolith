@@ -151,7 +151,7 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
 - AC-BUILD-36 (post-0.3.0 docs): The docs site's install snippets and released-version statements on the home,
   API stability and getting-started pages name the newest dated `CHANGELOG.md` release.
 - AC-BUILD-37 (post-0.3.0): The release profile publishes automatically and waits until Central reports the
-  deployment published, within the release job's timeout (D-300).
+  deployment published, within the release job's timeout (D-300). It requests only the required checksums (D-303).
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).

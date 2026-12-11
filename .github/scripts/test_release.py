@@ -150,6 +150,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNotNone(central_cfg)
         self.assertEqual('true', central_cfg.find('m:autoPublish', POM_NS).text)
         self.assertEqual('published', central_cfg.find('m:waitUntil', POM_NS).text)
+        self.assertEqual('required', central_cfg.find('m:checksums', POM_NS).text)  # D-303
         wait_seconds = int(central_cfg.find('m:waitMaxTime', POM_NS).text)
         timeout = re.search(r'timeout-minutes: (\d+)', RELEASE_YML.read_text())
         self.assertIsNotNone(timeout)

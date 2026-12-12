@@ -29,7 +29,7 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
         <dependency>
             <groupId>io.github.rey5137</groupId>
             <artifactId>topolith-bom</artifactId>
-            <version>0.3.0</version>
+            <version>0.3.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -76,4 +76,4 @@ Import the BOM, then add the artifacts you need (see [Getting started](guide/get
 - Looking up a property or an error code? See the [configuration reference](guide/configuration.md) and the
   [diagnostic codes](diagnostics.md).
 - Something failing at startup? See [Troubleshooting](guide/troubleshooting.md).
-- Topolith is pre-1.0 and 0.3.0 is released on Maven Central; read [API stability](stability.md).
+- Topolith is pre-1.0 and 0.3.1 is released on Maven Central; read [API stability](stability.md).

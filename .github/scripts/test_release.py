@@ -330,8 +330,9 @@ class ReleaseTest(unittest.TestCase):
                       'I/O errors reading SQL sidecars', 'split class and resource roots', 'D-270',
                       'TL0094', 'spring.config.name', 'Q-36'):
             self.assertIn(entry, limitations)
-        base = 'v0.2.0' if staged else 'v0.3.0'
-        self.assertIn(f'[Unreleased]: https://github.com/rey5137/topolith/compare/{base}...HEAD', changelog)
+        # Once 0.3.0 is dated, a later 0.3.x patch release may be the compare base (D-304).
+        base = r'v0\.2\.0' if staged else r'v0\.3\.\d+'
+        self.assertRegex(changelog, rf'\[Unreleased\]: https://github\.com/rey5137/topolith/compare/{base}\.\.\.HEAD')
         self.assertIn('[0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0', changelog)
 
     def test_ac_build_35_release_gate_requires_exact_heading_with_valid_date(self):

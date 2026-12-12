@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
 - Fixed: `topolith-bom` now manages Spring Modulith versions. The published 0.3.0 BOM left them out, so a host
   adding `spring-modulith-starter-jdbc` for `topolith-events` needed an explicit version (D-301).
 
@@ -210,7 +212,8 @@ All notable changes to this project are documented here. The format follows
 - **Deferred environment coverage (D-132).** See [Tested environments](docs/site/docs/roadmap.md#tested-environments)
   for integrations and environments still awaiting end-to-end coverage.
 
-[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rey5137/topolith/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/rey5137/topolith/releases/tag/v0.3.1
 [0.3.0]: https://github.com/rey5137/topolith/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rey5137/topolith/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rey5137/topolith/releases/tag/v0.1.0

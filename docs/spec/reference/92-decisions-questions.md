@@ -1144,6 +1144,14 @@ Alternatives: cut 0.3.2 now (still over the limit); keep `all` and request a rai
 reduce usage first).
 Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, AC-BUILD-37, D-300, D-302.
 
+### D-304 — Re-tag 0.3.1 after Central raised the limit
+
+Sonatype raised the namespace's file limit. The changelog dates 0.3.1 again and the docs site names it (AC-BUILD-36).
+`v0.3.1` moves to this commit, so the release builds with D-303's checksum setting; the failed deployment published
+nothing under 0.3.1, so no consumer can have resolved the old tag's artifacts.
+
+Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, D-302, D-303.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

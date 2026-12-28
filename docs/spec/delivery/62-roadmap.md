@@ -28,6 +28,10 @@ Release 0.3.0 delivers RFC 0001 §10's legacy-adoption row through RFC 0006 (D-2
 the `topolith:adopt` goal (M17), data-ownership checks (M18), and the legacy pilot, docs and release (M19).
 Gradle stays out of scope.
 
+Release 0.4.0 hardens what 0.3 ships and adds no feature (D-305): Boot names, event delivery and release safety
+(M20), identity, persistence, calls and events (M21), adoption and table ownership (M22), and test support and the
+release (M23).
+
 ### R-ROAD-02 — Milestone exits
 
 The 0.1.0 milestones are M0 spec and bootstrap, M1 modules and activation, M2 external mode, M3 boundaries, M4
@@ -76,6 +80,14 @@ The 0.3.0 milestone exits are (D-255):
   table.
 - M19: the legacy sample runs bundled in the monolith and standalone (RFC 0001 §10's criterion), and 0.3.0 is ready
   to tag on the owner's decision.
+
+The 0.4.0 milestone exits are (D-305):
+
+- M20: the name and transport contract tests run in CI, and no release step can publish an unchecked bundle.
+- M21: the layout matrix, the leave-no-trace test and the extended parity matrix run in CI.
+- M22: the report and the runtime check agree on one table for every row of the dialect matrix.
+- M23: the full verify passes three times in a row without test reruns, and 0.4.0 is ready to tag on the owner's
+  decision.
 
 ## RFC 0001 0.1 coverage
 

@@ -11,6 +11,7 @@ loopback" row and the resilience deferred by D-16; M8 hardens; M9 adds RFC 0003'
 Milestones M12–M15 make up release **0.2.0**: RFC 0005's extraction report (M12, M13), topology as configuration
 (M14) and Kubernetes output (M15), D-210.
 Milestones M16–M19 make up release **0.3.0**: RFC 0006's legacy adoption, D-255.
+Milestones M20–M23 make up release **0.4.0**: hardening of what 0.3 ships, D-305.
 
 ---
 
@@ -367,3 +368,62 @@ Builds RFC 0006 Part P (D-264) and releases 0.3.0.
 
 **Exit:** the legacy sample is bundled into the monolith and still runs standalone (RFC 0001 §10's criterion), and
 0.3.0 is ready to tag on the owner's decision.
+
+## 21. M20 — Boot names, event delivery and release safety
+
+Release 0.4.0 (D-305) starts here. It adds no feature: each slice removes one shared cause of defects and adds the
+check that keeps it out. Rules for every slice in M20–M23: write the failing test first and drop the item if it passes;
+move every occurrence onto the shared helper, never patch one place; the new check must fail on the old code; a new
+startup failure gets its TL row first (INV-10) and a line in the 0.4.0 upgrade notes.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M20.1 | Spring Boot 4.2 names: the AMQP transport is ordered after Boot's current RabbitMQ auto-configuration; the internal gateway target takes the error page from the registered `ErrorPageRegistrar` beans, under a servlet path too, and keeps the original status. A name contract test: every class name in `afterName`, `beforeName` and `@ConditionalOnClass(name=)` and every property key main code reads exists on the supported Boot line, R2DBC, MongoDB and MyBatis included | A host with Boot's own `RabbitTemplate` has the transport; the internal and loopback error responses match; the contract test fails with an outdated name |
+| M20.2 | Event delivery around startup: a Cloud Stream send waits, at most `sendTimeout`, for the running context; Kafka inbound commits its starting position and a new group reads from the earliest offset. A transport contract test for every `EventTransport`: a send from another thread before the context runs, and events published while the listener host is down (Kafka on a real broker with no `auto.offset.reset`) | Restart republishing passes 200 runs in a row; no event is skipped |
+| M20.3 | Release safety: the release bundle is checked before the first uploading step; a module script at or below the Flyway baseline fails startup (TL0020) | A dry run fails on a bad bundle; a `V0__` script fails startup naming the file |
+
+**Model:** M20.2 `opus` / `high` (delivery guarantees, INV-4 and INV-6).
+
+**Exit:** both contract tests run in CI, and no release step can publish an unchecked bundle.
+
+## 22. M21 — Identity, persistence, calls and events
+
+M21.1 comes first; M21.2, M21.3 and M22.2 build on its helpers.
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M21.1 | Shared identity: a `ClasspathRoot` value (decoded once; knows `BOOT-INF/classes`, `WEB-INF/classes` and split class and resource roots), one resource-owner lookup used by TL0007, TL0020 and TL0043, `Topology.isApiClass`, dashless id collisions over module and API ids, and one module scanner that rejects a `META-INF/spring.components` index. ArchUnit rules keep root comparison and scanner construction in the helpers | A layout matrix passes for a plain JAR, an executable JAR, an exploded archive, split directories and a path with accents, spaces and brackets, on Linux, macOS and Windows |
+| M21.2 | Persistence checks read what will run: the host changelog with its real resource accessor, parameters and physical paths; module runners and repository registrars decide from the complete bean registry; an ambiguous host runner fails; MyBatis keeps the host's session template and backs off for a module's own scan; unrecognised files and unreadable resources under `db/modules` fail. Fixed-name Boot resources of a module follow D-306 | A `none` module JAR holding every fixed-name resource leaves no trace; a packaged-JAR smoke test per migration tool is green |
+| M21.3 | Calls and refresh: one contract-method resolver (bridge and generics aware) for every caller; `remote.url` checked at startup by the refresh rule; the transaction boundary always present and deciding at call time; a mapped HTTP interface keeps the contract's exceptions and observation keys; refresh compares resolved values; a switched-off auto-configuration and a missing exception resolver fail startup | The parity matrix passes with a generic contract, a mapped interface, a scoped provider and a parent-context transaction manager; every refresh case passes by direct key and through a placeholder |
+| M21.4 | Events, loopback and gateway: startup fails when an active listener accepts a cross-module event its descriptor doesn't list, or relies on `@Async` that isn't enabled; loopback verifies the server that answers; a retried listener keeps its call context; the Kafka adapter builds its own `String` clients; failing inbound listeners are logged at a bounded rate; first-request state is resolved lazily; cookies keep all attributes; the internal target follows D-307 | A placement test with a supertype listener fails with its TL code; the M20.2 transport contract covers a failing listener and context headers |
+
+**Model:** `opus` / `high` (activation INV-2, parity INV-6, loud failure INV-4); `architect-review` required at the gate.
+
+**Exit:** the layout matrix, the leave-no-trace test and the extended parity matrix run in CI.
+
+## 23. M22 — Adoption and table ownership
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M22.1 | `topolith:adopt` and the Maven goals: one per-profile settings reader with canonical keys; a setting or location that can't be read is `TODO`, never `DONE` or `NOT_APPLICABLE`; profile-only scripts are never moved; callbacks move with their scripts; a provenance file keeps the old layout for later runs; history SQL uses the tools' real default table names and every stored `FILENAME` form, and ends with a row check; generated source roots and missing output directories are handled | A key matrix (base only, profile only, equal, different) passes for every step-5 setting; generated SQL runs on MySQL, MariaDB and PostgreSQL schemas built by the real tools |
+| M22.2 | One `TableIdentity` in `topolith-core` for the report and the runtime check (case, quoting, catalog and schema per dialect); entity tables from Hibernate's mapping model when it is present; module migrations and host classes included in the report; the SQL tokenizer flags a file it lost track of; an unresolved `DataSource` or claim is named in the summary | A table-driven test covers each supported dialect; a claim that matches no real table is reported |
+
+**Model:** M22.2 `opus` / `high` (new core type shared by the report and the runtime check).
+
+**Exit:** the report and the runtime check agree on one table for every row of the dialect matrix. A name that differs
+only in case is reported as shared, since that is the safe side where the server is case-sensitive.
+
+## 24. M23 — Test support and 0.4.0
+
+| Slice | Contents | Done when |
+|---|---|---|
+| M23.1 | Test helpers: an ownership violation is recorded and fails the test even when the code under test swallows it; by-value skips the round trip only for a scalar declared as itself; in-memory transports and mock servers reset between methods through one internal contract; mode annotations work as meta-annotations; property conflicts use relaxed names; the mock server records the query | Contract tests for a swallowed violation and for state between methods pass |
+| M23.2 | Call recording: a failed class doesn't stop later ones; the recorder never throws into application code; a Spring test class without an attached recorder fails instead of reporting zero calls; thread state is saved and restored; long-lived tasks, empty selections and redirects are handled; R-TEST-07 follows D-308 | A contract test drives every recorder callback in a failed and a closed run |
+| M23.3 | Fixtures, CI and samples: every random-port fixture binds `127.0.0.1`; the acceptance audit derives shipped slices from tags and the two criteria without a test get one; the payment and order samples keep their data consistent | CI rejects a random-port test without `server.address` and a pending criterion in a tagged milestone |
+| M23.4 | One internal prefix matcher for every public `RequestMatcher` and the gateway source gate: servlet path, the host's path parser and MockMvc | A matcher contract test passes over each of those settings and a context path |
+| M23.5 | Upgrade notes, docs site, roadmap and CHANGELOG for 0.4.0; release checks per R-BUILD | Release checks green; every new startup failure is in the upgrade notes |
+
+**Model:** M23.4 `opus` / `high` (route coverage).
+
+**Exit:** the full verify passes three times in a row without test reruns, every new check runs in CI, and 0.4.0 is
+ready to tag on the owner's decision.

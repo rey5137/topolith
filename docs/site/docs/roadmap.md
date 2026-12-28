@@ -52,6 +52,7 @@ Plans are ordered, not dated.
 
 | Release | Scope |
 |---|---|
+| 0.4.0 | Hardening: no new features. Stricter startup checks, event delivery around restarts, more packaging layouts, and `adopt` and table-ownership accuracy. |
 | Later | A Spring Modulith bridge, graph docs coloured by mode, an API compatibility gate, a local-development profile for hybrid setups, a Backstage catalog export and a Consul registrar SPI. |
 
 ## Native exceptions and restrictions

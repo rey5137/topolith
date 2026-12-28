@@ -1152,6 +1152,40 @@ nothing under 0.3.1, so no consumer can have resolved the old tag's artifacts.
 
 Source: owner, 2026-12-12. R-BUILD-06, AC-BUILD-36, D-302, D-303.
 
+### D-305 — 0.4.0 is a hardening release
+
+Release 0.4.0 (M20 through M23) adds no feature. It fixes defects by shared cause and adds a CI check for each cause.
+New startup failures ship in 0.4.0 with an upgrade note. The "Later" scope of the roadmap stays unscheduled.
+
+Alternatives: a 0.3.2 patch first, which would split the same fixes over two releases.
+Source: owner, 2026-12-28. R-ROAD-01, INV-4.
+
+### D-306 — Fixed-name Boot resources in a module
+
+Boot loads some resources from every class-path root by name, so a `none` module's JAR would still contribute them
+(INV-2). A module's root `schema*.sql` or `data*.sql` fails startup in every mode. `META-INF/spring.factories` fails
+too, once M21.2 has checked the rule against real libraries packaged as modules; keys that turn out to be needed are
+listed as exceptions there. The host's own roots are exempt, as for TL0094.
+
+Alternatives: a report-only finding (leaves INV-2 broken silently, against INV-4).
+Source: owner, 2026-12-28. INV-2, INV-4, R-CONF-01, D-269.
+
+### D-307 — The internal gateway target fails startup outside Tomcat
+
+The internal target relies on Tomcat (D-158). A host that serves an internal audience route on another servlet
+container fails startup with a TL code that names loopback as the alternative, instead of failing each request.
+
+Alternatives: support for Jetty (no request for it yet).
+Source: owner, 2026-12-28. INV-4, D-158.
+
+### D-308 — A launcher-session recording belongs to one JVM
+
+Without Maven's prepare and finalize goals, nothing tells a second JVM of the same run from a reused run id, and the
+code already rejects it. R-TEST-07 drops the sentence that allows several JVMs to share such a run (M23.2).
+
+Alternatives: a prepare and finalize pair for other build tools (no user yet).
+Source: owner, 2026-12-28. R-TEST-07.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -151,8 +151,10 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
   prerelease suffix. An `Unreleased` heading for that version fails the gate.
 - AC-BUILD-36 (post-0.3.0 docs): The docs site's install snippets and released-version statements on the home,
   API stability and getting-started pages name the newest dated `CHANGELOG.md` release.
-- AC-BUILD-37 (post-0.3.0): The release profile publishes automatically and waits until Central reports the
+- AC-BUILD-37 (post-0.3.0): The release workflow publishes automatically and waits until Central reports the
   deployment published, within the release job's timeout (D-300). It requests only the required checksums (D-303).
+- AC-BUILD-39 (M20.3): Maven only stages the signed zip. Both dry runs verify it. Only the guarded publish step
+  receives Central credentials and uploads the exact bytes it rechecks. A failed check sends no request (D-311).
 - AC-BUILD-38 (M20.1): The Spring modules, tooling and Maven plugin use resolvable class names. Conditions
   require exact properties, other keys require exact properties or groups, and concatenated or dot-terminated
   prefixes must match supported metadata without error-level deprecation. Explicit exceptions have reasons and must

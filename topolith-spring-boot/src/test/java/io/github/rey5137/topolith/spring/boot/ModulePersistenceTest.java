@@ -637,6 +637,113 @@ class ModulePersistenceTest {
                 });
     }
 
+    private static void baselineFailure(AssertableApplicationContext context, String module, String script) {
+        assertEquals(List.of(TopolithCode.TL0020), codes(context));
+        String message = failure(context).getMessage();
+        assertTrue(message.contains(module) && message.contains(script) && message.contains("above 0"), message);
+    }
+
+    @Test
+    void ac_mode_67_zero_fails_before_any_script_on_empty_and_nonempty_schemas() throws Exception {
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/V0__init.sql", "create table zero_marker(id int)");
+        for (boolean populated : List.of(false, true)) {
+            String url = "jdbc:h2:mem:zero" + populated;
+            try (var connection = java.sql.DriverManager.getConnection(url, "sa", "")) {
+                JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(
+                        connection, true));
+                if (populated) {
+                    db.execute("create table host_marker(id int)");
+                }
+                run(Host.class, List.of(ledgerRoot), List.of("topolith.modules.ledger.mode=internal",
+                        "spring.datasource.url=" + url, "spring.datasource.username=sa", "spring.flyway.enabled=false"),
+                        context -> baselineFailure(context, "ledger", "V0__init.sql"));
+                assertEquals(0, tables(db, "zero_marker"));
+                assertEquals(0, tables(db, "ledger_entry"));
+            }
+        }
+        run(Host.class, List.of(ledgerRoot), List.of("topolith.modules.ledger.mode=none"), context -> {
+            assertNull(context.getStartupFailure());
+            assertEquals(0, tables(jdbc(context), "zero_marker"));
+        });
+    }
+
+    @Test
+    void ac_mode_67_own_database_is_checked_unless_the_module_runs_flyway() throws Exception {
+        Fixtures.resource(inventoryRoot, "db/modules/inventory/V00__zero.sql", "create table inventory_zero(id int)");
+        List<String> properties = List.of("topolith.modules.inventory.mode=internal");
+        try {
+            run(Host.class, List.of(inventoryRoot), properties,
+                    context -> baselineFailure(context, "inventory", "V00__zero.sql"));
+            run(Host.class, List.of(inventoryRoot), plus(properties, "inventory.flyway=initializer"), context -> {
+                assertNull(context.getStartupFailure());
+                assertFalse(context.containsBean("topolith.flyway.inventory"));
+            });
+        } finally {
+            dropInventory();
+        }
+    }
+
+    @Test
+    void ac_mode_67_negative_only_script_is_detected_and_fails() throws Exception {
+        Fixtures.resource(inventoryRoot, "db/modules/inventory/V-1__init.sql", "create table neg_marker(id int)");
+        try {
+            run(Host.class, List.of(inventoryRoot), List.of("topolith.modules.inventory.mode=internal"),
+                    context -> baselineFailure(context, "inventory", "V-1__init.sql"));
+        } finally {
+            dropInventory();
+        }
+    }
+
+    @Test
+    void ac_mode_67_all_zero_versions_are_reported_together() throws Exception {
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/V0.0__first.sql", "select 1");
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/V00__second.sql", "select 2");
+        run(Host.class, List.of(ledgerRoot), List.of("topolith.modules.ledger.mode=internal"), context -> {
+            assertEquals(List.of(TopolithCode.TL0020, TopolithCode.TL0020), codes(context));
+            String message = failure(context).getMessage();
+            assertTrue(message.contains("V0.0__first.sql") && message.contains("V00__second.sql"), message);
+        });
+    }
+
+    @Test
+    void ac_mode_67_fractional_and_repeatable_scripts_run_after_baselining() throws Exception {
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/V0.1__early.sql", "create table early(id int)");
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/R__repeat.sql", "insert into early values (1)");
+        run(Host.class, List.of(ledgerRoot, hostRoot), List.of("topolith.modules.ledger.mode=internal"), context -> {
+            assertNull(context.getStartupFailure());
+            assertEquals(1, jdbc(context).queryForObject("select count(*) from early", Integer.class));
+        });
+    }
+
+    @Test
+    void ac_mode_67_applied_zero_fails_until_renamed_in_scripts_and_history() throws Exception {
+        Path directory = ledgerRoot.resolve("db/modules/ledger");
+        String url = "jdbc:h2:mem:appliedZero";
+        Fixtures.resource(ledgerRoot, "db/modules/ledger/V0__early.sql", "create table early(id int)");
+        try (var connection = java.sql.DriverManager.getConnection(url, "sa", "")) {
+            org.flywaydb.core.Flyway.configure().dataSource(url, "sa", "").locations("filesystem:" + directory)
+                    .table(ModuleMigrations.table("ledger")).load().migrate();
+            List<String> properties = List.of("topolith.modules.ledger.mode=internal", "spring.datasource.url=" + url,
+                    "spring.datasource.username=sa", "spring.flyway.enabled=false");
+            run(Host.class, List.of(ledgerRoot), properties,
+                    context -> baselineFailure(context, "ledger", "V0__early.sql"));
+            Files.move(directory.resolve("V0__early.sql"), directory.resolve("V0.1__early.sql"));
+            try (var statement = connection.createStatement()) {
+                assertEquals(1, statement.executeUpdate("""
+                        update "flyway_schema_history_ledger" set "version"='0.1', "script"='V0.1__early.sql'
+                        where "version"='0' and "type"='SQL'
+                        """));
+            }
+            Fixtures.resource(ledgerRoot, "db/modules/ledger/R__repeat.sql", "create table repeated(id int)");
+            run(Host.class, List.of(ledgerRoot), properties, context -> {
+                assertNull(context.getStartupFailure());
+                assertEquals(List.of("V0.1__early.sql", "V1__init.sql", "R__repeat.sql"),
+                        scripts(jdbc(context), ModuleMigrations.table("ledger")));
+                assertEquals(1, tables(jdbc(context), "repeated"));
+            });
+        }
+    }
+
     @Test
     void ac_mode_56_flyway_scripts_of_a_module_with_its_own_data_source_and_no_runner_run_once_on_it()
             throws Exception {

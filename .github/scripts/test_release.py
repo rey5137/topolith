@@ -141,21 +141,66 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn('check_release_bundle.py', ci_text)
         self.assertNotIn('-Drevision=0.1.0', ci_text)
         release_text = (CI_YML.parent / 'release.yml').read_text()
-        self.assertIn('check_release_bundle.py target/central-staging "${RELEASE_VERSION}"', release_text)
+        self.assertIn('check_release_bundle.py target/central-publishing/central-bundle.zip '
+                      '"${RELEASE_VERSION}"', release_text)
         self.assertNotIn('version="0.1.0"', release_text)
 
     def test_ac_build_37_release_publishes_automatically_and_waits_within_the_job_timeout(self):
+        import http.server
+        import inspect
+        import threading
+        import zipfile
         central_cfg = ET.parse(ROOT_POM).getroot().find(
             "m:profiles/m:profile[m:id='release']/m:build/m:plugins/m:plugin"
             "[m:artifactId='central-publishing-maven-plugin']/m:configuration", POM_NS)
         self.assertIsNotNone(central_cfg)
-        self.assertEqual('true', central_cfg.find('m:autoPublish', POM_NS).text)
-        self.assertEqual('published', central_cfg.find('m:waitUntil', POM_NS).text)
+        import upload_release_bundle as uploader
+        self.assertEqual('true', central_cfg.find('m:skipUpload', POM_NS).text)
+        for key in ('autoPublish', 'waitUntil', 'waitMaxTime'):
+            self.assertIsNone(central_cfg.find('m:' + key, POM_NS))
         self.assertEqual('required', central_cfg.find('m:checksums', POM_NS).text)  # D-303
-        wait_seconds = int(central_cfg.find('m:waitMaxTime', POM_NS).text)
+        wait_seconds = uploader.WAIT_SECONDS
+        self.assertEqual(7200, wait_seconds)
+        self.assertEqual(wait_seconds, inspect.signature(uploader.publish).parameters['timeout'].default)
         timeout = re.search(r'timeout-minutes: (\d+)', RELEASE_YML.read_text())
         self.assertIsNotNone(timeout)
         self.assertGreater(int(timeout.group(1)) * 60, wait_seconds)
+
+        seen = []
+        states = [(201, b'dep-37'), (200, b'{"deploymentState":"VALIDATED"}'),
+                  (200, b'{"deploymentState":"PUBLISHING"}'), (200, b'{"deploymentState":"PUBLISHED"}')]
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                seen.append(self.path)
+                self.rfile.read(int(self.headers['Content-Length']))
+                code, body = states.pop(0)
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(server.server_close)
+        with tempfile.TemporaryDirectory() as tmp:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 2)
+            self.addCleanup(server.shutdown)
+            root = Path(tmp) / 'stage'
+            populate_valid_bundle(root)
+            bundle = Path(tmp) / 'release.zip'
+            with zipfile.ZipFile(bundle, 'w') as archive:
+                for path in root.rglob('*'):
+                    if path.is_file():
+                        archive.write(path, path.relative_to(root))
+            with patch.dict(os.environ, CENTRAL_USERNAME='user', CENTRAL_TOKEN='token'):
+                uploader.publish(bundle, '0.1.0', f'http://127.0.0.1:{server.server_port}', 3, 0.01)
+            self.assertIn('publishingType=AUTOMATIC', seen[0])
+            self.assertEqual(0, len(states))
+            self.assertEqual(4, len(seen))
 
     def test_ac_build_13_check_release_bundle_validates_coordinates_signatures_license_and_samples(self):
         checker = load_check_module()
@@ -233,17 +278,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(r'^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$', workflow)
         self.assertIn('git fetch origin main', workflow)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', workflow)
-        self.assertIn('server-id: central', workflow)
         self.assertIn('environment: maven-central', workflow)
-        self.assertIn('server-username: CENTRAL_USERNAME', workflow)
-        self.assertIn('server-password: CENTRAL_TOKEN', workflow)
         self.assertIn('CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}', workflow)
         self.assertIn('CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}', workflow)
         self.assertIn('MAVEN_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}', workflow)
         self.assertIn('MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}', workflow)
         self.assertIn('-Prelease', workflow)
         self.assertIn('deploy', workflow)
-        self.assertIn('-DskipUpload=true', workflow)
         self.assertIn('CHANGELOG.md', workflow)
 
         changelog = CHANGELOG.read_text()
@@ -380,6 +421,138 @@ class ReleaseTest(unittest.TestCase):
             populate_valid_bundle(staging, '0.3.0')
             with patch.object(checker, 'ROOT_POM', pom):
                 checker.check_bundle(staging)
+
+
+
+
+class ReleaseUploadTest(unittest.TestCase):
+    def test_ac_build_39_only_publish_can_upload_after_verification(self):
+        workflow = RELEASE_YML.read_text()
+        before, publish = workflow.split('      - name: Publish release bundle')
+        path = 'target/central-publishing/central-bundle.zip "${RELEASE_VERSION}"'
+        self.assertLess(before.index('Build and sign release bundle'), before.index('Verify release bundle'))
+        self.assertIn('check_release_bundle.py ' + path, before.split('Verify release bundle')[1])
+        self.assertIn('upload_release_bundle.py ' + path, publish)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true", publish)
+        self.assertNotIn('      - ', publish)
+        self.assertNotIn('CENTRAL_', before)
+        self.assertNotIn('server-', workflow)
+        self.assertEqual(1, workflow.count('upload_release_bundle.py'))
+        self.assertEqual(1, workflow.count(' deploy'))
+        ci = CI_YML.read_text().split('release-dry-run:')[1]
+        self.assertIn('check_release_bundle.py ' + path, ci)
+        for text in (ci, before):
+            for forbidden in ('CENTRAL_', 'upload_release_bundle', 'skipUpload=false', 'publisher/upload'):
+                self.assertNotIn(forbidden, text)
+
+    def test_ac_build_39_zip_validation_and_publication(self):
+        import http.server
+        import threading
+        import zipfile
+        import upload_release_bundle as uploader
+
+        requests = []
+        answers = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                requests.append((self.path, self.headers, self.rfile.read(int(self.headers['Content-Length']))))
+                code, body = answers.pop(0)
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(server.server_close)
+        with tempfile.TemporaryDirectory() as tmp:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 2)
+            self.addCleanup(server.shutdown)
+            root = Path(tmp) / 'stage'
+            populate_valid_bundle(root)
+            bundle = Path(tmp) / 'release.zip'
+
+            def publish(timeout=3):
+                with patch.dict(os.environ, CENTRAL_USERNAME='user', CENTRAL_TOKEN='token'):
+                    uploader.publish(bundle, '0.1.0', f'http://127.0.0.1:{server.server_port}', timeout, 0.01)
+
+            for extra in ('../escape', '/absolute', 'a\\b', 'stray', 'io/github/rey5137/topolith-core/0.2/foo',
+                          'io/github/rey5137/topolith-core/0.1.0/extra.txt',
+                          'io/github/rey5137/topolith-core/0.1.0/topolith-core-0.1.0.jar.asc.md5',
+                          'io/github/rey5137/topolith-core/0.2.0/',
+                          'io/github/rey5137/topolith-core/0.1.0/subdir/',
+                          'io/github/rey5137/extra-empty/',
+                          None):
+                with zipfile.ZipFile(bundle, 'w') as archive:
+                    for path in root.rglob('*'):
+                        if path.is_file():
+                            archive.write(path, path.relative_to(root))
+                    if extra:
+                        archive.writestr(extra, '' if extra.endswith('/') else 'bad')
+                if extra:
+                    with self.assertRaises(ValueError, msg=extra):
+                        load_check_module().check_bundle(bundle, '0.1.0')
+                    with self.assertRaises(ValueError, msg=extra):
+                        publish()
+                    self.assertEqual([], requests)
+
+            for bad_env in ({'CENTRAL_USERNAME': '', 'CENTRAL_TOKEN': 'token'},
+                            {'CENTRAL_USERNAME': '   ', 'CENTRAL_TOKEN': 'token'},
+                            {'CENTRAL_USERNAME': 'user', 'CENTRAL_TOKEN': ''},
+                            {'CENTRAL_USERNAME': 'user', 'CENTRAL_TOKEN': ' \t '}):
+                with patch.dict(os.environ, bad_env):
+                    with self.assertRaisesRegex(ValueError, 'CENTRAL_USERNAME|CENTRAL_TOKEN'):
+                        uploader.publish(bundle, '0.1.0', f'http://127.0.0.1:{server.server_port}', 3, 0.01)
+            self.assertEqual([], requests)
+
+            timeouts = []
+            real_conn = uploader.http.client.HTTPConnection
+
+            def tracking_conn(host, timeout=None, **kwargs):
+                timeouts.append(timeout)
+                return real_conn(host, timeout=timeout, **kwargs)
+
+            accepted = (201, b'deployment')
+            answers.extend([accepted, (408, b''), (429, b''), (503, b''), (200, b'not-json'), (200, b'{}'),
+                            (200, b'{"deploymentState":"PUBLISHING"}'), (200, b'{"deploymentState":"PUBLISHED"}')])
+            with patch.object(uploader.http.client, 'HTTPConnection', side_effect=tracking_conn):
+                publish()
+            self.assertEqual(600, timeouts[0])
+            path, headers, body = requests[0]
+            self.assertTrue(path.startswith('/api/v1/publisher/upload?name='))
+            self.assertIn('&publishingType=AUTOMATIC', path)
+            self.assertEqual('Bearer dXNlcjp0b2tlbg==', headers['Authorization'])
+            self.assertIn(b'name="bundle"', body)
+            self.assertIn(bundle.read_bytes(), body)
+            self.assertEqual(['/api/v1/publisher/status?id=deployment'] * 7, [r[0] for r in requests[1:]])
+
+            answers.append((400, b'bad bundle token user dXNlcjp0b2tlbg=='))
+            with self.assertRaises(RuntimeError) as rejected:
+                publish()
+            self.assertIn('400', str(rejected.exception))
+            self.assertIn('bad bundle', str(rejected.exception))
+            self.assertNotIn('Central portal', str(rejected.exception))
+            for secret in ('token', 'user', 'dXNlcjp0b2tlbg=='):
+                self.assertNotIn(secret, str(rejected.exception))
+
+            answers.extend([accepted, (404, b'not found')])
+            with self.assertRaisesRegex(RuntimeError, '404'):
+                publish()
+
+            answers.extend([accepted, (200, b'{"deploymentState":"FAILED","errors":["invalid signature"]}')])
+            with self.assertRaisesRegex(RuntimeError, 'invalid signature'):
+                publish()
+            answers.append((503, b''))
+            with self.assertRaisesRegex(RuntimeError, 'Central portal'):
+                publish()
+            answers.extend([accepted] + [(503, b'')] * 50)
+            with self.assertRaisesRegex(RuntimeError, 'Central portal'):
+                publish(0.1)
+            self.assertEqual(6, sum('/upload?' in r[0] for r in requests))
 
 
 if __name__ == '__main__':

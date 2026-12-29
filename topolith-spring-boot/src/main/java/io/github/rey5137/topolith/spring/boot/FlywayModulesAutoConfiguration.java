@@ -20,8 +20,10 @@ import javax.sql.DataSource;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.Location;
+import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.configuration.Configuration;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
+import org.flywaydb.core.internal.resource.ResourceNameParser;
 
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanClassLoaderAware;
@@ -75,6 +77,7 @@ class FlywayModulesAutoConfiguration {
      * {@link ModuleRunnerDetector} orders it after every host runner and every other module runner.
      */
     static final class ModuleFlyway extends ModuleRunner implements InitializingBean {
+        private static final MigrationVersion BASELINE = MigrationVersion.fromVersion("0");
         private final Flyway flyway;
 
         ModuleFlyway(String id, Flyway flyway) {
@@ -102,7 +105,32 @@ class FlywayModulesAutoConfiguration {
 
         @Override
         public void afterPropertiesSet() {
+            checkBaseline(flyway.getConfiguration());
             flyway.migrate();
+        }
+
+        // Inspect scripts before Flyway merges them with history or rejects duplicate versions (V0 and V00).
+        private void checkBaseline(Configuration configuration) {
+            var resources = configuration.getResourceProvider();
+            if (resources == null) {
+                resources = new ModuleFlywayResourceProvider(configuration,
+                        new PathMatchingResourcePatternResolver(configuration.getClassLoader()));
+            }
+            var parser = new ResourceNameParser(configuration);
+            List<Diagnostic> found = new ArrayList<>();
+            String prefix = configuration.getSqlMigrationPrefix();
+            for (var resource : resources.getResources(prefix, configuration.getSqlMigrationSuffixes())) {
+                var name = parser.parse(resource.getFilename());
+                if (name.isValid() && prefix.equals(name.getPrefix()) && name.getVersion() != null
+                        && name.getVersion().compareTo(BASELINE) <= 0) {
+                    found.add(new Diagnostic(TopolithCode.TL0020, "module '" + moduleId() + "' script '"
+                            + resource.getFilename() + "' is at or below the Flyway baseline.",
+                            "Give the script a version above " + BASELINE + "."));
+                }
+            }
+            if (!found.isEmpty()) {
+                throw new TopolithException(found);
+            }
         }
     }
 
@@ -167,7 +195,7 @@ class FlywayModulesAutoConfiguration {
                         .createSchemas(binder.bind("spring.flyway.create-schemas", Boolean.class).orElse(true))
                         .installedBy(binder.bind("spring.flyway.installed-by", String.class).orElse(null));
                 return load(module.locations(ModuleMigrations.location(id)).table(ModuleMigrations.table(id))
-                        .baselineOnMigrate(true).baselineVersion("0"), nativeImage);
+                        .baselineOnMigrate(true).baselineVersion(ModuleFlyway.BASELINE), nativeImage);
             }
             Configuration host = factory.getBean(hostFlyway, Flyway.class).getConfiguration();
             if (host.getDataSource() != null) {
@@ -189,7 +217,7 @@ class FlywayModulesAutoConfiguration {
                     .executeInTransaction(host.isExecuteInTransaction()).mixed(host.isMixed())
                     .group(host.isGroup()).jdbcProperties(host.getJdbcProperties())
                     .locations(ModuleMigrations.location(id)).table(ModuleMigrations.table(id))
-                    .baselineOnMigrate(true).baselineVersion("0"), nativeImage);
+                    .baselineOnMigrate(true).baselineVersion(ModuleFlyway.BASELINE), nativeImage);
         }
 
         /**
@@ -198,7 +226,8 @@ class FlywayModulesAutoConfiguration {
          */
         private static Flyway ownFlyway(DataSource dataSource, ClassLoader loader, String id, boolean nativeImage) {
             return load(new FluentConfiguration(loader).dataSource(dataSource).locations(ModuleMigrations.location(id))
-                    .table(ModuleMigrations.table(id)).baselineOnMigrate(true).baselineVersion("0"), nativeImage);
+                    .table(ModuleMigrations.table(id))
+                    .baselineOnMigrate(true).baselineVersion(ModuleFlyway.BASELINE), nativeImage);
         }
 
         private static Flyway load(FluentConfiguration configuration, boolean nativeImage) {

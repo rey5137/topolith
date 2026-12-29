@@ -31,7 +31,7 @@ final class ModuleMigrations {
     /** PostgreSQL silently truncates longer identifiers. */
     static final int MAX_TABLE_NAME = 63;
     /** Flyway's versioned, undo and repeatable script names. */
-    private static final Pattern FLYWAY_SCRIPT = Pattern.compile("([VU]\\d.*__.+|R__.+)\\.sql");
+    private static final Pattern FLYWAY_SCRIPT = Pattern.compile("([VU]-?\\d.*__.+|R__.+)\\.sql");
 
     /** The tool that migrates a module. */
     enum Tool {

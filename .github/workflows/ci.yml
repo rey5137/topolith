@@ -201,13 +201,7 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-          server-id: central
-          server-username: DRY_RUN_USER
-          server-password: DRY_RUN_PASSWORD
       - name: Build and sign release bundle (dry run)
-        env:
-          DRY_RUN_USER: dry-run
-          DRY_RUN_PASSWORD: dry-run
         run: |
           gnupghome="$(mktemp -d)"
           export GNUPGHOME="${gnupghome}"
@@ -218,5 +212,7 @@ jobs:
           echo "RELEASE_VERSION=${version}" >> "$GITHUB_ENV"
           ./mvnw -B -ntp -Prelease -DskipTests -Drevision="${version}" -DskipUpload=true deploy
       - name: Verify release bundle
-        run: python3 .github/scripts/check_release_bundle.py target/central-staging "${RELEASE_VERSION}"
+        run: >-
+          python3
+          .github/scripts/check_release_bundle.py target/central-publishing/central-bundle.zip "${RELEASE_VERSION}"
 

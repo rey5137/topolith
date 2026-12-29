@@ -1213,6 +1213,21 @@ Alternatives: dispatching during refresh can leave the restart publication faile
 `latest` on every assignment without a commit can skip events published while a listener was down.
 Source: owner, 2026-12-28. INV-6.
 
+### D-311 — Check the signed zip before publishing (M20.3)
+
+Amends D-300. The release profile sets `skipUpload` and keeps D-303's required checksums. Maven builds and signs
+once. CI and the release workflow check the zip, including its entry paths and artifact versions. The publish step
+checks the bytes it sends to Central itself, and only that step receives Central credentials. Dry runs stop after
+verification.
+
+Upload once with automatic publication and print the deployment id immediately. Retry transient status failures
+within the 7200-second wait for `PUBLISHED`. Report Central's validation errors on failure. A lost upload response
+or timeout requires checking the portal before another attempt, since the first request may have succeeded.
+
+Alternatives: running a second `deploy` after verification would rebuild and re-sign the artifacts, uploading
+different bytes from those checked.
+Source: M20.3. R-BUILD-06, AC-BUILD-37, AC-BUILD-39.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.
@@ -2070,7 +2085,11 @@ Internal modules use the host's JPA and Spring Data JDBC by default.
   host runner exists, the module runner uses the host's DataSource: a single default candidate, or exactly one
   `@Primary`; several without a primary are TL0020. The
   schema already holds the host's tables, so each Flyway module's history table is baselined at version 0
-  and every module script still runs. Flyway needs `flyway-core`, Liquibase needs `liquibase-core`; a module whose tool's
+  so versioned scripts must be above 0 (M20.3, AC-MODE-67). Before migrating, Topolith compares Flyway versions
+  and reports every offending module and filename with TL0020. Otherwise a script applied on an empty database
+  can be silently skipped on a populated one. The rule applies regardless of history on either DataSource (D-112).
+  Repeatables have no version. A module's own runner remains responsible for its scripts.
+  Flyway needs `flyway-core`, Liquibase needs `liquibase-core`; a module whose tool's
   classes are missing is TL0020. A host that has `liquibase-core` but no
   changelog of its own must give one or set `spring.liquibase.enabled=false`, or Boot's own check stops startup. The
   host's Flyway locations and Liquibase changelog must not reach a module's files (TL0020): the host's changelog is

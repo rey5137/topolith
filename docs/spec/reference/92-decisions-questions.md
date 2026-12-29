@@ -1228,8 +1228,10 @@ checks the bytes it sends to Central itself, and only that step receives Central
 verification.
 
 Upload once with automatic publication and print the deployment id immediately. Retry transient status failures
-within the 7200-second wait for `PUBLISHED`. Report Central's validation errors on failure. A lost upload response
-or timeout requires checking the portal before another attempt, since the first request may have succeeded.
+within the 7200-second wait for `PUBLISHED`. Report Central's validation errors on failure. A lost upload response,
+an HTTP 408 or any other timeout requires checking the portal before another attempt, since the first request may have
+succeeded. So does a successful reply that isn't a deployment id: its text is never printed, as it could hold the
+credential. A status reply naming another deployment is ignored.
 
 Alternatives: running a second `deploy` after verification would rebuild and re-sign the artifacts, uploading
 different bytes from those checked.

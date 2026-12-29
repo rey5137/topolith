@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import os
 import re
 import subprocess
@@ -167,7 +168,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertGreater(int(timeout.group(1)) * 60, wait_seconds)
 
         seen = []
-        states = [(201, b'dep-37'), (200, b'{"deploymentState":"VALIDATED"}'),
+        states = [(201, b'12345678-1234-4234-8234-123456789abc'), (200, b'{"deploymentState":"VALIDATED"}'),
                   (200, b'{"deploymentState":"PUBLISHING"}'), (200, b'{"deploymentState":"PUBLISHED"}')]
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -516,7 +517,27 @@ class ReleaseUploadTest(unittest.TestCase):
                 timeouts.append(timeout)
                 return real_conn(host, timeout=timeout, **kwargs)
 
-            accepted = (201, b'deployment')
+            deployment = '12345678-1234-4234-8234-123456789abc'
+            accepted = (201, deployment.encode())
+            for code in (200, 408):
+                with self.subTest(code=code):
+                    answers.extend([(code, b'user token dXNlcjp0b2tlbg=='), (404, b'')])
+                    with patch('sys.stdout', new_callable=io.StringIO) as output:
+                        with self.assertRaisesRegex(RuntimeError, 'Central portal') as error:
+                            publish()
+                    for secret in ('user', 'token', 'dXNlcjp0b2tlbg=='):
+                        self.assertNotIn(secret, output.getvalue() + str(error.exception))
+                    self.assertEqual(1, len(requests))
+                    self.assertIn('/upload?', requests[0][0])
+                answers.clear()
+                requests.clear()
+                timeouts.clear()
+
+            other = b'{"deploymentId":"abcdef12-1234-4234-8234-123456789abc","deploymentState":"PUBLISHED"}'
+            answers.extend([accepted, (200, other), (200, b'{"deploymentState":"PUBLISHED"}')])
+            publish()
+            self.assertFalse(answers)
+            requests.clear()
             answers.extend([accepted, (408, b''), (429, b''), (503, b''), (200, b'not-json'), (200, b'{}'),
                             (200, b'{"deploymentState":"PUBLISHING"}'), (200, b'{"deploymentState":"PUBLISHED"}')])
             with patch.object(uploader.http.client, 'HTTPConnection', side_effect=tracking_conn):
@@ -528,7 +549,7 @@ class ReleaseUploadTest(unittest.TestCase):
             self.assertEqual('Bearer dXNlcjp0b2tlbg==', headers['Authorization'])
             self.assertIn(b'name="bundle"', body)
             self.assertIn(bundle.read_bytes(), body)
-            self.assertEqual(['/api/v1/publisher/status?id=deployment'] * 7, [r[0] for r in requests[1:]])
+            self.assertEqual([f'/api/v1/publisher/status?id={deployment}'] * 7, [r[0] for r in requests[1:]])
 
             answers.append((400, b'bad bundle token user dXNlcjp0b2tlbg=='))
             with self.assertRaises(RuntimeError) as rejected:

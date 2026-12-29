@@ -293,7 +293,9 @@ a matrix execution of AC-EVT-28 and AC-EVT-29 is added when a second Boot/Moduli
   `sendTimeout`. A timeout identifies the destination and cause. A send on the refresh thread fails immediately.
   Interruption fails the stage and restores the interrupt flag. Stop and destruction fail waiting sends even if
   the context starts again immediately. New sends fail immediately while stopped and succeed after restart.
-  Failed refresh releases waiting senders before the listener executor waits for its tasks to finish.
+  Failed refresh releases waiting senders before the listener executor waits for its tasks to finish, including
+  when the executor was registered between two sends. A send queued until executor destruction fails without
+  waiting for startup. Waiting sends neither initialize a lazy executor nor query a `FactoryBean` for its type.
   Standalone transports without a context skip the wait.
   Covered by `CloudStreamLifecycleTest.ac_evt_41_*`, `CloudStreamLifecycleTest.ac_evt_28_*`,
   `CloudStreamTransportContractTest.ac_evt_43_send_*` and `CloudStreamAdapterTest.ac_evt_29_restart_*`.

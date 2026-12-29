@@ -87,6 +87,19 @@ public class OrderController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).build();
     }
 
+    @GetMapping("/partial")
+    public void partial(HttpServletResponse response) throws IOException {
+        response.setContentType("text/plain");
+        response.getWriter().write("unfinished answer");
+        throw new IllegalStateException("the handler failed");
+    }
+
+    @GetMapping("/challenge")
+    public void challenge(HttpServletResponse response) throws IOException {
+        response.setHeader("WWW-Authenticate", "Bearer");
+        response.sendError(401);
+    }
+
     @GetMapping("/fail")
     public String fail() {
         CALLS.incrementAndGet();

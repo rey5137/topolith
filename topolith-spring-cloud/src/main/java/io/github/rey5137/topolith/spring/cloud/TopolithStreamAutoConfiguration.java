@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -25,6 +26,7 @@ import io.github.rey5137.topolith.spring.boot.internal.EventSubscriptionLifecycl
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
@@ -81,7 +83,6 @@ public class TopolithStreamAutoConfiguration {
         private final AtomicBoolean destroyed = new AtomicBoolean();
         private final Duration sendTimeout;
         private volatile CompletableFuture<Void> startup;
-        private final AtomicBoolean cancellationRegistered = new AtomicBoolean();
         private final ConfigurableListableBeanFactory beans;
 
         private record GroupKey(String destination, String consumerGroup) { }
@@ -112,6 +113,26 @@ public class TopolithStreamAutoConfiguration {
             this.properties = properties;
             this.functions = functions;
             this.sendTimeout = sendTimeout;
+            if (managed) {
+                registerStartupCancellation(beans, startup);
+            }
+        }
+
+        private static void registerStartupCancellation(ConfigurableListableBeanFactory beans,
+                CompletableFuture<Void> cycle) {
+            // Register before any send, including one queued until executor shutdown. Earlier executors are
+            // destroyed later. For later executors, make cancellation a dependent so Spring destroys it first.
+            String cancellation = StreamTransport.class.getName();
+            ((DefaultSingletonBeanRegistry) beans).registerDisposableBean(cancellation,
+                    () -> cycle.completeExceptionally(new IllegalStateException("Stream transport closed")));
+            beans.addBeanPostProcessor(new BeanPostProcessor() {
+                @Override public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (bean instanceof Executor) {
+                        beans.registerDependentBean(name, cancellation);
+                    }
+                    return bean;
+                }
+            });
         }
 
         // Spring Integration's applicationRunningController starts at MIN_VALUE and stops last.
@@ -139,11 +160,6 @@ public class TopolithStreamAutoConfiguration {
                         frame.getClassName().equals(AbstractApplicationContext.class.getName())
                                 && frame.getMethodName().equals("refresh")))) {
                     throw new IllegalStateException("Cannot send to " + destination + " on the context refresh thread");
-                }
-                // Register after the listener executor so failed refresh releases its tasks before joining them.
-                if (cancellationRegistered.compareAndSet(false, true)) {
-                    ((DefaultSingletonBeanRegistry) beans).registerDisposableBean(StreamTransport.class.getName(),
-                            () -> cycle.completeExceptionally(new IllegalStateException("Stream transport closed")));
                 }
                 try {
                     cycle.get(sendTimeout.toNanos(), TimeUnit.NANOSECONDS);

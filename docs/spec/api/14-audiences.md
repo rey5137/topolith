@@ -189,9 +189,12 @@ remain equal. The servlet two-placement helper is R-TEST-05 / D-161.
 
 - AC-AUD-31 (M20.1): Internal and loopback targets answer with the same error status, content type and body with a
   custom error path, servlet path or context path. The original status stands when the page cannot answer.
-  If the page fails before committing, the internal target omits Tomcat's error report and returns an empty body
-  without Content-Type or Content-Length (D-158).
-  Covered by `InternalTargetTest.ac_aud_31_*`.
+  If the target throws before committing, both placements discard the partial body and answer 500 when no page
+  is registered or only a page for another status is registered. Without a global page or its dispatcher, or if
+  the page fails before committing, the internal target returns an empty body without Content-Type or
+  Content-Length, omitting Tomcat's error report. It keeps the target's other headers, including WWW-Authenticate
+  on a 401, as loopback does. It drops headers the failed page added, which Tomcat keeps on loopback (D-158).
+  Covered by `InternalTargetTest.ac_aud_31_*` and `TargetRequestTest.ac_aud_31_*`.
 - AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers (through SCG's request
   header filters, as over HTTP) and body, and response body and headers through request and response filters and
   records exactly one `http.server.requests` observation for the target hop; a target failure or error gets the error

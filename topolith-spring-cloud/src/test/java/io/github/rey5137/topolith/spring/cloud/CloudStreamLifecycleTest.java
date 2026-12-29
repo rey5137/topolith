@@ -17,6 +17,9 @@ import io.github.rey5137.topolith.spring.boot.internal.EnvelopeHeaders;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.cloud.function.context.FunctionRegistration;
@@ -301,9 +304,14 @@ class CloudStreamLifecycleTest {
         }
     }
 
-    @Test void ac_evt_41_failed_refresh_cancels_sends_before_destroying_the_listener_executor() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ac_evt_41_failed_refresh_cancels_sends_before_destroying_the_listener_executor(boolean alreadyWaiting)
+            throws Exception {
         try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var first = alreadyWaiting ? new PendingSend(fixture.transport) : null;
             var send = new StartupSend();
+            var lazyCreated = new AtomicBoolean();
             var executor = new ThreadPoolTaskExecutor();
             executor.setWaitForTasksToCompleteOnShutdown(true);
             executor.setAwaitTerminationSeconds(6);
@@ -312,18 +320,80 @@ class CloudStreamLifecycleTest {
             new ApplicationContextRunner(() -> new GenericApplicationContext(fixture.beans))
                     .withBean("transport", EventTransport.class, () -> fixture.transport)
                     .withBean("listener", ThreadPoolTaskExecutor.class, () -> executor)
+                    .withBean("lazyListener", ThreadPoolTaskExecutor.class, () -> {
+                        lazyCreated.set(true);
+                        return new ThreadPoolTaskExecutor();
+                    }, definition -> definition.setLazyInit(true))
                     .withBean(SmartInitializingSingleton.class, () -> () -> {
                         executor.execute(() -> {
                             send.entering();
                             send.observe(fixture.transport.send("orders", ENVELOPE));
                         });
                         send.holdRefresh();
+                        assertThat(send.result).isNotDone();
                         throw failure;
                     })
                     .run(context -> assertThat(context.getStartupFailure()).isSameAs(failure));
             assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
             assertThat(executor.getThreadPoolExecutor().isTerminated()).isTrue();
+            assertThat(lazyCreated).isFalse();
             assertThatThrownBy(send.result::join).hasMessageContaining("closed");
+            if (first != null) {
+                first.assertFailed("closed");
+            }
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    @Test void ac_evt_41_waiting_send_does_not_query_factory_bean_types() throws Exception {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var queried = new AtomicBoolean();
+            fixture.beans.registerSingleton("factory", new FactoryBean<Object>() {
+                @Override public Object getObject() { throw new AssertionError("unexpected product creation"); }
+                @Override public Class<?> getObjectType() {
+                    queried.set(true);
+                    return Object.class;
+                }
+            });
+            var send = new PendingSend(fixture.transport);
+            fixture.transport.destroy();
+            send.assertFailed("closed");
+            assertThat(queried).isFalse();
+        }
+    }
+
+    @Test void ac_evt_41_send_queued_until_executor_destruction_does_not_wait_for_startup() {
+        try (var fixture = new Fixture(Duration.ofSeconds(6), true)) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var send = new StartupSend();
+            var executor = new ThreadPoolTaskExecutor() {
+                long started;
+
+                @Override public void destroy() {
+                    started = System.nanoTime();
+                    release.countDown();
+                    super.destroy();
+                }
+            };
+            executor.setWaitForTasksToCompleteOnShutdown(true);
+            executor.setAwaitTerminationSeconds(10);
+            var failure = new IllegalStateException("refresh cancelled");
+            new ApplicationContextRunner(() -> new GenericApplicationContext(fixture.beans))
+                    .withBean("transport", EventTransport.class, () -> fixture.transport)
+                    .withBean("listener", ThreadPoolTaskExecutor.class, () -> executor)
+                    .withBean(SmartInitializingSingleton.class, () -> () -> {
+                        executor.execute(() -> block(entered, release));
+                        executor.execute(() -> send.observe(fixture.transport.send("orders", ENVELOPE)));
+                        assertThat(executor.getThreadPoolExecutor().getQueue()).hasSize(1);
+                        throw failure;
+                    })
+                    .run(context -> assertThat(context.getStartupFailure()).isSameAs(failure));
+            assertThat(executor.getThreadPoolExecutor().isTerminated()).isTrue();
+            assertThat(entered.getCount()).isZero();
+            assertThat(send.result).isCompletedExceptionally();
+            assertThatThrownBy(send.result::join).hasMessageContaining("orders").hasMessageContaining("stopped");
+            assertThat(Duration.ofNanos(System.nanoTime() - executor.started)).isLessThan(Duration.ofSeconds(3));
             verify(fixture.bridge, never()).send(anyString(), any());
         }
     }

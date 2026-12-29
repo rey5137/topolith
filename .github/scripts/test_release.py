@@ -533,6 +533,13 @@ class ReleaseUploadTest(unittest.TestCase):
                 requests.clear()
                 timeouts.clear()
 
+            upper = b'{"deploymentId":"12345678-1234-4234-8234-123456789ABC","deploymentState":"PUBLISHED"}'
+            answers.extend([accepted, (200, upper), (400, b'')])
+            publish()
+            self.assertEqual([(400, b'')], answers)
+            answers.clear()
+            requests.clear()
+
             other = b'{"deploymentId":"abcdef12-1234-4234-8234-123456789abc","deploymentState":"PUBLISHED"}'
             answers.extend([accepted, (200, other), (200, b'{"deploymentState":"PUBLISHED"}')])
             publish()

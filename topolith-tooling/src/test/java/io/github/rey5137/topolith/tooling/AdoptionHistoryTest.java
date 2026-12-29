@@ -37,7 +37,7 @@ class AdoptionHistoryTest {
     @TempDir Path temp;
 
     @ParameterizedTest
-    @ValueSource(strings = {"V-1__init.sql", "V0__.sql", "V1__.sql", "R__.sql",
+    @ValueSource(strings = {"V-1__init.sql", "V0__.sql", "V1__.sql", "R__.sql", "R.sql",
             "U1__.sql", "V1.sql"})
     void ac_adopt_10_includes_flyway_scripts_in_history(String name) throws IOException {
         var fixture = fixture("history-default");

@@ -698,7 +698,7 @@ class ModulePersistenceTest {
         var parser = new org.flywaydb.core.internal.resource.ResourceNameParser(
                 new org.flywaydb.core.api.configuration.FluentConfiguration());
         for (String name : List.of("V1__a.sql", "V1__.sql", "V0__.sql", "V-1__a.sql", "V1_1__a.sql", "V1.1__a.sql",
-                "U1__a.sql", "U1__.sql", "R__a.sql", "R__.sql", "V1.sql", "V__a.sql")) {
+                "U1__a.sql", "U1__.sql", "R__a.sql", "R__.sql", "R.sql", "V1.sql", "V__a.sql")) {
             Path root = Fixtures.dir(temp, name);
             Fixtures.resource(root, "db/modules/ledger/" + name, "select 1");
             try (var loader = new RecordingLoader(root)) {

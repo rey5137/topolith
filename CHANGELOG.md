@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Upgrade:** Topolith-managed Flyway module scripts at version 0 or lower now fail startup with `TL0020`.
+  Rename each to an unused positive version in migration order, for example `V0__init.sql` to `V0.1__init.sql`.
+  Keep its contents unchanged. Stop writers and back up each database before updating the module's history table
+  (normally `flyway_schema_history_<id>`). Leave the `BASELINE` row intact.
+  - If the script ran, update its successful SQL row's `version` and `script` to `0.1` and `V0.1__init.sql`.
+  - If baselining skipped it and later migrations ran, check compatibility with the current schema and apply its
+    SQL manually once. After success, insert a successful SQL history row at the next installed rank with the new
+    version, filename, Flyway description and checksum, installer, installation time and execution time.
+    Obtain the checksum from Flyway's resolved migration information for the renamed script.
+  - On a fresh database, let Flyway run normally. Validate each repaired history before restarting.
+
 - Fixed: Cloud Stream waits for Spring Integration to start before dispatching events that Modulith republishes
   during restart.
 - Fixed: The native Kafka adapter commits the starting position on assignment, so a listener that stops before

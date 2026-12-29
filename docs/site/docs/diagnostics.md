@@ -28,11 +28,15 @@ keeps running.
 | `TL0007` | A non-internal module owns a registered bean, auto-configuration, entity or repository. | failure | Narrow the host's scan so it does not cover the module, or set the module `internal`. |
 | `TL0018` | The host's auto-configuration or entity-scan packages overlap a module's package, or a component, servlet-component or configuration-properties scan covers an internal module. | failure | Keep host scan packages away from module packages (the standalone module's own package is exempt). |
 | `TL0019` | An internal module's own `DataSource`, entity-manager, transaction-manager, Flyway, Liquibase or `AbstractJdbcConfiguration` bean is a default candidate and would replace the host's. | failure | Declare it `@Bean(defaultCandidate = false)` with a `@Qualifier`. |
-| `TL0020` | A module's migrations would not run exactly once: no runner or `DataSource` for its tool, both tools or several changelogs, a host location or changelog reaches them, or a tracking table name is too long. | failure | Use one tool per module under `db/modules/<id>` and keep host migration locations away from it. |
+| `TL0020` | A module's migrations would not run exactly once: no runner or `DataSource` for its tool, both tools or several changelogs, a host location or changelog reaches them, a tracking table name is too long, or a module's Flyway script is at version 0 or lower. | failure | Use one tool per module under `db/modules/<id>`, keep host migration locations away from it, and give versioned Flyway scripts versions above 0. |
 | `TL0021` | An internal module's entity is managed by no entity-manager factory, or by several. | failure | Make exactly one entity-manager factory manage it. |
 | `TL0024` | A Spring Data repository or MyBatis mapper interface in an internal module's or the host's package has no registration. | failure | Register it (`@Enable<Store>Repositories` or `@MapperScan`), or mark it `@NoRepositoryBean`. With several stores, annotate the aggregate for its store or extend a store-specific interface. |
 | `TL0031` | An internal module's default-candidate bean makes an auto-configuration back off. | failure | Make it a non-default candidate with a qualifier, or move it to the host. |
 | `TL0032` | A test class is in a loopback module's package or a subpackage. | failure | Move the test class out of the module's package. |
+
+**TL0020 — Flyway baseline.** For Topolith-managed Flyway migrations, give every versioned script a version above 0,
+such as `V0.1__init.sql`. Check the module's history table before renaming an existing migration. Repeatables are
+unaffected.
 
 ## External mode and contracts
 

@@ -31,7 +31,7 @@ violation in the frozen baseline. Implements INV-4, INV-9, INV-10, D-11, D-12, D
 | TL0017 | Module packages nest, or another module's API package lies under a module's package | failure | M1.3 |
 | TL0018 | The host's auto-configuration or entity-scan packages overlap a module's package, or its component, servlet-component or configuration-properties scan covers an internal module, except the standalone module's own (D-60) | failure | M1.4 |
 | TL0019 | An internal module's own DataSource, entity-manager, transaction-manager, Flyway, Liquibase or `AbstractJdbcConfiguration` bean is a default candidate and would replace the host's | failure | M1.4 |
-| TL0020 | A module's migrations would not run exactly once: no runner or DataSource for its tool, both tools or several changelogs, a host migration location or changelog reaches them, a module with an R2DBC ConnectionFactory and scripts but no DataSource or runner of its own (D-134), or a tracking table name is too long | failure | M1.4 |
+| TL0020 | A module's migrations would not run exactly once: no runner or DataSource for its tool, both tools or several changelogs, a host migration location or changelog reaches them, a module with an R2DBC ConnectionFactory and scripts but no DataSource or runner of its own (D-134), a tracking table name is too long, or a module's Flyway script is at version 0 or lower | failure | M1.4 |
 | TL0021 | An internal module's entity is managed by no entity-manager factory, or by several | failure | M1.4 |
 | TL0022 | An internal module and its host API descriptor declare different contracts | failure | M1.5 |
 | TL0023 | A host API descriptor's `api-version` major differs from its module's descriptor or remote provider | warning | M1.5 |
@@ -206,6 +206,10 @@ AC-EXT-68, AC-MODE-55, AC-MODE-57, AC-MODE-58, AC-MODE-61, AC-MODE-62, AC-DESC-1
 AC-EXT-81, AC-EXT-82, AC-TEST-27, AC-AUD-01, AC-AUD-02, AC-AUD-03, AC-AUD-05, AC-AUD-09, AC-AUD-12, AC-AUD-13,
 AC-AUD-16, AC-AUD-17, AC-AUD-19, AC-AUD-24, AC-AUD-27, AC-AOT-02, AC-AOT-04, AC-AOT-08, AC-AOT-17,
 AC-BUILD-22, AC-BUILD-23, AC-TOPO-04, AC-TOPO-05, AC-TOPO-08 through AC-TOPO-10 and AC-TOPO-13.
+
+**TL0020 — Flyway baseline.** For Topolith-managed Flyway migrations, give every versioned script a version above 0,
+such as `V0.1__init.sql`. Check the module's history table before renaming an existing migration. Repeatables are
+unaffected.
 
 ### R-CAT-02 — Exception catalog
 

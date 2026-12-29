@@ -134,6 +134,9 @@ without those libraries starts unchanged. Implements INV-2, INV-4, INV-9, D-7, D
 - AC-MODE-26 (M1.4): An internal module's default-candidate DataSource, entity-manager factory, transaction manager,
   Flyway, Liquibase or `AbstractJdbcConfiguration` bean fails with TL0019, except in the `topolith.standalone` module.
 - AC-MODE-27 (M1.4): A module migration that would not run exactly once fails with TL0020.
+- AC-MODE-67 (M20.3): Before running any module script, Topolith reports TL0020 for every Flyway versioned
+  script at or below baseline 0, even on an empty database or after application. This covers both DataSources
+  in D-112. Repeatable scripts, disabled modules and module-owned runners are exempt.
 - AC-MODE-28 (M1.4): An internal module's entity managed by no entity-manager factory, or by several, fails with TL0021.
 - AC-MODE-29 (M1.4): A module's migrations run once across topologies: the second run, standalone after composed or
   composed after standalone, finds nothing pending.

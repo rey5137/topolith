@@ -131,6 +131,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNotNone(central_cfg)
         self.assertEqual('central', central_cfg.find('m:publishingServerId', POM_NS).text)
         excludes = [e.text for e in central_cfg.findall('m:excludeArtifacts/m:excludeArtifact', POM_NS)]
+        self.assertIn('topolith-contract-tests', excludes)
         self.assertIn('topolith-samples', excludes)
         self.assertIn('sample-gateway', excludes)
 

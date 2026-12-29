@@ -13,7 +13,11 @@ import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.web.error.ErrorPage;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.web.error.ErrorPageRegistrar;
 import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
@@ -29,6 +33,72 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** M9.7: the internal target streams the request body to the target (D-156). */
 class TargetRequestTest {
+    @Test
+    void ac_aud_31_failed_page_discards_pending_writer_and_headers() throws IOException {
+        CapturedResponse response = new CapturedResponse(null);
+        response.setContentType("text/plain");
+        response.setContentLength(100);
+        response.getWriter().write("partial");
+        response.restoreErrorStatus(500);
+        assertEquals(500, response.status());
+        assertEquals(0, response.body().readAllBytes().length);
+        assertEquals(0, response.headers().size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"no-global", "no-dispatcher", "throws", "send-error", "set-status"})
+    void ac_aud_31_error_dispatch_status(String page) throws Exception {
+        MockHttpServletRequest servlet = new MockHttpServletRequest("GET", "/api/mobile/order/bytes") {
+            @Override
+            public RequestDispatcher getRequestDispatcher(String path) {
+                boolean initial = path.equals("/mobile/order/bytes");
+                if (!initial) {
+                    assertEquals("/page", path);
+                    if (page.equals("no-dispatcher")) {
+                        return null;
+                    }
+                }
+                return new RequestDispatcher() {
+                    @Override
+                    public void forward(ServletRequest request, ServletResponse response) throws IOException {
+                        var http = (HttpServletResponse) response;
+                        if (initial) {
+                            http.sendError(503);
+                        } else if (page.equals("send-error")) {
+                            http.sendError(404);
+                        } else {
+                            http.setStatus(418);
+                            if (page.equals("throws")) {
+                                throw new IOException("page failed");
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void include(ServletRequest request, ServletResponse response) {
+                        throw new UnsupportedOperationException();
+                    }
+                };
+            }
+        };
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("pages", (ErrorPageRegistrar) registry -> {
+            if (!page.equals("no-global")) {
+                registry.addErrorPages(new ErrorPage("/first"), new ErrorPage("/page"));
+            }
+            registry.addErrorPages(new ErrorPage(IOException.class, "/exception"));
+        });
+        InternalGatewayTarget target = new InternalGatewayTarget(
+                beans.getBeanProvider(HttpHeadersFilter.RequestHttpHeadersFilter.class),
+                beans.getBeanProvider(HttpHeadersFilter.ResponseHttpHeadersFilter.class),
+                beans.getBeanProvider(ObservationRegistry.class), new DefaultServerRequestObservationConvention(), 0,
+                beans.getBeanProvider(ErrorPageRegistrar.class));
+        target.onApplicationEvent(null);
+        var response = target.handler(new GatewayRoute("mobile", "order", Mode.INTERNAL, "/api/mobile/order",
+                "/mobile/order")).handle(ServerRequest.create(servlet, List.of(new ByteArrayHttpMessageConverter())));
+        assertEquals(page.equals("set-status") ? 418 : 503, response.statusCode().value());
+    }
+
     @Test
     void ac_aud_18_the_internal_target_reads_no_request_byte_before_the_forward() throws Exception {
         byte[] body = new byte[1024 * 1024];
@@ -89,7 +159,7 @@ class TargetRequestTest {
                 beans.getBeanProvider(HttpHeadersFilter.RequestHttpHeadersFilter.class),
                 beans.getBeanProvider(HttpHeadersFilter.ResponseHttpHeadersFilter.class),
                 beans.getBeanProvider(ObservationRegistry.class), new DefaultServerRequestObservationConvention(), 0,
-                beans.getBeanProvider(ErrorPageRegistrar.class), "/error");
+                beans.getBeanProvider(ErrorPageRegistrar.class));
         var response = target.handler(new GatewayRoute("mobile", "order", Mode.INTERNAL, "/api/mobile/order",
                 "/mobile/order")).handle(ServerRequest.create(servlet, List.of(new ByteArrayHttpMessageConverter())));
         assertEquals(0, atForward.get());

@@ -75,7 +75,7 @@ public class TopolithGatewayAutoConfiguration {
                 "http.server.requests");
         return new InternalGatewayTarget(requestFilters, responseFilters, registry,
                 convention.getIfAvailable(() -> new DefaultServerRequestObservationConvention(name)), maxFormSize,
-                errorPages, environment.getProperty("server.error.path", "/error"));
+                errorPages);
     }
 
     @Bean

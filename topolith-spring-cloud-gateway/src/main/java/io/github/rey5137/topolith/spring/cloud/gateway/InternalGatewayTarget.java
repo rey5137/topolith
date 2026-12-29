@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.cloud.gateway;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -19,7 +20,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cloud.gateway.server.mvc.common.MvcUtils;
 import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
 import org.springframework.cloud.gateway.server.mvc.handler.GatewayServerResponse;
+import org.springframework.boot.web.error.ErrorPage;
 import org.springframework.boot.web.error.ErrorPageRegistrar;
+import org.springframework.boot.web.error.ErrorPageRegistry;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.http.HttpHeaders;
@@ -62,30 +65,26 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
     private final ObjectProvider<ObservationRegistry> registry;
     private final ServerRequestObservationConvention convention;
     private final long maxFormSize;
-    private final String errorPath;
     private volatile List<HttpHeadersFilter.RequestHttpHeadersFilter> requestFilters = List.of();
     private volatile List<HttpHeadersFilter.ResponseHttpHeadersFilter> filters = List.of();
-    private volatile boolean errorPages;
+    private volatile String errorPath;
     private volatile ObservationRegistry observations;
 
     /**
      * @param convention the server request convention Boot's observation filter uses
      * @param maxFormSize Tomcat's {@code max-http-form-post-size} in bytes, negative for no limit, {@code 0} when
      *     SCG's form filter keeps form bodies as bodies
-     * @param errorPath the host's error page, {@code server.error.path}, dispatched only when an
-     *     {@link ErrorPageRegistrar} registers error pages with the container
      */
     InternalGatewayTarget(ObjectProvider<HttpHeadersFilter.RequestHttpHeadersFilter> requestHeaderFilters,
             ObjectProvider<HttpHeadersFilter.ResponseHttpHeadersFilter> responseFilters,
             ObjectProvider<ObservationRegistry> registry, ServerRequestObservationConvention convention,
-            long maxFormSize, ObjectProvider<ErrorPageRegistrar> errorPageRegistrars, String errorPath) {
+            long maxFormSize, ObjectProvider<ErrorPageRegistrar> errorPageRegistrars) {
         this.requestHeaderFilters = requestHeaderFilters;
         this.errorPageRegistrars = errorPageRegistrars;
         this.responseFilters = responseFilters;
         this.registry = registry;
         this.convention = convention;
         this.maxFormSize = maxFormSize;
-        this.errorPath = errorPath;
     }
 
     @Override
@@ -127,8 +126,9 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
                                         : new IOException(failure));
                     }
                 }
-                if (errorPages && (failure != null || captured.errorSent())) {
-                    errorPage(servlet, target, captured, servlet.getContextPath() + path, failure);
+                String page = errorPath;
+                if (page != null && (failure != null || captured.errorSent())) {
+                    errorPage(servlet, target, captured, servlet.getContextPath() + path, failure, page);
                 }
             } finally {
                 target.restoreAttributes();
@@ -195,7 +195,7 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
      * status and body in both placements (R-AUD-05).
      */
     private void errorPage(HttpServletRequest servlet, TargetRequest target, CapturedResponse captured, String uri,
-            Throwable failure) {
+            Throwable failure, String errorPath) {
         RequestDispatcher dispatcher = servlet.getRequestDispatcher(errorPath);
         if (dispatcher == null || captured.isCommitted()) {
             return;
@@ -213,11 +213,17 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
         }
         target.setAttribute(DISPATCHER_TYPE, DispatcherType.ERROR);
         target.setAttribute(DISPATCHER_PATH, errorPath);
+        int status = captured.status();
         captured.prepareErrorPage();
         try {
             dispatcher.forward(target, captured);
         } catch (ServletException | IOException | RuntimeException e) {
+            captured.restoreErrorStatus(status);
             LOG.error("The error page {} failed for an internal gateway target.", errorPath, e);
+            return;
+        }
+        if (captured.errorSent()) {
+            captured.restoreErrorStatus(status);
         }
     }
 
@@ -239,14 +245,18 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
     }
 
     /**
-     * SCG's header filters, the observation registry and whether the host has error pages, read on refresh as SCG's
+     * SCG's header filters, the observation registry and the global error page, read on refresh as SCG's
      * proxy reads its filters.
      */
     @Override
     public void onApplicationEvent(ContextRefreshedEvent event) {
         requestFilters = requestHeaderFilters.orderedStream().toList();
         filters = responseFilters.orderedStream().toList();
-        errorPages = errorPageRegistrars.stream().findAny().isPresent();
+        var pages = new LinkedHashSet<ErrorPage>();
+        ErrorPageRegistry collector = added -> pages.addAll(List.of(added));
+        errorPageRegistrars.orderedStream().forEach(registrar -> registrar.registerErrorPages(collector));
+        errorPath = pages.stream().filter(ErrorPage::isGlobal).map(ErrorPage::getPath)
+                .reduce((first, last) -> last).orElse(null);
         observations = registry.getIfAvailable();
     }
 }

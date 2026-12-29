@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Fixed: The AMQP event transport now activates when Spring Boot 4.2 creates the host's `RabbitTemplate`.
+- Fixed: Internal gateway targets now serve the host's error page under custom error and servlet paths and preserve
+  the original status when the page cannot answer.
+- Fixed: MongoDB module repositories now respect `spring.data.mongodb.repositories.type`. Both `none` and `reactive`
+  disable imperative scanning. An internal repository left unregistered still fails startup with `TL0024`.
+- Changed: Replace `spring.data.mongodb.repositories.enabled=false` with `spring.data.mongodb.repositories.type=none`.
+  Topolith no longer reads the old switch or `spring.data.jdbc.repositories.bootstrap-mode`,
+  `spring.data.r2dbc.repositories.bootstrap-mode` and `spring.data.mongodb.repositories.bootstrap-mode`.
+  Remove those three settings. These stores use Spring Data's default bootstrap mode.
+
 ## [0.3.1] - 2026-12-12
 
 - Fixed: `topolith-bom` now manages Spring Modulith versions. The published 0.3.0 BOM left them out, so a host

@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.boot;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
+import java.util.Locale;
 
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanNameGenerator;
@@ -12,14 +13,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.data.jpa.repository.config.JpaRepositoryConfigExtension;
+import org.springframework.data.repository.config.BootstrapMode;
 import org.springframework.data.repository.config.RepositoryConfiguration;
 import org.springframework.data.repository.config.RepositoryConfigurationExtension;
 import org.springframework.data.repository.config.RepositoryConfigurationSource;
 import org.springframework.data.util.Streamable;
+import org.springframework.util.StringUtils;
 
 /** Spring Data JPA repositories for internal modules and restored host packages (D-32). */
 @AutoConfiguration(afterName = {"org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
@@ -31,6 +35,8 @@ import org.springframework.data.util.Streamable;
         JpaRepositoriesModulesAutoConfiguration.HostRepositoriesRegistrar.class})
 class JpaRepositoriesModulesAutoConfiguration {
     private abstract static class Registrar extends ModuleRepositoriesSupport.Registrar {
+        private BootstrapMode bootstrapMode;
+
         @EnableJpaRepositories(excludeFilters = @ComponentScan.Filter(type = FilterType.CUSTOM,
                 classes = RegisteredRepositories.class))
         private static final class EnableJpaRepositoriesConfiguration {
@@ -62,8 +68,17 @@ class JpaRepositoriesModulesAutoConfiguration {
         }
 
         @Override
-        protected String bootstrapModeProperty() {
-            return "spring.data.jpa.repositories.bootstrap-mode";
+        public void setEnvironment(Environment environment) {
+            super.setEnvironment(environment);
+            String mode = environment.getProperty("spring.data.jpa.repositories.bootstrap-mode");
+            if (StringUtils.hasText(mode)) {
+                this.bootstrapMode = BootstrapMode.valueOf(mode.toUpperCase(Locale.ENGLISH));
+            }
+        }
+
+        @Override
+        protected BootstrapMode getBootstrapMode() {
+            return this.bootstrapMode != null ? this.bootstrapMode : super.getBootstrapMode();
         }
     }
 

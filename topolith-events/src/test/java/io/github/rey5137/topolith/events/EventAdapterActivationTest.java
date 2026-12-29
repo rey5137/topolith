@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.kafka.core.ConsumerFactory;
@@ -22,6 +24,22 @@ class EventAdapterActivationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withConfiguration(
             AutoConfigurations.of(TopolithModulithAutoConfiguration.class, TopolithKafkaAutoConfiguration.class,
                     TopolithAmqpAutoConfiguration.class));
+
+    @Test void ac_build_27_boot_kafka_template_activates_the_kafka_transport() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(
+                KafkaAutoConfiguration.class, TopolithKafkaAutoConfiguration.class))
+                .run(context -> assertThat(context).hasNotFailed()
+                        .hasSingleBean(KafkaTemplate.class)
+                        .hasSingleBean(EventTransport.class));
+    }
+
+    @Test void ac_evt_40_boot_rabbit_template_activates_the_amqp_transport() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(
+                RabbitAutoConfiguration.class, TopolithAmqpAutoConfiguration.class))
+                .run(context -> assertThat(context).hasNotFailed()
+                        .hasSingleBean(RabbitTemplate.class)
+                        .hasSingleBean(EventTransport.class));
+    }
 
     @Test void ac_build_27_adapters_activate_with_their_libraries() {
         runner.run(context -> assertThat(context).hasNotFailed()

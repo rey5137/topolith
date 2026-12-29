@@ -125,6 +125,15 @@ final class CapturedResponse extends HttpServletResponseWrapper {
         return error;
     }
 
+    void restoreErrorStatus(int original) {
+        if (committed) {
+            return;
+        }
+        reset();
+        charset = null;
+        status = original;
+    }
+
     String errorMessage() {
         return errorMessage;
     }

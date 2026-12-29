@@ -157,7 +157,6 @@ final class TopolithModuleImportSelector
     private void checkDeclaredScans(ConfigurableListableBeanFactory factory, Topology topology) {
         Map<String, String> annotations = Map.of(
                 "org.springframework.context.annotation.ComponentScan", "component scan",
-                "org.springframework.boot.web.servlet.ServletComponentScan", "servlet-component scan",
                 "org.springframework.boot.web.server.servlet.context.ServletComponentScan", "servlet-component scan",
                 "org.springframework.boot.context.properties.ConfigurationPropertiesScan",
                 "configuration-properties scan");

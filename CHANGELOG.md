@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Fixed: Cloud Stream waits for Spring Integration to start before dispatching events that Modulith republishes
+  during restart.
+- Fixed: The native Kafka adapter commits the starting position on assignment, so a listener that stops before
+  its first delivery can still receive events published during downtime.
+- Changed: A new native Kafka consumer group now reads the retained backlog unless the host sets
+  `spring.kafka.consumer.auto-offset-reset`. Set it to `latest` to skip existing records on first assignment.
+
 - Fixed: The AMQP event transport now activates when Spring Boot 4.2 creates the host's `RabbitTemplate`.
 - Fixed: Internal gateway targets now serve the host's error page under custom error and servlet paths and preserve
   the original status when the page cannot answer.

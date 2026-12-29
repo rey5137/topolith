@@ -1198,6 +1198,21 @@ Alternatives: keep the boolean and the three bootstrap-mode keys as Topolith ext
 namespace that Boot ignores.
 Source: M20.1 name contract. INV-4.
 
+### D-310 — Event delivery across startup and listener downtime
+
+Modulith can resubmit an outstanding publication on a listener thread while the publisher context is still
+refreshing. Cloud Stream waits up to `sendTimeout` for Spring Integration to allow dispatch. The refresh thread
+cannot wait for its own progress, so a send there fails immediately. Stopping or destroying the transport
+releases waiting senders.
+
+A new native Kafka group starts at the earliest retained offset unless the host sets `auto.offset.reset`.
+On assignment, commit the starting position for each partition without a committed offset, including when the
+host chose `latest`. This preserves the group's position if it stops before receiving its first record.
+
+Alternatives: dispatching during refresh can leave the restart publication failed. Starting at Kafka's default
+`latest` on every assignment without a commit can skip events published while a listener was down.
+Source: owner, 2026-12-28. INV-6.
+
 ### D-225 — Unreadable inputs
 
 An input the report could not read is an input it could not analyse, so a blocker it would have produced may be missing.

@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -18,6 +19,10 @@ import io.github.rey5137.topolith.spring.cloud.fixture.payment.api.OrderPlaced;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -43,9 +48,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -144,7 +151,27 @@ class CloudStreamAdapterTest {
                 await(() -> !context.getBean(EventPublicationRepository.class)
                         .findFailedPublications(EventPublicationRepository.FailedCriteria.ALL).isEmpty());
             });
-            runner.run(context -> {
+            var send = new StartupSend();
+            var restart = runner.withInitializer(context -> context.addBeanFactoryPostProcessor(beans -> {
+                beans.addBeanPostProcessor(new BeanPostProcessor() {
+                    @Override public Object postProcessAfterInitialization(Object bean, String name) {
+                        if (!(bean instanceof TopolithStreamAutoConfiguration.StreamTransport transport)) {
+                            return bean;
+                        }
+                        var observed = spy(transport);
+                        doAnswer(call -> {
+                            send.entering();
+                            var result = (CompletionStage<?>) call.callRealMethod();
+                            send.observe(result);
+                            return result;
+                        }).when(observed).send(eq("restart-orders"), any());
+                        return observed;
+                    }
+                });
+                ((BeanDefinitionRegistry) beans).registerBeanDefinition("holdRefresh",
+                        new RootBeanDefinition(SmartInitializingSingleton.class, () -> send::holdRefresh));
+            }));
+            restart.run(context -> {
                 assertThat(context).hasNotFailed();
                 var delivered = context.getBean(OutputDestination.class).receive(5000, "restart-orders");
                 assertThat(delivered).isNotNull();

@@ -193,6 +193,17 @@ does not stop healthy subscribers, and redelivery does not repeat their successf
   relying on event identity or delivery order.
 - AC-EVT-23 (M11.3): A `none` module neither requires a transport nor registers a subscription or destination; its
   presence does not create transport resources or a listener (INV-2).
+- AC-EVT-43 (M20.2): Each production transport delivers a send from a second thread during publisher refresh.
+  After a listener subscribes and closes without receiving anything, a new host of the same group receives every
+  event published during downtime. For Kafka, wait for partition assignment before closing and check that the
+  native adapter has committed offset zero on the empty partition. Test native Kafka and AMQP and both Cloud
+  Stream binders on real brokers without a Kafka reset override. Also exercise early sends with the Cloud Stream
+  test binder and in memory.
+  Covered by `CloudStreamTransportContractTest.ac_evt_43_*` and `InMemoryEventTransportTest.ac_evt_43_*`.
+- AC-EVT-44 (M20.2): Every main class implementing `EventTransport`, including through a sub-interface, appears
+  in the delivery contract list or has a documented reason for exclusion. The build rejects unlisted transports,
+  stale entries and published reactor modules that depend on `topolith-spring-boot` but are missing from the scan.
+  Covered by `EventTransportContractTest.ac_evt_44_*`.
 
 ### R-EVT-05 — Outbound externalization
 
@@ -214,14 +225,15 @@ that composition rather than replacing Topolith's event selection.
 The Cloud Stream adapter is an `EventTransport` over `StreamBridge`, selected like the other transports and run
 by Modulith's registry-backed `EventExternalizerModuleListener` through Topolith's Modulith adapter (D-198).
 The publication is recorded in the publishing transaction.
-The listener invokes `StreamBridge.send` synchronously after commit. Output bindings are prepared during startup
-and, idempotently, on the first send so restart republishing can run before lifecycle startup;
-Kafka and RabbitMQ use bounded native timeouts on Topolith's own bindings (D-198). RabbitMQ sends wait for correlated
-publisher confirms and fail on negative confirms, broker failure or confirmation timeout. Like the native AMQP
-adapter, mandatory publishing and returns gating are disabled: unroutable messages are accepted and may be dropped
-by the broker (owner, 2026-12-02). No
-Topolith-owned sender threads are introduced. A failed send leaves
-a failed publication; resubmission sends it again. The adapter is tested against every supported
+The listener invokes `StreamBridge.send` synchronously after commit. During restart, Modulith can resubmit a
+publication before lifecycle startup. A send on the listener thread waits up to `sendTimeout` for Spring
+Integration to allow dispatch (D-310). Topolith prepares output bindings during startup and, idempotently, on
+the first send after the wait. Kafka and RabbitMQ use bounded native timeouts on Topolith's own bindings (D-198).
+RabbitMQ sends wait for correlated publisher confirms and fail on negative confirms, broker failure or
+confirmation timeout. Both Cloud Stream and the native AMQP adapter disable mandatory publishing and returns
+gating. The broker accepts unroutable messages and may drop them (owner, 2026-12-02). Topolith creates no sender
+threads. A failed send leaves a failed publication. Resubmission sends it again.
+The adapter is tested against every supported
 Modulith version. The supported line is the one Topolith's Spring Boot baseline (4.2) manages, today 2.2.x;
 a matrix execution of AC-EVT-28 and AC-EVT-29 is added when a second Boot/Modulith line is supported
 (D-197; owner, 2026-12-02). Topolith does not introduce its own outbox.
@@ -276,6 +288,15 @@ a matrix execution of AC-EVT-28 and AC-EVT-29 is added when a second Boot/Moduli
   `CloudStreamKafkaBinderTest.ac_evt_29_*` and `CloudStreamRabbitBinderTest.ac_evt_29_*` against the real
   Kafka and RabbitMQ binders and brokers (D-198), including broker-nack resubmission, confirms-only acceptance of
   unroutable Rabbit messages, and outstanding-event republishing on restart.
+- AC-EVT-41 (M20.2): Cloud Stream starts after Spring Integration's running controller even when an earlier
+  lifecycle depends on the transport. An earlier send waits outside the transport monitor for at most
+  `sendTimeout`. A timeout identifies the destination and cause. A send on the refresh thread fails immediately.
+  Interruption fails the stage and restores the interrupt flag. Stop and destruction fail waiting sends even if
+  the context starts again immediately. New sends fail immediately while stopped and succeed after restart.
+  Failed refresh releases waiting senders before the listener executor waits for its tasks to finish.
+  Standalone transports without a context skip the wait.
+  Covered by `CloudStreamLifecycleTest.ac_evt_41_*`, `CloudStreamLifecycleTest.ac_evt_28_*`,
+  `CloudStreamTransportContractTest.ac_evt_43_send_*` and `CloudStreamAdapterTest.ac_evt_29_restart_*`.
 - AC-EVT-30 (M11.4): A `none` module adds no externalizer listener, publication or destination, including when its
   descriptors, marked types and leftover destination settings are present (INV-2).
   Covered by `ModulithAdapterTest.ac_evt_30_*`, `EventDeliveryTest.ac_evt_30_*` and `AmqpAdapterTest.ac_evt_37_*`,
@@ -291,6 +312,8 @@ through the selected transport. Loopback is a crossing under R-EVT-03 even with 
 `none` publisher or listener contributes no subscription. The inbound adapters are:
 
 - Kafka: a `spring-kafka` listener container, with consumer group `spring.application.name` plus the listening module.
+  The container defaults to `earliest` when the host's consumer factory omits `auto.offset.reset`. On assignment
+  it commits the starting position of each partition without a committed offset, regardless of reset policy (D-310).
 - AMQP: a `spring-amqp` durable queue `<destination>.<group>` bound to the destination's durable fanout exchange, with
   group `application + "." + listeningModule`; one container per queue dispatches by `topolith-event-type` (D-205).
 - Cloud Stream: a functional consumer binding using Kafka, RabbitMQ or the test binder. RabbitMQ uses a durable
@@ -349,6 +372,10 @@ externalized-event and transport report and the listener-side warning are specif
   `StreamBinderPolicyTest.ac_evt_36_rabbit_durable_group_*`.
 - AC-EVT-40 (M20.1): A host whose `RabbitTemplate` comes from Boot's RabbitMQ auto-configuration has the AMQP
   transport. Covered by `EventAdapterActivationTest.ac_evt_40_boot_rabbit_template_activates_the_amqp_transport`.
+- AC-EVT-42 (M20.2): A new Kafka group reads the retained backlog by default. The native adapter honors an
+  explicit `latest` and commits the starting position even before the first delivery, so a restart resumes there.
+  A new named Cloud Stream Kafka group also reads the backlog by default.
+  Covered by `KafkaAdapterTest.ac_evt_42_*` and `CloudStreamTransportContractTest.ac_evt_43_empty_listener_*`.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
   retry belongs to the registry and does not rerun a successful listener merely because another failed.

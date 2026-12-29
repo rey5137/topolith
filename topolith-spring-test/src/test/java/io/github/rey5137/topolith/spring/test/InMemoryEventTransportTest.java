@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -14,7 +16,9 @@ import io.github.rey5137.topolith.spring.boot.internal.OutboundEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.DeserializationFeature;
@@ -54,6 +58,27 @@ class InMemoryEventTransportTest {
     private static AutoCloseable subscribe(InMemoryEventTransport transport, Subscription subscription,
             java.util.function.Consumer<Envelope> inbound) {
         return transport.subscribe(Map.of(subscription, inbound));
+    }
+
+    @Test
+    void ac_evt_43_send_from_another_thread_during_refresh_is_delivered() throws Exception {
+        var received = new LinkedBlockingQueue<Envelope>();
+        var event = envelope("early");
+        try (var context = new GenericApplicationContext()) {
+            context.registerBean(InMemoryEventTransport.class, () -> new InMemoryEventTransport(mapper));
+            context.registerBean(SmartInitializingSingleton.class, () -> () -> {
+                assertFalse(context.isRunning());
+                var transport = context.getBean(InMemoryEventTransport.class);
+                subscribe(transport, subscription("listener"), received::add);
+                var send = new FutureTask<>(() -> transport.send(event.eventType(), event)
+                        .toCompletableFuture().get(5, TimeUnit.SECONDS));
+                Thread.ofPlatform().start(send);
+                assertDoesNotThrow(() -> send.get(5, TimeUnit.SECONDS));
+            });
+            context.refresh();
+            assertTrue(context.isRunning());
+            assertEquals(event, received.poll(5, TimeUnit.SECONDS));
+        }
     }
 
     @Test

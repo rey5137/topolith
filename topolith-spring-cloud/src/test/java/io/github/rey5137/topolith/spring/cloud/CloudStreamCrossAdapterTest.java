@@ -8,37 +8,15 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-import io.github.rey5137.topolith.events.TopolithAmqpAutoConfiguration;
-import io.github.rey5137.topolith.events.TopolithKafkaAutoConfiguration;
 import io.github.rey5137.topolith.spring.boot.CloudStreamHost;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
 import io.github.rey5137.topolith.spring.boot.EventTransport.Envelope;
-import io.github.rey5137.topolith.spring.boot.EventTransport.Subscription;
 import io.github.rey5137.topolith.spring.cloud.fixture.payment.api.OrderConfirmed;
-import org.apache.kafka.clients.admin.Admin;
-import org.apache.kafka.clients.admin.AdminClientConfig;
-import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.clients.producer.ProducerConfig;
-import org.apache.kafka.common.serialization.StringDeserializer;
-import org.apache.kafka.common.serialization.StringSerializer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
-import org.springframework.kafka.core.DefaultKafkaProducerFactory;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.kafka.KafkaContainer;
-import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 import static io.github.rey5137.topolith.spring.boot.CloudStreamHost.TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,44 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @Timeout(240)
 @Tag("cloud-stream")
-class CloudStreamCrossAdapterTest {
-    @Container static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:3.12.14-management")
-            .withStartupTimeout(Duration.ofSeconds(60));
-    @Container static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.1")
-            .withStartupTimeout(Duration.ofSeconds(60));
-    static final String HOST = "host";
-    CachingConnectionFactory connection;
-    Admin admin;
-
-    @BeforeEach void connect() {
-        connection = new CachingConnectionFactory(RABBIT.getHost(), RABBIT.getAmqpPort());
-        connection.setUsername(RABBIT.getAdminUsername());
-        connection.setPassword(RABBIT.getAdminPassword());
-        connection.setConnectionTimeout(10_000);
-        connection.getRabbitConnectionFactory().setChannelRpcTimeout(10_000);
-        admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
-                AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 10_000,
-                AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 10_000));
-    }
-
-    @AfterEach void disconnect() {
-        if (connection != null) { connection.destroy(); }
-        if (admin != null) { admin.close(Duration.ofSeconds(5)); }
-    }
-
-    private static Envelope envelope(String id) {
-        return new Envelope(TYPE, "payment", "{\"id\":\"" + id + "\"}",
-                Map.of("Topolith-Mdc-trace", "cross-trace", "tenant/id", "t-1"));
-    }
-
-    private static List<Envelope> envelopes(int count) {
-        return java.util.stream.IntStream.range(0, count).mapToObj(id -> envelope(Integer.toString(id))).toList();
-    }
-
-    private static Subscription subscription(String destination) {
-        return new Subscription(TYPE, destination, "user", HOST);
-    }
-
+class CloudStreamCrossAdapterTest extends CloudStreamTransportHosts {
     // ---- RabbitMQ ----
 
     @Test void ac_evt_39_amqp_native_publisher_reaches_cloud_stream_listener_whichever_declared_the_exchange_first()
@@ -248,82 +189,6 @@ class CloudStreamCrossAdapterTest {
     }
 
     // ---- hosts ----
-
-    private String topic() throws Exception {
-        String topic = "orders-" + UUID.randomUUID();
-        admin.createTopics(List.of(new NewTopic(topic, 1, (short) 1))).all().get(10, TimeUnit.SECONDS);
-        return topic;
-    }
-
-    private interface Body { void run(EventTransport transport) throws Exception; }
-
-    private void nativeAmqp(Body body) throws Exception {
-        runNative(new ApplicationContextRunner()
-                .withBean(RabbitTemplate.class, () -> new RabbitTemplate(connection))
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
-                        TopolithAmqpAutoConfiguration.class)), body);
-    }
-
-    private void nativeKafka(Body body) throws Exception {
-        var producers = new DefaultKafkaProducerFactory<String, String>(Map.of(
-                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
-                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
-        var consumers = new DefaultKafkaConsumerFactory<String, String>(Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
-                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class));
-        try {
-            runNative(new ApplicationContextRunner()
-                    .withBean(KafkaTemplate.class, () -> new KafkaTemplate<>(producers))
-                    .withBean(org.springframework.kafka.core.ConsumerFactory.class, () -> consumers)
-                    .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
-                            TopolithKafkaAutoConfiguration.class)), body);
-        } finally { producers.destroy(); }
-    }
-
-    private static void runNative(ApplicationContextRunner runner, Body body) throws Exception {
-        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
-        runner.run(context -> {
-            assertThat(context).hasNotFailed().hasSingleBean(EventTransport.class);
-            try { body.run(context.getBean(EventTransport.class)); }
-            catch (Throwable problem) { failure.set(problem); }
-        });
-        rethrow(failure.get());
-    }
-
-    private void cloudStreamAmqp(Body body) throws Exception {
-        runStream(CloudStreamHost.rabbitRunner("none", "none", "spring.rabbitmq.host=" + RABBIT.getHost(),
-                "spring.rabbitmq.port=" + RABBIT.getAmqpPort(),
-                "spring.rabbitmq.username=" + RABBIT.getAdminUsername(),
-                "spring.rabbitmq.password=" + RABBIT.getAdminPassword(),
-                "spring.rabbitmq.publisher-confirm-type=correlated",
-                "spring.cloud.stream.default.consumer.back-off-initial-interval=10",
-                "spring.cloud.stream.default.consumer.back-off-max-interval=10"), body);
-    }
-
-    private void cloudStreamKafka(Body body) throws Exception {
-        runStream(CloudStreamHost.kafkaRunner("none", "none",
-                "spring.cloud.stream.kafka.binder.brokers=" + KAFKA.getBootstrapServers(),
-                "spring.cloud.stream.kafka.binder.auto-create-topics=false",
-                "spring.cloud.stream.default.consumer.back-off-initial-interval=10"), body);
-    }
-
-    private static void runStream(ApplicationContextRunner runner, Body body) throws Exception {
-        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
-        runner.run((AssertableApplicationContext context) -> {
-            assertThat(context).hasNotFailed().hasSingleBean(EventTransport.class);
-            try { body.run(context.getBean(EventTransport.class)); }
-            catch (Throwable problem) { failure.set(problem); }
-        });
-        rethrow(failure.get());
-    }
-
-    private static void rethrow(Throwable failure) throws Exception {
-        if (failure instanceof Exception exception) { throw exception; }
-        if (failure instanceof Error error) { throw error; }
-    }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();

@@ -118,9 +118,13 @@ public class TopolithKafkaAutoConfiguration {
                 var properties = new ContainerProperties(key.destination());
                 properties.setGroupId(key.consumerGroup());
                 properties.setAckMode(ContainerProperties.AckMode.RECORD);
-                properties.setAssignmentCommitOption(ContainerProperties.AssignmentCommitOption.NEVER);
+                // Record the initial position even if the listener stops before receiving its first record.
+                properties.setAssignmentCommitOption(ContainerProperties.AssignmentCommitOption.ALWAYS);
                 var consumerProperties = new java.util.Properties();
                 consumerProperties.setProperty(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+                if (!consumers.getConfigurationProperties().containsKey(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG)) {
+                    consumerProperties.setProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+                }
                 properties.setKafkaConsumerProperties(consumerProperties);
                 properties.setPollTimeout(1000);
                 properties.setMessageListener((MessageListener<String, String>) record -> {

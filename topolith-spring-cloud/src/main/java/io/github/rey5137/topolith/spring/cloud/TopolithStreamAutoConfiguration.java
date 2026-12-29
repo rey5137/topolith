@@ -8,6 +8,10 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -33,10 +37,13 @@ import org.springframework.cloud.stream.binder.Binding;
 import org.springframework.cloud.stream.binding.BindingService;
 import org.springframework.cloud.stream.config.BindingServiceProperties;
 import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ImportRuntimeHints;
+import org.springframework.context.support.AbstractApplicationContext;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.integration.channel.DirectChannel;
+import org.springframework.integration.context.IntegrationContextUtils;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.support.MessageBuilder;
 
@@ -48,12 +55,18 @@ import org.springframework.messaging.support.MessageBuilder;
 public class TopolithStreamAutoConfiguration {
     @Bean
     @ConditionalOnBean({StreamBridge.class, BindingService.class, FunctionRegistry.class})
-    EventTransport topolithStreamEventTransport(StreamBridge bridge, BindingService bindings,
+    StreamTransport topolithStreamEventTransport(StreamBridge bridge, BindingService bindings,
             BindingServiceProperties properties, FunctionRegistry functions, ConfigurableListableBeanFactory beans) {
-        return new StreamTransport(bridge, bindings, properties, functions, Duration.ofSeconds(30), beans);
+        // A dependency of another lifecycle can be started before its own phase.
+        var controller = IntegrationContextUtils.APPLICATION_RUNNING_CONTROLLER_BEAN_NAME;
+        if (beans.containsBean(controller)) {
+            beans.registerDependentBean(controller, "topolithStreamEventTransport");
+        }
+        return new StreamTransport(bridge, bindings, properties, functions, Duration.ofSeconds(30), beans, true);
     }
 
-    static final class StreamTransport implements EventTransport, EventSubscriptionLifecycle, DisposableBean {
+    static final class StreamTransport implements EventTransport, EventSubscriptionLifecycle,
+            SmartLifecycle, DisposableBean {
         private static final Logger LOG = LoggerFactory.getLogger(StreamTransport.class);
         private final StreamBridge bridge;
         private final BindingService bindings;
@@ -67,6 +80,8 @@ public class TopolithStreamAutoConfiguration {
         private final java.util.Set<String> unverified = ConcurrentHashMap.newKeySet();
         private final AtomicBoolean destroyed = new AtomicBoolean();
         private final Duration sendTimeout;
+        private volatile CompletableFuture<Void> startup;
+        private final AtomicBoolean cancellationRegistered = new AtomicBoolean();
         private final ConfigurableListableBeanFactory beans;
 
         private record GroupKey(String destination, String consumerGroup) { }
@@ -83,6 +98,13 @@ public class TopolithStreamAutoConfiguration {
 
         StreamTransport(StreamBridge bridge, BindingService bindings, BindingServiceProperties properties,
                 FunctionRegistry functions, Duration sendTimeout, ConfigurableListableBeanFactory beans) {
+            this(bridge, bindings, properties, functions, sendTimeout, beans, false);
+        }
+
+        StreamTransport(StreamBridge bridge, BindingService bindings, BindingServiceProperties properties,
+                FunctionRegistry functions, Duration sendTimeout, ConfigurableListableBeanFactory beans,
+                boolean managed) {
+            this.startup = managed ? new CompletableFuture<>() : CompletableFuture.completedFuture(null);
             this.beans = beans;
             this.errorPolicy = new StreamErrorPolicy(beans);
             this.bridge = bridge;
@@ -92,13 +114,73 @@ public class TopolithStreamAutoConfiguration {
             this.sendTimeout = sendTimeout;
         }
 
+        // Spring Integration's applicationRunningController starts at MIN_VALUE and stops last.
+        @Override public int getPhase() { return Integer.MIN_VALUE + 1; }
+        @Override public boolean isRunning() { return startup.state() == Future.State.SUCCESS; }
+
+        @Override public synchronized void start() {
+            if (destroyed.get()) { return; }
+            if (startup.isCompletedExceptionally()) { startup = CompletableFuture.completedFuture(null); }
+            else { startup.complete(null); }
+        }
+
+        @Override public synchronized void stop() {
+            var previous = startup;
+            var stopped = new IllegalStateException(destroyed.get() ? "Stream transport closed" : "Context stopped");
+            startup = CompletableFuture.failedFuture(stopped);
+            previous.completeExceptionally(stopped);
+        }
+
+        private void awaitRunning(String destination) {
+            var cycle = startup;
+            if (!cycle.isDone()) {
+                // A bean can be instantiated on a different thread. Check the actual refresh call.
+                if (StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                        frame.getClassName().equals(AbstractApplicationContext.class.getName())
+                                && frame.getMethodName().equals("refresh")))) {
+                    throw new IllegalStateException("Cannot send to " + destination + " on the context refresh thread");
+                }
+                // Register after the listener executor so failed refresh releases its tasks before joining them.
+                if (cancellationRegistered.compareAndSet(false, true)) {
+                    ((DefaultSingletonBeanRegistry) beans).registerDisposableBean(StreamTransport.class.getName(),
+                            () -> cycle.completeExceptionally(new IllegalStateException("Stream transport closed")));
+                }
+                try {
+                    cycle.get(sendTimeout.toNanos(), TimeUnit.NANOSECONDS);
+                } catch (TimeoutException timeout) {
+                    throw new IllegalStateException("Cannot send to " + destination + ": context startup timed out",
+                            timeout);
+                } catch (ExecutionException failed) {
+                    throw new IllegalStateException("Cannot send to " + destination + ": "
+                            + failed.getCause().getMessage(), failed.getCause());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted waiting for context to send to " + destination,
+                            interrupted);
+                }
+                // A stop and immediate restart can both finish before the original waiter resumes.
+                synchronized (this) {
+                    checkCycle(cycle, destination);
+                }
+            } else {
+                checkCycle(cycle, destination);
+            }
+        }
+
+        private void checkCycle(CompletableFuture<Void> cycle, String destination) {
+            if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
+            if (cycle != startup || cycle.isCompletedExceptionally()) {
+                throw new IllegalStateException("Cannot send to " + destination + ": context stopped");
+            }
+        }
+
         @Override public String broker(String destination) {
             return StreamBinderPolicy.broker(bindings, destination);
         }
 
         @Override public CompletionStage<Void> send(String destination, Envelope envelope) {
             try {
-                if (destroyed.get()) { throw new IllegalStateException("Stream transport closed"); }
+                awaitRunning(destination);
                 try { bindOutput(destination); }
                 catch (RuntimeException failure) {
                     throw outputFailure(destination, envelope.publisherModule(), failure);
@@ -211,6 +293,7 @@ public class TopolithStreamAutoConfiguration {
 
         @Override public synchronized void destroy() {
             if (!destroyed.compareAndSet(false, true)) { return; }
+            stop();
             clearBindings();
         }
 

@@ -1,5 +1,6 @@
 package io.github.rey5137.topolith.tooling.internal;
 
+import io.github.rey5137.topolith.core.internal.FlywayScripts;
 import io.github.rey5137.topolith.core.internal.MigrationTableNames.Reference;
 import io.github.rey5137.topolith.tooling.AdoptionPom;
 import io.github.rey5137.topolith.tooling.AdoptionReport.Finding;
@@ -35,7 +36,6 @@ final class AdoptionMigrations {
     private static final String LIQUIBASE_SCHEMA = "spring.liquibase.liquibase-schema";
     private static final String LIQUIBASE_DEFAULT_SCHEMA = "spring.liquibase.default-schema";
     private static final Pattern PROFILE_FILE = Pattern.compile("(?:config/)?application-([^/]+)\\.(properties|ya?ml)");
-    private static final Pattern SCRIPT = Pattern.compile("([VU]\\d.*__.+|R__.+)\\.sql");
     private static final Pattern MASTER = Pattern.compile("db\\.changelog-master\\.(yaml|yml|xml|json|sql)");
     private static final String COPY = "Run the history SQL once per existing database before the first deploy "
             + "with the move and before starting the module runner. A rerun fails if the new tables already exist.";
@@ -423,7 +423,7 @@ final class AdoptionMigrations {
     }
 
     private static boolean script(String path) {
-        return SCRIPT.matcher(fileName(path)).matches();
+        return FlywayScripts.matches(fileName(path));
     }
 
     private static boolean master(String path) {

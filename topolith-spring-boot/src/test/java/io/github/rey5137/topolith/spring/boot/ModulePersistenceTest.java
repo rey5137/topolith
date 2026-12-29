@@ -644,6 +644,99 @@ class ModulePersistenceTest {
     }
 
     @Test
+    void ac_mode_67_liquibase_waits_for_managed_flyway_checks_only() throws Exception {
+        Path first = Fixtures.dir(temp, "first");
+        Path second = Fixtures.dir(temp, "second");
+        Fixtures.module(first, "ledger", LEDGER, List.of(LEDGER + ".api"));
+        Fixtures.module(second, "billing", BILLING, List.of(BILLING + ".api"), "ledger");
+        Fixtures.resource(first, "db/modules/ledger/db.changelog-master.yaml", """
+                databaseChangeLog:
+                  - changeSet:
+                      id: first
+                      author: ledger
+                      changes:
+                        - sql: create table mixed_marker(id int)
+                """);
+        Fixtures.resource(second, "db/modules/billing/V0__init.sql", "select 1");
+        String url = "jdbc:h2:mem:mixed_baseline";
+        var properties = new java.util.ArrayList<>(List.of("topolith.modules.ledger.mode=internal",
+                "topolith.modules.billing.mode=internal", "spring.datasource.url=" + url,
+                "spring.datasource.username=sa", "spring.flyway.enabled=false"));
+        try (var connection = java.sql.DriverManager.getConnection(url, "sa", "")) {
+            JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(
+                    connection, true));
+            run(Host.class, List.of(first, second), properties,
+                    context -> baselineFailure(context, "billing", "V0__init.sql"));
+            assertEquals(0, tables(db, "mixed_marker"));
+            properties.add("spring.autoconfigure.exclude=" + FlywayModulesAutoConfiguration.class.getName());
+            run(Host.class, List.of(first, second), properties,
+                    context -> assertEquals(List.of(TopolithCode.TL0042), codes(context)));
+            assertEquals(0, tables(db, "mixed_marker"));
+        }
+    }
+
+    @Test
+    void ac_mode_67_empty_description_alone_is_checked_and_migrated() throws Exception {
+        for (int version : List.of(0, 1)) {
+            Path root = Fixtures.dir(temp, "empty" + version);
+            Fixtures.module(root, "ledger", LEDGER, List.of(LEDGER + ".api"));
+            String name = "V" + version + "__.sql";
+            Fixtures.resource(root, "db/modules/ledger/" + name, "create table empty_marker(id int)");
+            run(Host.class, List.of(root), List.of("topolith.modules.ledger.mode=internal"), context -> {
+                if (version == 0) {
+                    baselineFailure(context, "ledger", name);
+                } else {
+                    assertNull(context.getStartupFailure());
+                    assertEquals(1, tables(jdbc(context), "empty_marker"));
+                }
+            });
+        }
+    }
+
+    @Test
+    void ac_mode_67_script_detection_covers_flyway_names_and_undo_scripts() throws Exception {
+        var parser = new org.flywaydb.core.internal.resource.ResourceNameParser(
+                new org.flywaydb.core.api.configuration.FluentConfiguration());
+        for (String name : List.of("V1__a.sql", "V1__.sql", "V0__.sql", "V-1__a.sql", "V1_1__a.sql", "V1.1__a.sql",
+                "U1__a.sql", "U1__.sql", "R__a.sql", "R__.sql", "V1.sql", "V__a.sql")) {
+            Path root = Fixtures.dir(temp, name);
+            Fixtures.resource(root, "db/modules/ledger/" + name, "select 1");
+            try (var loader = new RecordingLoader(root)) {
+                assertEquals(parser.parse(name).isValid() || name.startsWith("U"),
+                        ModuleMigrations.migrations(loader, "ledger").flyway(), name);
+            }
+        }
+    }
+
+    @Test
+    void ac_mode_67_checks_the_entire_chain_before_the_first_migration() throws Exception {
+        Path user = Fixtures.dir(temp, "user");
+        Path payment = Fixtures.dir(temp, "payment");
+        Path order = Fixtures.dir(temp, "order");
+        Fixtures.module(user, "user", USER, List.of(USER_API));
+        Fixtures.module(payment, "payment", BILLING, List.of(BILLING + ".api"), "user");
+        Fixtures.module(order, "order", LEDGER, List.of(LEDGER + ".api"), "payment");
+        Fixtures.resource(user, "db/modules/user/V1__init.sql", "create table user_marker(id int)");
+        Fixtures.resource(payment, "db/modules/payment/V0__pay.sql", "select 1");
+        Fixtures.resource(order, "db/modules/order/V-1__order.sql", "select 1");
+        String url = "jdbc:h2:mem:baseline_chain";
+        try (var connection = java.sql.DriverManager.getConnection(url, "sa", "")) {
+            JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(
+                    connection, true));
+            run(Host.class, List.of(user, payment, order), List.of("topolith.modules.user.mode=internal",
+                    "topolith.modules.payment.mode=internal", "topolith.modules.order.mode=internal",
+                    "spring.datasource.url=" + url, "spring.datasource.username=sa", "spring.flyway.enabled=false"),
+                    context -> {
+                        assertEquals(List.of(TopolithCode.TL0020, TopolithCode.TL0020), codes(context));
+                        String message = failure(context).getMessage();
+                        assertTrue(message.contains("module 'payment' script 'V0__pay.sql'"), message);
+                        assertTrue(message.contains("module 'order' script 'V-1__order.sql'"), message);
+                    });
+            assertEquals(0, tables(db, "user_marker"));
+        }
+    }
+
+    @Test
     void ac_mode_67_zero_fails_before_any_script_on_empty_and_nonempty_schemas() throws Exception {
         Fixtures.resource(ledgerRoot, "db/modules/ledger/V0__init.sql", "create table zero_marker(id int)");
         for (boolean populated : List.of(false, true)) {

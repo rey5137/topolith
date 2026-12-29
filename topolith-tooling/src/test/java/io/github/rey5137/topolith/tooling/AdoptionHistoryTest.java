@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -34,6 +35,17 @@ class AdoptionHistoryTest {
     private static final String MVC = "Lorg/springframework/web/bind/annotation/";
     private static final String HTTP = "Lorg/springframework/web/service/annotation/";
     @TempDir Path temp;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"V-1__init.sql", "V0__.sql", "V1__.sql", "R__.sql",
+            "U1__.sql", "V1.sql"})
+    void ac_adopt_10_includes_flyway_scripts_in_history(String name) throws IOException {
+        var fixture = fixture("history-default");
+        Path directory = fixture.library().resolve("db/migration");
+        Files.move(directory.resolve("V1__payment.sql"), directory.resolve(name));
+        evidence(step(fixture.analyze(), 5, Status.TODO), "tool", "flyway", "path", "db/migration/" + name,
+                "history-table", "flyway_schema_history");
+    }
 
     @Test
     void ac_adopt_10_names_default_history_and_distinguishes_moved_and_absent_migrations() throws IOException {

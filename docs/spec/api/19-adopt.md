@@ -136,6 +136,8 @@ unresolved location or ambiguous schema prevents history SQL generation (D-280).
   followed by the capitalised name and using that qualifier. Other names receive no rename advice.
 - AC-ADOPT-10 (M17.2): Step 5 names the Flyway or Liquibase history for scripts at the default path, is `DONE` once
   they sit under `db/modules/<id>`, and is `NOT_APPLICABLE` with no migrations and no unresolved locations.
+  Flyway history findings include negative versions (`V-1__init.sql`) and scripts without a description
+  (`V0__.sql`, `V1__.sql`, `V1.sql`, `U1__.sql`, `R__.sql`).
   An unresolved location leaves step 5 `TODO` and is named in a finding (D-280).
 - AC-ADOPT-18 (M17.2): Step 5 reads `spring.flyway.locations`, `spring.flyway.table`, `spring.liquibase.change-log` and
   the Liquibase table-name properties from the application's own `application.*` files; scripts under a custom location

@@ -66,7 +66,7 @@ import org.springframework.util.StringUtils;
  * of its own gets the same runner on that DataSource instead (D-112). A host changelog that reaches a module's files
  * is TL0020. Only this file touches Liquibase.
  */
-@AutoConfiguration(afterName = {
+@AutoConfiguration(after = FlywayModulesAutoConfiguration.class, afterName = {
         "org.springframework.boot.liquibase.autoconfigure.LiquibaseAutoConfiguration",
         "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration"})
 @ConditionalOnClass(name = {"liquibase.integration.spring.SpringLiquibase", "liquibase.change.DatabaseChange"})
@@ -155,7 +155,7 @@ class LiquibaseModulesAutoConfiguration {
                 definition.getConstructorArgumentValues().addIndexedArgumentValue(1, own);
                 definition.getConstructorArgumentValues().addIndexedArgumentValue(2, hostLiquibase);
                 definition.setDefaultCandidate(false);
-                definition.setDependsOn(ModuleMigrations.dependsOn(topology, id, runners, host));
+                definition.setDependsOn(ModuleMigrations.dependsOn(registry, topology, id, runners, host));
                 registry.registerBeanDefinition(Tool.LIQUIBASE.runnerName(id), definition);
             });
         }

@@ -8,10 +8,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 import io.github.rey5137.topolith.core.Topology;
+import io.github.rey5137.topolith.core.internal.FlywayScripts;
 
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -30,8 +31,8 @@ final class ModuleMigrations {
     static final List<String> MASTER_EXTENSIONS = List.of("yaml", "yml", "xml", "json", "sql");
     /** PostgreSQL silently truncates longer identifiers. */
     static final int MAX_TABLE_NAME = 63;
-    /** Flyway's versioned, undo and repeatable script names. */
-    private static final Pattern FLYWAY_SCRIPT = Pattern.compile("([VU]-?\\d.*__.+|R__.+)\\.sql");
+
+    static final String BASELINE_CHECK = "topolithFlywayBaselineCheck";
 
     /** The tool that migrates a module. */
     enum Tool {
@@ -120,7 +121,7 @@ final class ModuleMigrations {
             for (Resource resource : resolver.getResources("classpath*:" + path(id) + "/**")) {
                 String name = resource.getFilename();
                 if (resource.isReadable() && name != null && (name.endsWith(".class")
-                        || FLYWAY_SCRIPT.matcher(name).matches())) {
+                        || FlywayScripts.matches(name))) {
                     flyway = true;
                     break;
                 }
@@ -198,8 +199,12 @@ final class ModuleMigrations {
     }
 
     /** What a module's runner waits for: every host runner, then the runners of the modules it requires. */
-    static String[] dependsOn(Topology topology, String id, Map<String, Tool> runners, List<String> hostRunners) {
+    static String[] dependsOn(BeanDefinitionRegistry registry, Topology topology, String id,
+            Map<String, Tool> runners, List<String> hostRunners) {
         List<String> dependsOn = new ArrayList<>(hostRunners);
+        if (registry.containsBeanDefinition(BASELINE_CHECK)) {
+            dependsOn.add(BASELINE_CHECK);
+        }
         for (String required : runnersRequiredBy(topology, id, runners.keySet())) {
             dependsOn.add(runners.get(required).runnerName(required));
         }

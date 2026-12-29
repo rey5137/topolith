@@ -105,31 +105,49 @@ class FlywayModulesAutoConfiguration {
 
         @Override
         public void afterPropertiesSet() {
-            checkBaseline(flyway.getConfiguration());
             flyway.migrate();
+        }
+    }
+
+    /** One dependency of all module runners. Inspect names without creating a runner or connecting to a database. */
+    static final class BaselineCheck implements BeanClassLoaderAware, InitializingBean {
+        private final String[] modules;
+        private ClassLoader loader;
+
+        BaselineCheck(String[] modules) {
+            this.modules = modules;
+        }
+
+        @Override
+        public void setBeanClassLoader(ClassLoader loader) {
+            this.loader = loader;
+        }
+
+        @Override
+        public void afterPropertiesSet() {
+            List<Diagnostic> found = new ArrayList<>();
+            for (String id : modules) {
+                checkBaseline(id, new FluentConfiguration(loader).locations(ModuleMigrations.location(id)), found);
+            }
+            if (!found.isEmpty()) {
+                throw new TopolithException(found);
+            }
         }
 
         // Inspect scripts before Flyway merges them with history or rejects duplicate versions (V0 and V00).
-        private void checkBaseline(Configuration configuration) {
-            var resources = configuration.getResourceProvider();
-            if (resources == null) {
-                resources = new ModuleFlywayResourceProvider(configuration,
-                        new PathMatchingResourcePatternResolver(configuration.getClassLoader()));
-            }
+        private void checkBaseline(String id, Configuration configuration, List<Diagnostic> found) {
+            var resources = new ModuleFlywayResourceProvider(configuration,
+                    new PathMatchingResourcePatternResolver(configuration.getClassLoader()));
             var parser = new ResourceNameParser(configuration);
-            List<Diagnostic> found = new ArrayList<>();
             String prefix = configuration.getSqlMigrationPrefix();
             for (var resource : resources.getResources(prefix, configuration.getSqlMigrationSuffixes())) {
                 var name = parser.parse(resource.getFilename());
                 if (name.isValid() && prefix.equals(name.getPrefix()) && name.getVersion() != null
-                        && name.getVersion().compareTo(BASELINE) <= 0) {
-                    found.add(new Diagnostic(TopolithCode.TL0020, "module '" + moduleId() + "' script '"
+                        && name.getVersion().compareTo(ModuleFlyway.BASELINE) <= 0) {
+                    found.add(new Diagnostic(TopolithCode.TL0020, "module '" + id + "' script '"
                             + resource.getFilename() + "' is at or below the Flyway baseline.",
-                            "Give the script a version above " + BASELINE + "."));
+                            "Give the script a version above " + ModuleFlyway.BASELINE + "."));
                 }
-            }
-            if (!found.isEmpty()) {
-                throw new TopolithException(found);
             }
         }
     }
@@ -154,6 +172,11 @@ class FlywayModulesAutoConfiguration {
             if (!runners.containsValue(Tool.FLYWAY)) {
                 return;
             }
+            String[] modules = runners.keySet().stream().filter(id -> runners.get(id) == Tool.FLYWAY)
+                    .toArray(String[]::new);
+            RootBeanDefinition check = new RootBeanDefinition(BaselineCheck.class);
+            check.getConstructorArgumentValues().addIndexedArgumentValue(0, modules);
+            registry.registerBeanDefinition(ModuleMigrations.BASELINE_CHECK, check);
             List<String> host = ModuleBeans.hostRunners(factory, loader, resolution);
             List<String> hostFlyways = ModuleBeans.hostBeans(factory, loader, resolution, ModuleBeans.FLYWAY);
             String hostFlyway = hostFlyways.isEmpty() ? null : hostFlyways.get(0);
@@ -169,7 +192,7 @@ class FlywayModulesAutoConfiguration {
                 definition.getConstructorArgumentValues().addIndexedArgumentValue(1, own);
                 definition.getConstructorArgumentValues().addIndexedArgumentValue(2, hostFlyway);
                 definition.setDefaultCandidate(false);
-                definition.setDependsOn(ModuleMigrations.dependsOn(topology, id, runners, host));
+                definition.setDependsOn(ModuleMigrations.dependsOn(registry, topology, id, runners, host));
                 registry.registerBeanDefinition(Tool.FLYWAY.runnerName(id), definition);
             });
         }

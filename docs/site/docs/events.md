@@ -86,6 +86,15 @@ broker is unreachable at startup logs a warning and starts: its sends fail and t
 the broker is back, and on RabbitMQ the exchange check runs before the first send that reaches the broker. A listener
 binding with `auto-startup=false` skips only the "is it running" check.
 
+A new Kafka group reads the retained backlog by default, including events published while the listener was
+offline. With the native Kafka adapter, set `spring.kafka.consumer.auto-offset-reset=latest` to skip records
+already present at the first assignment. The adapter commits the starting position even if the listener stops
+before receiving a record. On restart the group resumes at its committed offset, so it can read events that
+arrived during downtime.
+
+When Modulith republishes outstanding events on restart, Cloud Stream waits up to 30 seconds for Spring Integration
+to start before dispatching. A timeout leaves the publication failed and available for resubmission.
+
 When several transports exist, explicitly select one with `topolith.events.transport`. A host-defined Modulith
 `EventExternalizationConfiguration` must compose Topolith's configuration through
 `TopolithEventExternalization.compose(hostConfiguration)`; replacing it fails with TL0075.

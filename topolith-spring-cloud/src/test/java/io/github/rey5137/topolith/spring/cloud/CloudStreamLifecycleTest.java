@@ -5,15 +5,20 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import io.github.rey5137.topolith.spring.boot.CloudStreamHost;
 import io.github.rey5137.topolith.spring.boot.EventTransport;
 import io.github.rey5137.topolith.spring.boot.internal.EnvelopeHeaders;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.cloud.function.context.FunctionRegistration;
 import org.springframework.cloud.function.context.FunctionRegistry;
 import org.springframework.cloud.stream.binder.Binder;
@@ -23,9 +28,12 @@ import org.springframework.cloud.stream.config.BinderProperties;
 import org.springframework.cloud.stream.config.BindingProperties;
 import org.springframework.cloud.stream.config.BindingServiceProperties;
 import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -225,6 +233,155 @@ class CloudStreamLifecycleTest {
         }
     }
 
+    @Test @Timeout(5)
+    void ac_evt_41_startup_timeout_names_the_destination_and_never_sends() {
+        try (var fixture = new Fixture(Duration.ofMillis(50), true)) {
+            var result = fixture.transport.send("orders", ENVELOPE).toCompletableFuture();
+            assertThatThrownBy(result::join).hasMessageContaining("orders").hasMessageContaining("startup timed out")
+                    .hasRootCauseInstanceOf(TimeoutException.class);
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    @Test @Timeout(10)
+    void ac_evt_41_refresh_thread_fails_fast_and_context_stop_and_restart_gate_delivery() {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var transport = fixture.transport;
+            new ApplicationContextRunner().withBean("transport", EventTransport.class, () -> transport)
+                    .withBean(SmartInitializingSingleton.class, () -> () -> {
+                        var early = transport.send("orders", ENVELOPE).toCompletableFuture();
+                        assertThatThrownBy(early::join).hasMessageContaining("orders").hasMessageContaining("refresh");
+                        verify(fixture.bridge, never()).send(anyString(), any());
+                    }).run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(transport.getPhase()).isEqualTo(Integer.MIN_VALUE + 1);
+                        assertThat(transport.send("orders", ENVELOPE).toCompletableFuture()).isCompleted();
+                        context.stop();
+                        var stopped = transport.send("orders", ENVELOPE).toCompletableFuture();
+                        assertThatThrownBy(stopped::join).hasMessageContaining("orders")
+                                .hasMessageContaining("stopped");
+                        context.start();
+                        assertThat(transport.send("orders", ENVELOPE).toCompletableFuture()).isCompleted();
+                        verify(fixture.bridge, org.mockito.Mockito.times(2)).send(anyString(), any());
+                    });
+        }
+    }
+
+    @Test void ac_evt_41_earliest_lifecycle_dependency_starts_after_integration() throws Exception {
+        CloudStreamHost.runner("none", "none").withBean(EarlyPublisher.class).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(EarlyPublisher.class).sent).isCompleted();
+        });
+    }
+
+    static final class EarlyPublisher implements SmartLifecycle {
+        private final EventTransport transport;
+        private CompletableFuture<Void> sent;
+
+        EarlyPublisher(EventTransport transport) { this.transport = transport; }
+
+        @Override public int getPhase() { return Integer.MIN_VALUE; }
+        @Override public boolean isRunning() { return sent != null; }
+        @Override public void start() { sent = transport.send("orders", ENVELOPE).toCompletableFuture(); }
+        @Override public void stop() { sent = null; }
+    }
+
+    @Test void ac_evt_41_waiter_cannot_cross_a_stop_and_immediate_restart() throws Exception {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var transport = fixture.transport;
+            var send = new PendingSend(transport);
+            synchronized (transport) {
+                transport.start();
+                transport.stop();
+                transport.start();
+            }
+            send.assertFailed("stopped");
+            verify(fixture.bridge, never()).send(anyString(), any());
+            assertThat(transport.send("orders", ENVELOPE).toCompletableFuture()).isCompleted();
+        }
+    }
+
+    @Test void ac_evt_41_failed_refresh_cancels_sends_before_destroying_the_listener_executor() {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var send = new StartupSend();
+            var executor = new ThreadPoolTaskExecutor();
+            executor.setWaitForTasksToCompleteOnShutdown(true);
+            executor.setAwaitTerminationSeconds(6);
+            var failure = new IllegalStateException("refresh cancelled");
+            var started = System.nanoTime();
+            new ApplicationContextRunner(() -> new GenericApplicationContext(fixture.beans))
+                    .withBean("transport", EventTransport.class, () -> fixture.transport)
+                    .withBean("listener", ThreadPoolTaskExecutor.class, () -> executor)
+                    .withBean(SmartInitializingSingleton.class, () -> () -> {
+                        executor.execute(() -> {
+                            send.entering();
+                            send.observe(fixture.transport.send("orders", ENVELOPE));
+                        });
+                        send.holdRefresh();
+                        throw failure;
+                    })
+                    .run(context -> assertThat(context.getStartupFailure()).isSameAs(failure));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+            assertThat(executor.getThreadPoolExecutor().isTerminated()).isTrue();
+            assertThatThrownBy(send.result::join).hasMessageContaining("closed");
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    @Test void ac_evt_41_destroy_releases_a_waiting_send_without_blocking_output_preparation() throws Exception {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var send = new PendingSend(fixture.transport);
+            fixture.transport.prepareOutput("orders", "payment");
+            fixture.transport.destroy();
+            send.assertFailed("closed");
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    @Test void ac_evt_41_failed_refresh_releases_a_waiting_send() throws Exception {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var send = new PendingSend(fixture.transport);
+            var failure = new IllegalStateException("refresh cancelled");
+            new ApplicationContextRunner().withBean("transport", EventTransport.class, () -> fixture.transport)
+                    .withBean(SmartInitializingSingleton.class, () -> () -> { throw failure; })
+                    .run(context -> assertThat(context.getStartupFailure()).isSameAs(failure));
+            send.assertFailed("closed");
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    @Test void ac_evt_41_interrupted_wait_restores_the_flag_and_fails_the_stage() throws Exception {
+        try (var fixture = new Fixture(Duration.ofSeconds(30), true)) {
+            var send = new PendingSend(fixture.transport);
+            send.worker.interrupt();
+            send.assertFailed("Interrupted");
+            assertThat(send.interrupted).isTrue();
+            verify(fixture.bridge, never()).send(anyString(), any());
+        }
+    }
+
+    private static final class PendingSend {
+        private final Thread worker;
+        private final StartupSend send = new StartupSend();
+        private boolean interrupted;
+
+        PendingSend(EventTransport transport) {
+            worker = Thread.ofPlatform().start(() -> {
+                send.entering();
+                send.observe(transport.send("orders", ENVELOPE));
+                interrupted = Thread.currentThread().isInterrupted();
+            });
+            send.holdRefresh();
+            assertThat(send.result).isNotDone();
+        }
+
+        void assertFailed(String message) throws InterruptedException {
+            assertThat(worker.join(Duration.ofSeconds(2))).isTrue();
+            assertThatThrownBy(send.result::join).hasCauseInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(message);
+        }
+    }
+
     private static Message<String> message() {
         return MessageBuilder.withPayload(ENVELOPE.payload()).copyHeaders(EnvelopeHeaders.encode(ENVELOPE)).build();
     }
@@ -250,8 +407,10 @@ class CloudStreamLifecycleTest {
         final AtomicReference<Consumer<Message<String>>> consumer = new AtomicReference<>();
         final TopolithStreamAutoConfiguration.StreamTransport transport;
 
+        Fixture(Duration timeout) { this(timeout, false); }
+
         @SuppressWarnings("unchecked")
-        Fixture(Duration timeout) {
+        Fixture(Duration timeout, boolean managed) {
             var functions = mock(FunctionRegistry.class);
             doAnswer(call -> {
                 FunctionRegistration<Consumer<Message<String>>> registration = call.getArgument(0);
@@ -261,7 +420,7 @@ class CloudStreamLifecycleTest {
             doAnswer(call -> consumer.get()).when(functions).lookup(eq(Consumer.class), anyString());
             when(bridge.send(anyString(), any())).thenReturn(true);
             transport = new TopolithStreamAutoConfiguration.StreamTransport(bridge, bindings, properties, functions,
-                    timeout, beans);
+                    timeout, beans, managed);
         }
 
         AutoCloseable subscribe(String type, Consumer<EventTransport.Envelope> callback) {

@@ -41,6 +41,7 @@ class KafkaAdapterTest {
     @Container static final KafkaContainer BROKER = new KafkaContainer("apache/kafka:3.9.1")
             .withStartupTimeout(Duration.ofSeconds(60));
     DefaultKafkaProducerFactory<String, String> producers;
+    DefaultKafkaConsumerFactory<String, String> consumers;
     Admin admin;
     EventTransport transport;
 
@@ -50,11 +51,10 @@ class KafkaAdapterTest {
                 ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
                 ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
                 ProducerConfig.MAX_BLOCK_MS_CONFIG, 10_000));
-        var consumers = new DefaultKafkaConsumerFactory<String, String>(Map.of(
+        consumers = new DefaultKafkaConsumerFactory<>(Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, BROKER.getBootstrapServers(),
                 ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
                 ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
                 ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false));
         transport = new TopolithKafkaAutoConfiguration.KafkaTransport(new KafkaTemplate<>(producers), consumers);
         admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, BROKER.getBootstrapServers(),
@@ -71,6 +71,37 @@ class KafkaAdapterTest {
         String topic = "orders-" + UUID.randomUUID();
         admin.createTopics(List.of(new NewTopic(topic, 1, (short) 1))).all().get(10, TimeUnit.SECONDS);
         return topic;
+    }
+
+    @Test void ac_evt_42_a_new_group_reads_retained_events_without_a_host_reset_policy() throws Exception {
+        String destination = topic();
+        var subscription = new EventTransport.Subscription("type", destination, "user", "new-" + UUID.randomUUID());
+        var retained = new EventTransport.Envelope("type", "payment", "{\"id\":1}", Map.of());
+        transport.send(destination, retained).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertThat(consumers.getConfigurationProperties()).doesNotContainKey(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG);
+        var received = new LinkedBlockingQueue<EventTransport.Envelope>();
+        try (var ignored = subscribe(transport, subscription, received::add)) {
+            assertThat(received.poll(20, TimeUnit.SECONDS)).isEqualTo(retained);
+        }
+    }
+
+    @Test void ac_evt_42_explicit_latest_skips_old_records_but_commits_before_the_first_delivery() throws Exception {
+        consumers.updateConfigs(Map.of(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest"));
+        String destination = topic();
+        String host = "latest-" + UUID.randomUUID();
+        var subscription = new EventTransport.Subscription("type", destination, "user", host);
+        var old = new EventTransport.Envelope("type", "payment", "{\"id\":1}", Map.of());
+        var offline = new EventTransport.Envelope("type", "payment", "{\"id\":2}", Map.of());
+        transport.send(destination, old).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        var received = new LinkedBlockingQueue<EventTransport.Envelope>();
+        try (var ignored = subscribe(transport, subscription, received::add)) {
+            await(() -> committedOffset(host + ".user", destination) == 1);
+            assertThat(received).isEmpty();
+        }
+        transport.send(destination, offline).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        try (var ignored = subscribe(transport, subscription, received::add)) {
+            assertThat(received.poll(20, TimeUnit.SECONDS)).isEqualTo(offline);
+        }
     }
 
     @Test void ac_evt_34_consumer_groups_per_host_and_module_deliver_independently_and_close_idempotently()
@@ -140,7 +171,6 @@ class KafkaAdapterTest {
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, BROKER.getBootstrapServers(),
                 ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
                 ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
                 ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)) {
             @Override public org.apache.kafka.clients.consumer.Consumer<String, String> createConsumer(
                     String groupId, String clientIdPrefix, String clientIdSuffix, java.util.Properties properties) {

@@ -30,7 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Bean;
 
-@AutoConfiguration(afterName = "org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration")
+@AutoConfiguration(afterName = "org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration")
 @ConditionalOnClass({RabbitTemplate.class, SimpleMessageListenerContainer.class})
 @Incubating
 public class TopolithAmqpAutoConfiguration {

@@ -62,11 +62,6 @@ class JdbcRepositoriesModulesAutoConfiguration {
         protected String ownConnectionType() {
             return ModuleBeans.DATA_SOURCE;
         }
-
-        @Override
-        protected String bootstrapModeProperty() {
-            return "spring.data.jdbc.repositories.bootstrap-mode";
-        }
     }
 
     static final class StrictJdbcRepositoryConfigExtension extends JdbcRepositoryConfigExtension {

@@ -1,6 +1,7 @@
 package io.github.rey5137.topolith.spring.cloud.gateway;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URLClassLoader;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -26,6 +27,9 @@ import io.micrometer.observation.ObservationRegistry;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.BeforeEach;
+import jakarta.servlet.RequestDispatcher;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,8 +44,11 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.cloud.gateway.server.mvc.common.Shortcut;
 import org.springframework.cloud.gateway.server.mvc.filter.BodyFilterFunctions;
+import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
 import org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.web.error.ErrorPage;
+import org.springframework.boot.web.error.ErrorPageRegistrar;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -51,6 +58,8 @@ import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.function.HandlerFilterFunction;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
@@ -128,6 +137,138 @@ class InternalTargetTest {
                 ORDER + "[2]=RemoveRequestParameter=drop", ORDER + "[3]=AddRequestParameter=added, 3",
                 ORDER + "[4]=AsPut", ORDER + "[5]=WrapBody", ORDER + "[6]=AddResponseHeader=X-After, after",
                 ORDER + "[7]=Angle", ORDER + "[8]=Leak");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"problem", "servlet", "problem-servlet", "problem-servlet-context"})
+    void ac_aud_31_registered_error_page_matches_loopback(String setup) throws Exception {
+        String servlet = setup.contains("servlet") ? "/api" : "";
+        String rootPath = setup.contains("context") ? "/host" : "";
+        Map<String, List<String>> seen = new LinkedHashMap<>();
+        for (String mode : MODES) {
+            serve(mode, context -> {
+                int port = port(context);
+                List<String> answers = new ArrayList<>();
+                for (String path : List.of("/fail", "/missing")) {
+                    var response = send(port, at(port, rootPath + servlet + "/api/mobile/order" + path)
+                            .header("Accept", "application/json"));
+                    answers.add(response.statusCode() + " " + response.headers().firstValue("Content-Type")
+                            .orElse("") + " " + response.body().replaceAll("\"timestamp\":\"[^\"]*\",", ""));
+                }
+                seen.put(mode, answers);
+            }, "spring.web.error.path=" + (setup.contains("problem") ? "/problem" : "/error"),
+                    "spring.mvc.servlet.path=" + (servlet.isEmpty() ? "/" : servlet),
+                    "server.servlet.context-path=" + rootPath);
+        }
+        String prefix = rootPath + servlet + "/mobile/order";
+        assertEquals(List.of("500 application/json {\"status\":500,\"error\":\"Internal Server Error\",\"path\":\""
+                + prefix + "/fail\"}", "404 application/json {\"status\":404,\"error\":\"Not Found\",\"path\":\""
+                + prefix + "/missing\"}"), seen.get("loopback"));
+        assertEquals(seen.get("loopback"), seen.get("internal"));
+    }
+
+    @RestController
+    static class FailurePage {
+        private volatile List<String> entityHeaders;
+
+        @Bean
+        HttpHeadersFilter.ResponseHttpHeadersFilter recordEntityHeaders() {
+            return (headers, response) -> {
+                entityHeaders = headers.headerNames().stream()
+                        .filter(name -> name.equalsIgnoreCase("Content-Type")
+                                || name.equalsIgnoreCase("Content-Length"))
+                        .toList();
+                return headers;
+            };
+        }
+
+        @Bean
+        ErrorPageRegistrar pages() {
+            return registry -> registry.addErrorPages(new ErrorPage("/a"), new ErrorPage("/b"), new ErrorPage("/a"));
+        }
+
+        @GetMapping({"/a", "/b"})
+        void answer(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String scenario = request.getHeader("X-Scenario");
+            if (!"partial".equals(scenario)) {
+                response.setStatus(418);
+            }
+            response.setContentType("text/plain");
+            if ("partial".equals(scenario) || "flush".equals(scenario)) {
+                if ("partial".equals(scenario)) {
+                    response.setContentLength(100);
+                } else {
+                    response.setContentLength(7);
+                }
+                response.getWriter().write("partial");
+                if ("flush".equals(scenario)) {
+                    response.flushBuffer();
+                }
+                throw new IllegalStateException("page failed");
+            }
+            response.getWriter().write(request.getRequestURI() + " " + request.getMethod() + " "
+                    + request.getAttribute(RequestDispatcher.ERROR_METHOD));
+        }
+    }
+
+    @Test
+    void ac_aud_31_failed_uncommitted_page_preserves_only_the_original_status() throws Exception {
+        for (String mode : List.of("loopback", "internal")) {
+            serve(mode, List.of(FailurePage.class), context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/api/mobile/order/fail").header("X-Scenario", "partial"));
+                assertEquals(500, response.statusCode(), mode);
+                if ("internal".equals(mode)) {
+                    assertEquals("", response.body());
+                    assertTrue(response.headers().firstValue("Content-Type").isEmpty());
+                    assertEquals(List.of(), context.getBean(FailurePage.class).entityHeaders);
+                    // Tomcat frames the empty gateway response with its own zero length.
+                    assertEquals("0", response.headers().firstValue("Content-Length").orElseThrow());
+                }
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"flush", "duplicate", "put"})
+    void ac_aud_31_error_page_outcome_matches_tomcat(String scenario) throws Exception {
+        Map<String, String> answers = new LinkedHashMap<>();
+        for (String mode : List.of("loopback", "internal")) {
+            serve(mode, List.of(FailurePage.class), context -> {
+                int port = port(context);
+                var request = at(port, "/api/mobile/order/fail").header("X-Scenario", scenario);
+                if ("put".equals(scenario)) {
+                    request.PUT(HttpRequest.BodyPublishers.noBody());
+                }
+                var response = send(port, request);
+                answers.put(mode, response.statusCode() + " " + response.headers().firstValue("Content-Type")
+                        .orElse("") + " " + response.body());
+            });
+        }
+        String body = switch (scenario) {
+            case "flush" -> "partial";
+            case "put" -> "/b GET PUT";
+            default -> "/b GET GET";
+        };
+        assertEquals("418 text/plain;charset=ISO-8859-1 " + body, answers.get("loopback"), scenario);
+        assertEquals(answers.get("loopback"), answers.get("internal"), scenario);
+    }
+
+    static class MissingPage {
+        @Bean
+        ErrorPageRegistrar missingPage() {
+            return registry -> registry.addErrorPages(new ErrorPage("/unhandled"));
+        }
+    }
+
+    @Test
+    void ac_aud_31_unhandled_error_page_preserves_status() throws Exception {
+        serve("internal", List.of(MissingPage.class), context -> {
+            int port = port(context);
+            var response = send(port, at(port, "/api/mobile/order/fail").header("Accept", "application/json"));
+            assertEquals(500, response.statusCode());
+            assertEquals("", response.body());
+        });
     }
 
     @Test

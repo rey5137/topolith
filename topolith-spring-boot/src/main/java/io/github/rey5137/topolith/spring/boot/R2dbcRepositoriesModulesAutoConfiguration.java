@@ -61,11 +61,6 @@ class R2dbcRepositoriesModulesAutoConfiguration {
         protected String ownConnectionType() {
             return "io.r2dbc.spi.ConnectionFactory";
         }
-
-        @Override
-        protected String bootstrapModeProperty() {
-            return "spring.data.r2dbc.repositories.bootstrap-mode";
-        }
     }
 
     static final class StrictR2dbcRepositoryConfigurationExtension extends R2dbcRepositoryConfigurationExtension {

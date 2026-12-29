@@ -347,6 +347,8 @@ externalized-event and transport report and the listener-side warning are specif
   against a topic exchange with TL0080. Covered by `CloudStreamCrossAdapterTest.ac_evt_39_*`,
   `CloudStreamRabbitBinderTest.ac_evt_39_*`, `AmqpAdapterTest.ac_evt_39_*`, `StreamBinderPolicyTest.ac_evt_39_*` and
   `StreamBinderPolicyTest.ac_evt_36_rabbit_durable_group_*`.
+- AC-EVT-40 (M20.1): A host whose `RabbitTemplate` comes from Boot's RabbitMQ auto-configuration has the AMQP
+  transport. Covered by `EventAdapterActivationTest.ac_evt_40_boot_rabbit_template_activates_the_amqp_transport`.
 - AC-EVT-35 (M11.4): Kafka and AMQP acknowledge only after the inbound transaction commits; a failed inbound
   transaction is not acknowledged, and redelivery reaches the real inbound path. Once committed, per-listener
   retry belongs to the registry and does not rerun a successful listener merely because another failed.

@@ -98,6 +98,15 @@ class JdbcModuleRepositoriesTest {
     }
 
     @Test
+    void ac_mode_32_jdbc_ignores_unsupported_bootstrap_mode() throws Exception {
+        run(Host.class, List.of(item), List.of("topolith.modules.jdbcitem.mode=internal",
+                "spring.data.jdbc.repositories.bootstrap-mode=invalid"), (context, loader) -> {
+            assertNull(context.getStartupFailure(), String.valueOf(context.getStartupFailure()));
+            assertTrue(context.containsBean(JdbcItemRepository.class.getName()));
+        });
+    }
+
+    @Test
     void ac_mode_32_internal_jdbc_repository_is_named_once_and_works_with_h2() throws Exception {
         run(Host.class, List.of(item), List.of("topolith.modules.jdbcitem.mode=internal"), (context, loader) -> {
             assertNull(context.getStartupFailure());

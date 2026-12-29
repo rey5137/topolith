@@ -172,8 +172,9 @@ outside that limit, so it answers the same status, headers and body as over HTTP
 parameters are those the HTTP target hop sees: the query only while SCG's form filter is present, otherwise the query
 and the urlencoded fields of a `POST` body up to `server.tomcat.max-http-form-post-size` (oversized: 413); a
 multipart request to an internal target answers 415 (D-158). A target that sends an error or fails before committing
-gets the host's error page (`server.error.path`) by an `ERROR` dispatch, as from the HTTP target's container, when the
-host registers error pages. An audience handler returning an asynchronous result on an internal gateway route fails
+gets an `ERROR` dispatch to the host's last registered global error page (Boot's `spring.web.error.path` with the
+dispatcher servlet path included). Without a global page or if dispatch fails, the captured status stands.
+An audience handler returning an asynchronous result on an internal gateway route fails
 with TL0062; at runtime an internal target that starts asynchronous processing answers 502 (D-157). The audience
 security chain runs once on the internal forward as on the HTTP target hop; excluding `FORWARD` from
 `spring.security.filter.dispatcher-types` with an internal gateway target fails with TL0059. The internal target
@@ -186,6 +187,11 @@ differences: an internal forward retains the header, while the JDK client derive
 target URI. D-162 records this exception and AC-AUD-20 pins the distinct outputs; other filter-family comparisons
 remain equal. The servlet two-placement helper is R-TEST-05 / D-161.
 
+- AC-AUD-31 (M20.1): Internal and loopback targets answer with the same error status, content type and body with a
+  custom error path, servlet path or context path. The original status stands when the page cannot answer.
+  If the page fails before committing, the internal target omits Tomcat's error report and returns an empty body
+  without Content-Type or Content-Length (D-158).
+  Covered by `InternalTargetTest.ac_aud_31_*`.
 - AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers (through SCG's request
   header filters, as over HTTP) and body, and response body and headers through request and response filters and
   records exactly one `http.server.requests` observation for the target hop; a target failure or error gets the error

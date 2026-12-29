@@ -3,7 +3,6 @@ package io.github.rey5137.topolith.spring.boot;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -26,14 +25,12 @@ import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.core.type.filter.TypeFilter;
-import org.springframework.data.repository.config.BootstrapMode;
 import org.springframework.data.repository.config.RepositoryConfiguration;
 import org.springframework.data.repository.config.RepositoryConfigurationSource;
 import org.springframework.data.repository.core.RepositoryMetadata;
 import org.springframework.data.repository.core.support.AbstractRepositoryMetadata;
 import org.springframework.data.util.Streamable;
 import org.springframework.util.ClassUtils;
-import org.springframework.util.StringUtils;
 
 /** Shared per-module and host repository registration for Spring Data stores. */
 final class ModuleRepositoriesSupport {
@@ -58,15 +55,12 @@ final class ModuleRepositoriesSupport {
     }
 
     abstract static class Registrar extends AbstractRepositoryConfigurationSourceSupport {
-        private BootstrapMode bootstrapMode;
         private BeanFactory beanFactory;
         private Environment environment;
 
         protected abstract String factoryBeanType();
 
         protected abstract String ownConnectionType();
-
-        protected abstract String bootstrapModeProperty();
 
         private Resolution resolution() {
             return TopologyResolver.resolve(beanFactory, environment, loader());
@@ -86,15 +80,6 @@ final class ModuleRepositoriesSupport {
         public void setEnvironment(Environment environment) {
             super.setEnvironment(environment);
             this.environment = environment;
-            String mode = environment.getProperty(bootstrapModeProperty());
-            if (StringUtils.hasText(mode)) {
-                this.bootstrapMode = BootstrapMode.valueOf(mode.toUpperCase(Locale.ENGLISH));
-            }
-        }
-
-        @Override
-        protected BootstrapMode getBootstrapMode() {
-            return this.bootstrapMode != null ? this.bootstrapMode : super.getBootstrapMode();
         }
 
         protected final void registerModules(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {

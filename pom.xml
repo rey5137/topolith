@@ -55,6 +55,7 @@
         <module>topolith-spring-cloud-gateway</module>
         <module>topolith-processor</module>
         <module>topolith-spring-test</module>
+        <module>topolith-contract-tests</module>
         <module>topolith-tooling</module>
         <module>topolith-maven-plugin</module>
         <module>samples</module>
@@ -280,6 +281,7 @@
                             <!-- MD5 and SHA1 only: optional checksums count toward Central's monthly file limit (D-303). -->
                             <checksums>required</checksums>
                             <excludeArtifacts>
+                                <excludeArtifact>topolith-contract-tests</excludeArtifact>
                                 <excludeArtifact>topolith-samples</excludeArtifact>
                                 <excludeArtifact>topolith-sample-user</excludeArtifact>
                                 <excludeArtifact>user-api</excludeArtifact>

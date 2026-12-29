@@ -7,8 +7,9 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanNameGenerator;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.data.ConditionalOnRepositoryType;
+import org.springframework.boot.autoconfigure.data.RepositoryType;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
@@ -27,7 +28,7 @@ import org.springframework.data.util.Streamable;
 @ConditionalOnClass(name = {"org.springframework.data.mongodb.repository.config.EnableMongoRepositories",
         "org.springframework.data.mongodb.core.MongoOperations"})
 @ConditionalOnBean(type = "org.springframework.data.mongodb.core.MongoOperations")
-@ConditionalOnBooleanProperty(name = "spring.data.mongodb.repositories.enabled", matchIfMissing = true)
+@ConditionalOnRepositoryType(store = "mongodb", type = RepositoryType.IMPERATIVE)
 @Import({MongoRepositoriesModulesAutoConfiguration.ModuleRepositoriesRegistrar.class,
         MongoRepositoriesModulesAutoConfiguration.HostRepositoriesRegistrar.class})
 class MongoRepositoriesModulesAutoConfiguration {
@@ -60,11 +61,6 @@ class MongoRepositoriesModulesAutoConfiguration {
         @Override
         protected String ownConnectionType() {
             return "org.springframework.data.mongodb.MongoDatabaseFactory";
-        }
-
-        @Override
-        protected String bootstrapModeProperty() {
-            return "spring.data.mongodb.repositories.bootstrap-mode";
         }
     }
 

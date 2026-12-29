@@ -7,10 +7,11 @@ It routes build, layering, documentation and publishing work.
 
 ### R-BUILD-01 — Reactor and platform
 
-The 0.2 reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
+The reactor contains core, Spring Boot integration, optional `topolith-spring-cloud`,
 `topolith-spring-cloud-gateway` and `topolith-events`, processor, `topolith-spring-test`, `topolith-maven-plugin`, a BOM
 and samples. It also builds `topolith-tooling`, a build-time module using only the JDK, `topolith-core`, ASM and
-SnakeYAML (D-214).
+SnakeYAML (D-214). The unpublished `topolith-contract-tests` module checks the Spring modules, tooling and
+Maven plugin on a test-only class path. It is excluded from the BOM and publication.
 The BOM supplies the optional events module's version (RFC 0004, D-184).
 Use Java 21, Spring Boot 4.2 and Spring Framework 7; Spring Cloud 2026.0 supplies discovery and refresh in the optional
 Cloud module and SCG Server MVC in the optional gateway module. Implements INV-7, D-10, D-18, D-20 and D-140.
@@ -152,6 +153,11 @@ until 1.0. A release has a changelog and signed artifacts. Implements D-1.
   API stability and getting-started pages name the newest dated `CHANGELOG.md` release.
 - AC-BUILD-37 (post-0.3.0): The release profile publishes automatically and waits until Central reports the
   deployment published, within the release job's timeout (D-300). It requests only the required checksums (D-303).
+- AC-BUILD-38 (M20.1): The Spring modules, tooling and Maven plugin use resolvable class names. Conditions
+  require exact properties, other keys require exact properties or groups, and concatenated or dot-terminated
+  prefixes must match supported metadata without error-level deprecation. Explicit exceptions have reasons and must
+  still be needed.
+  Empty module scans, missing sentinel names and obsolete names fail the check (`NameContractTest.ac_build_38_*`).
 - AC-BUILD-17 (M7 gate, M9.5): No class outside `topolith-spring-boot`, `topolith-spring-test`,
   `topolith-spring-cloud`, `topolith-spring-cloud-gateway` and `topolith-events` depends on
   `io.github.rey5137.topolith.spring.boot.internal`; a fixture that does fails the layering rule (D-109, D-147).

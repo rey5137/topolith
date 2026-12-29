@@ -43,6 +43,13 @@ class NameContractTest {
     static class CurrentNames {
     }
 
+    @ConditionalOnProperty(name = "sprng.data.x")
+    static class MisspelledNamespace {
+        String prefix() {
+            return "spring.datasourc.";
+        }
+    }
+
     @ConditionalOnProperty(name = "spring.datasource")
     static class GroupCondition {}
 
@@ -71,7 +78,8 @@ class NameContractTest {
     void ac_build_38_reports_obsolete_names_with_the_declaring_class() throws IOException {
         var contract = new Contract(getClass().getClassLoader());
         for (Class<?> fixture : List.of(OldOrder.class, OldProperty.class, CurrentNames.class,
-                GroupCondition.class, UnknownStore.class, Placeholder.class, Component.class)) {
+                MisspelledNamespace.class, GroupCondition.class, UnknownStore.class,
+                Placeholder.class, Component.class)) {
             try (var in = fixture.getResourceAsStream("/" + fixture.getName().replace('.', '/') + ".class")) {
                 contract.scan(in);
             }
@@ -79,6 +87,8 @@ class NameContractTest {
         assertEquals(Set.of(OldOrder.class.getName()
                 + ": org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration",
                 OldProperty.class.getName() + ": server.error.path",
+                MisspelledNamespace.class.getName() + ": sprng.data.x",
+                MisspelledNamespace.class.getName() + ": spring.datasourc.",
                 GroupCondition.class.getName() + ": spring.datasource",
                 UnknownStore.class.getName() + ": spring.data.missing.repositories.type",
                 Component.class.getName() + ": spring.missing.component",
@@ -314,13 +324,14 @@ class NameContractTest {
         }
 
         private void property(String owner, String name, boolean condition, boolean prefix) {
-            if (!KEY.matcher(name).matches()) {
+            if (condition ? name.startsWith("topolith.") : !KEY.matcher(name).matches()) {
                 return;
             }
             keys.add(name);
             String key = canonical(name);
+            String match = prefix && name.endsWith(".") ? key + "." : key;
             boolean exact = (condition ? properties : supported).contains(key);
-            if (removed.contains(key) || !exact && !(prefix && supported.stream().anyMatch(k -> k.startsWith(key)))) {
+            if (removed.contains(key) || !exact && !(prefix && supported.stream().anyMatch(k -> k.startsWith(match)))) {
                 unsupported(owner, name);
             }
         }

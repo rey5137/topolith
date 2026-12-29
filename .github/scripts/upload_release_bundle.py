@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -14,6 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 from check_release_bundle import check_bundle
 
+DEPLOYMENT_ID = re.compile(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 WAIT_SECONDS = 7200
 UPLOAD_TIMEOUT = 600
 STATUS_TIMEOUT = 60
@@ -58,11 +60,11 @@ def publish(path, version, base_url='https://central.sonatype.com', timeout=WAIT
                              UPLOAD_TIMEOUT, body, f'multipart/form-data; boundary={boundary}')
     except NETWORK_ERRORS:
         raise RuntimeError(f'Upload response lost. {PORTAL}') from None
-    if 400 <= status < 500:
+    if 400 <= status < 500 and status != 408:
         detail = redact(reply.decode('utf-8', 'replace').strip())
         message = f'Upload rejected with HTTP {status}: {detail}' if detail else f'Upload rejected with HTTP {status}'
         raise RuntimeError(message)
-    if not 200 <= status < 300 or not reply.strip():
+    if not 200 <= status < 300 or not DEPLOYMENT_ID.fullmatch(reply.strip()):
         raise RuntimeError(f'Upload returned HTTP {status} without confirmation. {PORTAL}')
     deployment = reply.decode().strip()
     print(f'Central deployment {deployment}', flush=True)
@@ -77,7 +79,9 @@ def publish(path, version, base_url='https://central.sonatype.com', timeout=WAIT
                 result = json.loads(reply)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 result = None
-            state = result.get('deploymentState') if isinstance(result, dict) else None
+            state = None
+            if isinstance(result, dict) and result.get('deploymentId', deployment) == deployment:
+                state = result.get('deploymentState')
             if state == 'PUBLISHED':
                 return
             if state == 'FAILED':

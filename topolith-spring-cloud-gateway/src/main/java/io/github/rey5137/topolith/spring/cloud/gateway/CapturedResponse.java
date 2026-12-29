@@ -141,15 +141,16 @@ final class CapturedResponse extends HttpServletResponseWrapper {
 
     /**
      * Ready for the error page, as Tomcat readies its response: status and headers kept, the body, the writer or
-     * stream and the charset dropped. Save a copy of the target headers in case the page fails.
+     * stream dropped. Tomcat keeps the encoding of a writer flushed after sendError.
+     * Save a copy of the target headers in case the page fails.
      */
     HttpHeaders prepareErrorPage() {
         body.clear();
         suspended = false;
         error = false;
         stream = null;
+        charset = writer == null ? null : writer.errorEncoding;
         writer = null;
-        charset = null;
         headers.remove(HttpHeaders.CONTENT_LENGTH);
         return HttpHeaders.copyOf(headers);
     }
@@ -370,8 +371,9 @@ final class CapturedResponse extends HttpServletResponseWrapper {
     public void flushBuffer() {
         if (writer != null) {
             writer.flush();
+        } else if (!error) {
+            committed = true;
         }
-        committed = true;
     }
 
     @Override
@@ -438,7 +440,9 @@ final class CapturedResponse extends HttpServletResponseWrapper {
 
                 @Override
                 public void flush() {
-                    committed = true;
+                    if (!error) {
+                        committed = true;
+                    }
                 }
             };
         }
@@ -469,9 +473,10 @@ final class CapturedResponse extends HttpServletResponseWrapper {
         return writer;
     }
 
-    /** The writer; an explicit flush commits, as Tomcat's does. */
+    /** The writer; an explicit flush commits unless an error page is pending. */
     private final class Writer extends PrintWriter {
         private final String encoding;
+        private String errorEncoding;
 
         Writer(OutputStreamWriter out, String encoding) {
             super(out);
@@ -480,6 +485,11 @@ final class CapturedResponse extends HttpServletResponseWrapper {
 
         @Override
         public void flush() {
+            if (error) {
+                errorEncoding = encoding;
+                drain();
+                return;
+            }
             writerCharset(encoding);
             super.flush();
             committed = true;

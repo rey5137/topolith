@@ -194,6 +194,8 @@ remain equal. The servlet two-placement helper is R-TEST-05 / D-161.
   the page fails before committing, the internal target returns an empty body without Content-Type or
   Content-Length, omitting Tomcat's error report. It keeps the target's other headers, including WWW-Authenticate
   on a 401, as loopback does. It drops headers the failed page added, which Tomcat keeps on loopback (D-158).
+  After `sendError(401)`, flushing the response buffer, writer or output stream still yields the same JSON error
+  page and Content-Type in both placements, without any buffered writer text.
   Covered by `InternalTargetTest.ac_aud_31_*` and `TargetRequestTest.ac_aud_31_*`.
 - AC-AUD-17 (M9.7): The internal target preserves final request method, URI, query, headers (through SCG's request
   header filters, as over HTTP) and body, and response body and headers through request and response filters and

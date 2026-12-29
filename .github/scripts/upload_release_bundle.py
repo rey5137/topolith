@@ -80,7 +80,8 @@ def publish(path, version, base_url='https://central.sonatype.com', timeout=WAIT
             except (json.JSONDecodeError, UnicodeDecodeError):
                 result = None
             state = None
-            if isinstance(result, dict) and result.get('deploymentId', deployment) == deployment:
+            reported = result.get('deploymentId', deployment) if isinstance(result, dict) else None
+            if isinstance(reported, str) and reported.lower() == deployment.lower():
                 state = result.get('deploymentState')
             if state == 'PUBLISHED':
                 return

@@ -137,6 +137,7 @@ without those libraries starts unchanged. Implements INV-2, INV-4, INV-9, D-7, D
 - AC-MODE-67 (M20.3): Before running any module script, Topolith reports TL0020 for every Flyway versioned
   script at or below baseline 0, even on an empty database or after application. This covers both DataSources
   in D-112. Repeatable scripts, disabled modules and module-owned runners are exempt.
+  Module discovery recognizes `R.sql` as a repeatable script.
 - AC-MODE-28 (M1.4): An internal module's entity managed by no entity-manager factory, or by several, fails with TL0021.
 - AC-MODE-29 (M1.4): A module's migrations run once across topologies: the second run, standalone after composed or
   composed after standalone, finds nothing pending.

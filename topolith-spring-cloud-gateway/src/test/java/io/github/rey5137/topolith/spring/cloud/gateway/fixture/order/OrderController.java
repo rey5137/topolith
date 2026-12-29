@@ -95,9 +95,20 @@ public class OrderController {
     }
 
     @GetMapping("/challenge")
-    public void challenge(HttpServletResponse response) throws IOException {
+    public void challenge(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("WWW-Authenticate", "Bearer");
         response.sendError(401);
+        String scenario = request.getHeader("X-Scenario");
+        if ("buffer".equals(scenario) || "writer".equals(scenario)) {
+            response.getWriter().write("discard");
+            if ("buffer".equals(scenario)) {
+                response.flushBuffer();
+            } else {
+                response.getWriter().flush();
+            }
+        } else if ("stream".equals(scenario)) {
+            response.getOutputStream().flush();
+        }
     }
 
     @GetMapping("/fail")

@@ -239,6 +239,24 @@ class InternalTargetTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"buffer", "writer", "stream"})
+    void ac_aud_31_flush_after_send_error_preserves_the_page(String scenario) throws Exception {
+        Map<String, String> answers = new LinkedHashMap<>();
+        for (String mode : List.of("loopback", "internal")) {
+            serve(mode, context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/api/mobile/order/challenge")
+                        .header("Accept", "application/json").header("X-Scenario", scenario));
+                assertEquals(401, response.statusCode(), mode);
+                assertTrue(response.body().contains("Unauthorized"), mode);
+                answers.put(mode, response.headers().firstValue("Content-Type")
+                        .orElse("") + " " + response.body().replaceAll("\"timestamp\":\"[^\"]*\",", ""));
+            });
+        }
+        assertEquals(answers.get("loopback"), answers.get("internal"));
+    }
+
     @Test
     void ac_aud_31_failed_page_keeps_the_challenge() throws Exception {
         for (String mode : List.of("loopback", "internal")) {

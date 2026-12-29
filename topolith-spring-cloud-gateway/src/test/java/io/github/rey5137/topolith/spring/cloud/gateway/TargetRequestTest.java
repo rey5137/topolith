@@ -2,6 +2,7 @@ package io.github.rey5137.topolith.spring.cloud.gateway;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,6 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.web.error.ErrorPage;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.web.error.ErrorPageRegistrar;
+import org.springframework.cloud.gateway.server.mvc.common.MvcUtils;
 import org.springframework.cloud.gateway.server.mvc.filter.HttpHeadersFilter;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.server.observation.DefaultServerRequestObservationConvention;
@@ -36,17 +38,19 @@ class TargetRequestTest {
     @Test
     void ac_aud_31_failed_page_discards_pending_writer_and_headers() throws IOException {
         CapturedResponse response = new CapturedResponse(null);
+        var headers = response.prepareErrorPage();
         response.setContentType("text/plain");
         response.setContentLength(100);
         response.getWriter().write("partial");
-        response.restoreErrorStatus(500);
+        response.restoreErrorStatus(500, headers);
         assertEquals(500, response.status());
         assertEquals(0, response.body().readAllBytes().length);
         assertEquals(0, response.headers().size());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"no-global", "no-dispatcher", "throws", "send-error", "set-status"})
+    @ValueSource(strings = {"no-global", "no-dispatcher", "no-dispatcher-failure", "throws", "send-error",
+            "set-status"})
     void ac_aud_31_error_dispatch_status(String page) throws Exception {
         MockHttpServletRequest servlet = new MockHttpServletRequest("GET", "/api/mobile/order/bytes") {
             @Override
@@ -54,7 +58,7 @@ class TargetRequestTest {
                 boolean initial = path.equals("/mobile/order/bytes");
                 if (!initial) {
                     assertEquals("/page", path);
-                    if (page.equals("no-dispatcher")) {
+                    if (page.startsWith("no-dispatcher")) {
                         return null;
                     }
                 }
@@ -63,12 +67,24 @@ class TargetRequestTest {
                     public void forward(ServletRequest request, ServletResponse response) throws IOException {
                         var http = (HttpServletResponse) response;
                         if (initial) {
+                            if (page.equals("no-dispatcher-failure")) {
+                                http.setContentType("text/plain");
+                                http.setContentLength(100);
+                                http.getWriter().write("partial");
+                                throw new IOException("target failed");
+                            }
+                            http.setHeader("X-Target", "original");
+                            http.setContentType("text/plain");
+                            http.setContentLength(100);
                             http.sendError(503);
                         } else if (page.equals("send-error")) {
+                            http.addHeader("X-Target", "appended");
+                            http.setHeader("X-Page", "added");
                             http.sendError(404);
                         } else {
                             http.setStatus(418);
                             if (page.equals("throws")) {
+                                http.setHeader("X-Target", "overwritten");
                                 throw new IOException("page failed");
                             }
                         }
@@ -94,9 +110,23 @@ class TargetRequestTest {
                 beans.getBeanProvider(ObservationRegistry.class), new DefaultServerRequestObservationConvention(), 0,
                 beans.getBeanProvider(ErrorPageRegistrar.class));
         target.onApplicationEvent(null);
+        var request = ServerRequest.create(servlet, List.of(new ByteArrayHttpMessageConverter()));
         var response = target.handler(new GatewayRoute("mobile", "order", Mode.INTERNAL, "/api/mobile/order",
-                "/mobile/order")).handle(ServerRequest.create(servlet, List.of(new ByteArrayHttpMessageConverter())));
-        assertEquals(page.equals("set-status") ? 418 : 503, response.statusCode().value());
+                "/mobile/order")).handle(request);
+        if (page.equals("no-dispatcher-failure")) {
+            assertEquals(500, response.statusCode().value());
+            assertEquals(0, response.headers().size());
+        } else {
+            assertEquals(page.equals("set-status") ? 418 : 503, response.statusCode().value());
+            assertEquals(List.of("original"), response.headers().get("X-Target"));
+            if (!page.equals("set-status")) {
+                assertEquals(1, response.headers().size());
+            }
+        }
+        if (!page.equals("set-status")) {
+            InputStream body = MvcUtils.getAttribute(request, MvcUtils.CLIENT_RESPONSE_INPUT_STREAM_ATTR);
+            assertEquals(0, body.readAllBytes().length);
+        }
     }
 
     @Test

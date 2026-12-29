@@ -1205,6 +1205,13 @@ refreshing. Cloud Stream waits up to `sendTimeout` for Spring Integration to all
 cannot wait for its own progress, so a send there fails immediately. Stopping or destroying the transport
 releases waiting senders.
 
+Register cancellation when creating the managed transport. A listener task can first call send when its
+executor drains the queue during failed refresh. For executors initialized later, register cancellation as
+a dependent so Spring runs it before joining their tasks. Looking up executor types on the sending thread
+can call `FactoryBean.getObjectType()` outside the timeout. The transport observes executor initialization
+instead. `CloudStreamLifecycleTest.ac_evt_41_*` covers a listener registered between two waiting sends, a task
+queued until destruction, a lazy executor and a factory that records type queries.
+
 A new native Kafka group starts at the earliest retained offset unless the host sets `auto.offset.reset`.
 On assignment, commit the starting position for each partition without a committed offset, including when the
 host chose `latest`. This preserves the group's position if it stops before receiving its first record.
@@ -1348,6 +1355,17 @@ returned report accessors, `Options`, `InputsSummary` and `ReportWriters`; the c
 The internal call-site index retains both bytecode and enclosing source origins, instruction indices, physical
 backward-branch flags and transitive lambda-creation loop context. Method references remain single dynamic sites
 (D-219). Serializable lambda reconstruction emits no call or dynamic sites.
+
+### D-158 — Internal target error responses (M20.1)
+
+When a target throws before committing and no global page can answer, discard the partial response body.
+Without a global page or its dispatcher, or when the page fails before committing, keep the original error
+status and the target's headers except Content-Type and Content-Length. Omit Tomcat's error report.
+
+In `InternalTargetTest.ac_aud_31_failed_page_keeps_the_challenge`, both placements keep the target's
+`WWW-Authenticate` on a 401. Tomcat also keeps the header the failed page added. The internal target drops
+that header and restores the target's values if the page changed them
+(`TargetRequestTest.ac_aud_31_error_dispatch_status`).
 
 ### D-160 — Private loopback key and source-path gate (M9.8)
 

@@ -126,9 +126,8 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
                                         : new IOException(failure));
                     }
                 }
-                String page = errorPath;
-                if (page != null && (failure != null || captured.errorSent())) {
-                    errorPage(servlet, target, captured, servlet.getContextPath() + path, failure, page);
+                if (failure != null || captured.errorSent()) {
+                    errorPage(servlet, target, captured, servlet.getContextPath() + path, failure, errorPath);
                 }
             } finally {
                 target.restoreAttributes();
@@ -196,8 +195,13 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
      */
     private void errorPage(HttpServletRequest servlet, TargetRequest target, CapturedResponse captured, String uri,
             Throwable failure, String errorPath) {
-        RequestDispatcher dispatcher = servlet.getRequestDispatcher(errorPath);
-        if (dispatcher == null || captured.isCommitted()) {
+        if (captured.isCommitted()) {
+            return;
+        }
+        RequestDispatcher dispatcher = errorPath == null ? null : servlet.getRequestDispatcher(errorPath);
+        HttpHeaders targetHeaders = captured.prepareErrorPage();
+        if (dispatcher == null) {
+            captured.setContentType(null);
             return;
         }
         target.setAttribute(RequestDispatcher.ERROR_STATUS_CODE, captured.status());
@@ -214,16 +218,15 @@ final class InternalGatewayTarget implements GatewayTarget, ApplicationListener<
         target.setAttribute(DISPATCHER_TYPE, DispatcherType.ERROR);
         target.setAttribute(DISPATCHER_PATH, errorPath);
         int status = captured.status();
-        captured.prepareErrorPage();
         try {
             dispatcher.forward(target, captured);
         } catch (ServletException | IOException | RuntimeException e) {
-            captured.restoreErrorStatus(status);
+            captured.restoreErrorStatus(status, targetHeaders);
             LOG.error("The error page {} failed for an internal gateway target.", errorPath, e);
             return;
         }
         if (captured.errorSent()) {
-            captured.restoreErrorStatus(status);
+            captured.restoreErrorStatus(status, targetHeaders);
         }
     }
 

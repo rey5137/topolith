@@ -125,11 +125,12 @@ final class CapturedResponse extends HttpServletResponseWrapper {
         return error;
     }
 
-    void restoreErrorStatus(int original) {
+    void restoreErrorStatus(int original, HttpHeaders targetHeaders) {
         if (committed) {
             return;
         }
         reset();
+        headers.putAll(targetHeaders);
         charset = null;
         status = original;
     }
@@ -140,9 +141,9 @@ final class CapturedResponse extends HttpServletResponseWrapper {
 
     /**
      * Ready for the error page, as Tomcat readies its response: status and headers kept, the body, the writer or
-     * stream and the charset dropped.
+     * stream and the charset dropped. Save a copy of the target headers in case the page fails.
      */
-    void prepareErrorPage() {
+    HttpHeaders prepareErrorPage() {
         body.clear();
         suspended = false;
         error = false;
@@ -150,6 +151,7 @@ final class CapturedResponse extends HttpServletResponseWrapper {
         writer = null;
         charset = null;
         headers.remove(HttpHeaders.CONTENT_LENGTH);
+        return HttpHeaders.copyOf(headers);
     }
 
     @Override

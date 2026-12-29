@@ -53,6 +53,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.observation.ServerRequestObservationContext;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -69,6 +70,7 @@ import static io.github.rey5137.topolith.spring.cloud.gateway.GatewayFixtures.po
 import static io.github.rey5137.topolith.spring.cloud.gateway.GatewayFixtures.send;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -196,6 +198,7 @@ class InternalTargetTest {
             response.setContentType("text/plain");
             if ("partial".equals(scenario) || "flush".equals(scenario)) {
                 if ("partial".equals(scenario)) {
+                    response.setHeader("X-Page", "partial");
                     response.setContentLength(100);
                 } else {
                     response.setContentLength(7);
@@ -211,8 +214,50 @@ class InternalTargetTest {
         }
     }
 
+    static class StatusPage {
+        @Bean
+        ErrorPageRegistrar statusPage() {
+            return registry -> registry.addErrorPages(new ErrorPage(HttpStatus.NOT_FOUND, "/not-found"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"none", "status"})
+    void ac_aud_31_no_global_page_discards_the_failed_answer(String setup) throws Exception {
+        for (String mode : List.of("loopback", "internal")) {
+            serve(mode, setup.equals("none") ? List.of() : List.of(StatusPage.class), context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/api/mobile/order/partial"));
+                assertEquals(500, response.statusCode(), mode);
+                assertFalse(response.body().contains("unfinished answer"), mode);
+                if ("internal".equals(mode)) {
+                    assertEquals("", response.body());
+                    assertTrue(response.headers().firstValue("Content-Type").isEmpty());
+                }
+            }, "spring.autoconfigure.exclude=org.springframework.boot.webmvc.autoconfigure.error."
+                    + "ErrorMvcAutoConfiguration");
+        }
+    }
+
     @Test
-    void ac_aud_31_failed_uncommitted_page_preserves_only_the_original_status() throws Exception {
+    void ac_aud_31_failed_page_keeps_the_challenge() throws Exception {
+        for (String mode : List.of("loopback", "internal")) {
+            serve(mode, List.of(FailurePage.class), context -> {
+                int port = port(context);
+                var response = send(port, at(port, "/api/mobile/order/challenge").header("X-Scenario", "partial"));
+                assertEquals(401, response.statusCode(), mode);
+                assertEquals(List.of("Bearer"), response.headers().allValues("WWW-Authenticate"), mode);
+                if ("internal".equals(mode)) {
+                    assertTrue(response.headers().firstValue("X-Page").isEmpty());
+                } else {
+                    assertEquals(List.of("partial"), response.headers().allValues("X-Page"));
+                }
+            });
+        }
+    }
+
+    @Test
+    void ac_aud_31_failed_uncommitted_page_preserves_the_original_status() throws Exception {
         for (String mode : List.of("loopback", "internal")) {
             serve(mode, List.of(FailurePage.class), context -> {
                 int port = port(context);
